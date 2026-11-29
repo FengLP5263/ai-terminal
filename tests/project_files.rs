@@ -361,8 +361,8 @@ fn ignore_annotations_follow_git_rules_negation_index_and_exclude_sources() {
     let root = temp.path().join("项目 with space");
     fs::create_dir(&root).unwrap();
     repo_git(&root, &["init", "-q"]);
-    for dir in ["build", "nested", "private", "cache"] {
-        fs::create_dir(root.join(dir)).unwrap();
+    for dir in ["build", "nested", "private", "cache/nested"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
     }
     for name in [
         "drop.log",
@@ -373,6 +373,8 @@ fn ignore_annotations_follow_git_rules_negation_index_and_exclude_sources() {
         "nested/keep.tmp",
         "build/generated.txt",
         "build/tracked.txt",
+        "cache/index.json",
+        "cache/nested/report.md",
     ] {
         fs::write(root.join(name), "fixture").unwrap();
     }
@@ -422,6 +424,8 @@ fn ignore_annotations_follow_git_rules_negation_index_and_exclude_sources() {
     );
     check("nested", &[("drop.tmp", true), ("keep.tmp", false)]);
     check("build", &[("generated.txt", true), ("tracked.txt", false)]);
+    check("cache", &[("index.json", true), ("nested", true)]);
+    check("cache/nested", &[("report.md", true)]);
 }
 #[test]
 fn ignore_annotations_refresh_lazily_and_plain_directories_stay_browsable() {

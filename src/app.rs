@@ -1,5 +1,6 @@
 use ai_terminal::{
     bridge::Bridge,
+    chrome,
     i18n::{self, tr},
     launch,
     model::{self, Agent, SessionSpec, Workspace},
@@ -28,6 +29,59 @@ mod session_titles;
 mod update_ui;
 const MUTED: Color32 = ai_terminal::chrome::SECONDARY;
 const YELLOW: Color32 = Color32::from_rgb(235, 184, 82);
+
+fn empty_terminal(ui: &mut egui::Ui) -> Option<Agent> {
+    let area = ui.available_rect_before_wrap();
+    let width = area.width().min(400.0);
+    let ctx = ui.ctx();
+    let title = tr(ctx, "打开一个终端", "Open a terminal");
+    let description = tr(
+        ctx,
+        "选择 PowerShell、CMD 或 Git Bash 开始。",
+        "Choose PowerShell, CMD, or Git Bash to get started.",
+    );
+    let button_label = tr(ctx, "新建终端", "New terminal");
+    let layout_text = |text: &str, size, color| {
+        let mut job = egui::text::LayoutJob::simple(
+            text.to_owned(),
+            egui::FontId::proportional(size),
+            color,
+            width,
+        );
+        job.halign = egui::Align::Center;
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    let title = layout_text(title, 20.0, ui.visuals().strong_text_color());
+    let description = layout_text(description, 14.0, MUTED);
+    let button_height = chrome::CONTROL + 4.0;
+    let height = title.size().y + 8.0 + description.size().y + 16.0 + button_height;
+    let top = (area.center().y - height / 2.0).max(area.top());
+    let content = egui::Rect::from_min_size(
+        egui::pos2(area.center().x - width / 2.0, top),
+        egui::vec2(width, height),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt("empty-terminal")
+            .max_rect(content)
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(title);
+            ui.add_space(8.0);
+            ui.label(description);
+            ui.add_space(16.0);
+            let trigger = ui.add_sized(
+                [132.0f32.min(width), button_height],
+                egui::Button::new(RichText::new(button_label).size(14.0).strong())
+                    .corner_radius(chrome::PANEL_RADIUS)
+                    .fill(chrome::WORKING.gamma_multiply(0.27)),
+            );
+            ai_terminal::sidebar::shell_menu(&trigger)
+        },
+    )
+    .inner
+}
 
 struct Session {
     terminal_id: u64,
@@ -1135,35 +1189,37 @@ impl App {
             locale: i18n::locale(ctx),
         };
         let count = snapshot.entry_count();
-        if self.preferences.floating_enabled {
-            if self.floating_session_count != Some(count) || zoom_changed {
-                // Older workspaces stored egui points. Migrate once using the main viewport scale.
-                let saved = self.preferences.floating_position_pixels.or_else(|| {
-                    self.preferences.floating_position.map(|p| {
-                        let scale = ctx.pixels_per_point();
-                        [p[0] * scale, p[1] * scale]
-                    })
-                });
-                let position = Some(
-                    ai_terminal::floating::centered_geometry_at_scale(ctx, count, saved, zoom).0,
-                );
-                if self.preferences.floating_position_pixels != position {
-                    self.preferences.floating_position_pixels = position;
-                    self.preferences_changed(ctx);
-                }
+        let visible = self.preferences.floating_enabled && count > 0;
+        let migrate_position = self.preferences.floating_enabled
+            && self.preferences.floating_position_pixels.is_none()
+            && self.preferences.floating_position.is_some();
+        if migrate_position
+            || visible && (self.floating_session_count != Some(count) || zoom_changed)
+        {
+            // Older workspaces stored egui points. Migrate once using the main viewport scale.
+            let saved = self.preferences.floating_position_pixels.or_else(|| {
+                self.preferences.floating_position.map(|p| {
+                    let scale = ctx.pixels_per_point();
+                    [p[0] * scale, p[1] * scale]
+                })
+            });
+            let position =
+                Some(ai_terminal::floating::centered_geometry_at_scale(ctx, count, saved, zoom).0);
+            if self.preferences.floating_position_pixels != position {
+                self.preferences.floating_position_pixels = position;
+                self.preferences_changed(ctx);
             }
+        }
+        if visible {
             self.floating.update(snapshot, ctx);
             self.floating
                 .show(ctx, self.preferences.floating_position_pixels);
-        }
-        self.floating_session_count = self.preferences.floating_enabled.then_some(count);
-        self.floating_zoom = self.preferences.floating_enabled.then_some(zoom);
-        if !self.preferences.floating_enabled {
+        } else {
             self.floating.dismiss();
         }
-        if self.preferences.floating_enabled
-            && let Some(position) = self.control_floating_position.take()
-        {
+        self.floating_session_count = visible.then_some(count);
+        self.floating_zoom = visible.then_some(zoom);
+        if visible && let Some(position) = self.control_floating_position.take() {
             self.preferences.floating_position_pixels = Some(position);
             self.floating.reposition(ctx, position);
         }
@@ -1485,25 +1541,9 @@ impl App {
             .frame(egui::Frame::new().fill(BG).inner_margin(12))
             .show(ui, |ui| {
                 let Some(index) = selected else {
-                    ui.centered_and_justified(|ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.heading(tr(&ctx,"打开一个终端","Open a terminal"));
-                            ui.add_space(10.0);
-                            ui.label(
-                                RichText::new(
-                                    tr(&ctx,"选择 PowerShell、CMD 或 Git Bash，在终端中启动 codex 或 claude。","Choose PowerShell, CMD or Git Bash, then launch codex or claude."),
-                                )
-                                .color(MUTED),
-                            );
-                            ui.add_space(20.0);
-                            if let Some(shell) = ai_terminal::sidebar::new_session_menu_with_id(
-                                ui,
-                                egui::Id::new("new-terminal-empty"),
-                            ) {
-                                self.new_shell(shell, &ctx);
-                            }
-                        });
-                    });
+                    if let Some(shell) = empty_terminal(ui) {
+                        self.new_shell(shell, &ctx);
+                    }
                     return;
                 };
                 let editor_focus = self.rename.is_none()
@@ -3906,6 +3946,108 @@ Send-State 'state=clear'; Wait-Step 5
             pid,
             "switching keeps the live shell"
         );
+    }
+
+    #[test]
+    fn empty_workspace_centers_the_new_terminal_button_and_opens_the_shell_menu() {
+        for language in [i18n::Language::ZhCn, i18n::Language::En] {
+            for width in [260.0, 900.0] {
+                let ctx = egui::Context::default();
+                ai_terminal::appearance::setup(&ctx);
+                i18n::apply(&ctx, language);
+                let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 510.0));
+                let frame = |events| {
+                    ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(area),
+                            events,
+                            focused: true,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            egui::CentralPanel::default()
+                                .frame(egui::Frame::NONE)
+                                .show(ui, empty_terminal);
+                        },
+                    )
+                };
+                frame(vec![]);
+                let output = frame(vec![]);
+                let title_label = language.resolve().text("打开一个终端", "Open a terminal");
+                let title = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == title_label => {
+                            Some(text.galley.rect.translate(text.pos.to_vec2()))
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                let button = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect)
+                            if rect.fill == chrome::WORKING.gamma_multiply(0.27)
+                                && rect.rect.height() == chrome::CONTROL + 4.0 =>
+                        {
+                            Some(rect.rect)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!((title.center().x - area.center().x).abs() <= 1.0);
+                assert!((button.center().x - area.center().x).abs() <= 1.0);
+                assert!((title.union(button).center().y - area.center().y).abs() <= 1.0);
+                let pos = button.center();
+                for pressed in [true, false] {
+                    frame(vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ]);
+                }
+                assert!(egui::Popup::is_any_open(&ctx));
+            }
+        }
+    }
+
+    #[test]
+    fn empty_workspace_hides_the_floating_viewport_and_restores_it_when_populated() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&cc, root.path().into(), false, false);
+        ctx.set_embed_viewports(false);
+        app.preferences.floating_enabled = true;
+        let visible = |app: &mut App| {
+            ctx.run_ui(egui::RawInput::default(), |_| app.manage_floating(&ctx))
+                .viewport_output
+                .contains_key(&ai_terminal::floating::viewport_id())
+        };
+
+        assert!(!visible(&mut app));
+        app.sessions.push(Session::new(SessionSpec {
+            id: "fixture".into(),
+            name: "PowerShell".into(),
+            directory: root.path().into(),
+            agent: Agent::Shell,
+            agent_session_id: None,
+            color: None,
+        }));
+        assert!(visible(&mut app));
+        let position = app.preferences.floating_position_pixels;
+        let session = app.sessions.pop().unwrap();
+        assert!(!visible(&mut app));
+        assert!(app.preferences.floating_enabled);
+        assert_eq!(app.preferences.floating_position_pixels, position);
+        app.sessions.push(session);
+        assert!(visible(&mut app));
     }
 
     #[test]

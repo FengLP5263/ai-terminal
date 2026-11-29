@@ -199,7 +199,11 @@ fn body(
                         );
                         let active = group.active.as_ref() == Some(&item.id);
                         let fill = chrome::session_fill(item.color, active, response.hovered());
-                        ui.painter().rect_filled(row, (5.0 * ratio) as u8, fill);
+                        ui.painter().rect_filled(
+                            row,
+                            (f32::from(chrome::PANEL_RADIUS) * ratio) as u8,
+                            fill,
+                        );
                         let avatar = Rect::from_center_size(
                             Pos2::new(row.left() + 23.0 * ratio, row.center().y),
                             Vec2::splat(32.0 * ratio),

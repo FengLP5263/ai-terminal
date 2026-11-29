@@ -516,9 +516,6 @@ fn body_with_hint(
                             .show(ui, |ui| {
                                 ui.horizontal_top(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0 * scale;
-                                    if snapshot.items.is_empty() {
-                                        ui.label(snapshot.locale.text("暂无会话", "No sessions"));
-                                    }
                                     for (item, group) in snapshot.representatives() {
                                         let group = group.map(|g| snapshot.hover_group(g));
                                         let (rect, _) = ui.allocate_exact_size(

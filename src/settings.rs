@@ -8,18 +8,8 @@ use crate::{
 use egui::{Align, Color32, Layout, Response, RichText};
 
 fn section(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(Color32::from_gray(28))
-        .corner_radius(12)
-        .stroke(egui::Stroke::new(1.0, Color32::from_gray(44)))
-        .inner_margin(16)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = dialogs::GAP;
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).size(dialogs::SECTION_SIZE).strong());
-            ui.add_space(4.0);
-            contents(ui);
-        });
+    ui.label(RichText::new(title).strong());
+    contents(ui);
 }
 fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui, f32) -> Response) {
     let width = ui.available_width();
@@ -66,28 +56,17 @@ pub fn show(ctx: &egui::Context, open: &mut bool, preferences: &mut UiSettings) 
     }
     let before = *preferences;
     let locale = i18n::locale(ctx);
-    let width = (ctx.content_rect().width() - 80.0).clamp(200.0, 520.0);
-    egui::Window::new(
-        RichText::new(locale.text("设置", "Settings"))
-            .size(dialogs::TITLE_SIZE)
-            .strong(),
+    let width = (ctx.content_rect().width() - 64.0).clamp(200.0, 480.0);
+    dialogs::window(
+        ctx,
+        egui::Id::new("app-settings-window"),
+        locale.text("设置", "Settings"),
+        open,
+        width,
     )
-    .id(egui::Id::new("app-settings-window"))
-    .open(open)
-    .collapsible(false)
-    .resizable(false)
-    .frame(dialogs::frame(ctx))
-    .auto_sized()
-    .default_width(width + 50.0)
-    .min_width(width + 50.0)
-    .max_width(width + 50.0)
-    .max_height((ctx.content_rect().height() - 32.0).max(80.0))
-    .vscroll(true)
-    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
     .show(ctx, |ui| {
         dialogs::body(ui);
         ui.set_width(width);
-        ui.spacing_mut().item_spacing.y = dialogs::SECTION_GAP;
         section(ui, locale.text("外观", "Appearance"), |ui| {
             row(
                 ui,
@@ -149,6 +128,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool, preferences: &mut UiSettings) 
                 );
             }
         });
+        ui.add(egui::Separator::default().spacing(12.0));
         section(ui, locale.text("浮窗", "Floating bar"), |ui| {
             row(
                 ui,
