@@ -744,7 +744,7 @@ fn image_controls_and_text_page_buttons_remain_inside_the_read_only_view() {
 }
 
 #[test]
-fn ignored_rows_are_muted_and_remain_expandable_and_readable() {
+fn ignored_rows_mute_names_and_keep_icons_and_read_only_access() {
     let mut f = Fixture::new();
     let git = ai_terminal::discovery::CliSearch::current().git().unwrap();
     assert!(
@@ -756,6 +756,7 @@ fn ignored_rows_are_muted_and_remain_expandable_and_readable() {
             .success()
     );
     std::fs::write(f.root.path().join(".gitignore"), "src/\n").unwrap();
+    std::fs::write(f.root.path().join("base.rs"), "// Fixture").unwrap();
     f.client.refresh();
     wait(&mut f.client, |c| !c.directories[Path::new("")].loading);
     let output = f.frame(vec![], 1200.0);
@@ -788,7 +789,7 @@ fn ignored_rows_are_muted_and_remain_expandable_and_readable() {
         }
         _ => None,
     });
-    assert_eq!(folder_icon, Some(ai_terminal::chrome::SECONDARY));
+    assert_eq!(folder_icon, Some(ai_terminal::chrome::WORKING));
     f.click(text_rect(&output, "src").unwrap().center(), 1200.0);
     wait(&mut f.client, |c| {
         c.directories
@@ -797,6 +798,23 @@ fn ignored_rows_are_muted_and_remain_expandable_and_readable() {
     });
     let output = f.frame(vec![], 1200.0);
     assert_eq!(color(&output, "app.rs"), ai_terminal::chrome::SECONDARY);
+    let icon_texture = |name| {
+        let label = text_rect(&output, name).unwrap();
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) => {
+                    let bounds = mesh.calc_bounds();
+                    ((bounds.center().y - label.center().y).abs() < 2.0
+                        && bounds.right() <= label.left())
+                    .then_some(mesh.texture_id)
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(icon_texture("app.rs"), icon_texture("base.rs"));
     f.click(text_rect(&output, "app.rs").unwrap().center(), 1200.0);
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|s| s.data.is_some())

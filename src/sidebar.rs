@@ -933,8 +933,13 @@ fn new_session_menu_inner(ui: &mut egui::Ui, id: egui::Id, rail: bool) -> Option
             "New terminal · Ctrl+Shift+N opens PowerShell",
         ),
     );
+    shell_menu(&trigger)
+}
+
+/// The same shell choices for the sidebar and the empty workspace.
+pub fn shell_menu(trigger: &egui::Response) -> Option<Agent> {
     let mut selected = None;
-    egui::Popup::menu(&trigger).show(|ui| {
+    egui::Popup::menu(trigger).show(|ui| {
         ui.set_min_width(148.0);
         ui.spacing_mut().interact_size.y = chrome::CONTROL;
         for shell in [Agent::Shell, Agent::Cmd, Agent::Bash] {

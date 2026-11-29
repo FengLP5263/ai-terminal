@@ -4,6 +4,14 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.17.1] - 2026-11-29
+
+### Fixed
+
+- Hide the floating bar after the last session closes. Center the New terminal button in the empty workspace and restore the floating bar when a session is created if enabled.
+- Use smaller titles, corner radii, and control spacing in Settings, naming, and confirmation dialogs. Separate settings sections with a thin rule.
+- Mute names of Git-ignored entries in the file tree and preserve icon colors so file types remain identifiable inside ignored folders.
+
 ## [0.17.0] - 2026-11-27
 
 ### Added

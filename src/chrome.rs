@@ -6,6 +6,7 @@ pub const AVATAR: f32 = 32.0;
 pub const AVATAR_ICON: f32 = 20.0;
 pub const ROW: f32 = 64.0;
 pub const RAIL_ROW: f32 = 44.0;
+pub const PANEL_RADIUS: u8 = 5;
 pub const TEXT: Color32 = Color32::from_gray(225);
 pub const SECONDARY: Color32 = Color32::from_gray(154);
 pub const SELECTED: Color32 = Color32::from_gray(40);
