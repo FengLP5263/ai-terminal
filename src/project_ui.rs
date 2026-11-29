@@ -357,7 +357,7 @@ impl FileView {
                                         egui::Align2::LEFT_CENTER,
                                         glyph,
                                         glyph_font(font.size),
-                                        if entry.ignored || entry.kind == EntryKind::Link {
+                                        if entry.kind == EntryKind::Link {
                                             chrome::SECONDARY
                                         } else {
                                             chrome::WORKING
@@ -365,11 +365,7 @@ impl FileView {
                                     );
                                 }
                                 _ => {
-                                    let mut icon = file_icons::icon(&entry.name, false);
-                                    if entry.ignored {
-                                        icon.color = chrome::SECONDARY;
-                                    }
-                                    icon.paint(
+                                    file_icons::icon(&entry.name, false).paint(
                                         ui,
                                         egui::Rect::from_center_size(
                                             egui::pos2(left + font.size / 2.0, center),
