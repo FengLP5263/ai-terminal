@@ -4,6 +4,18 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.17.2] - 2026-11-30
+
+### Fixed
+
+- Keep the AI Terminal icon in the Windows taskbar when the floating bar is enabled, including after an in-app update.
+- Size compact Markdown tables to their content, wrap long cells within their columns, and scroll wide tables horizontally inside the preview.
+- Refresh search results in an open Files panel when the window regains focus and preserve the capitalization of directory names on disk.
+
+### Improved
+
+- Keep Git history green and draw branch and merge paths from commit parents. Use hollow nodes for merge commits.
+
 ## [0.17.1] - 2026-11-29
 
 ### Fixed

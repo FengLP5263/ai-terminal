@@ -1,6 +1,8 @@
 use super::{Actions, GitView, chrome, date, display_text, header_font, i18n};
 use crate::git::{Commit, CommitDetails, Snapshot};
-use egui::{Color32, FontId, Id, RichText, Sense, Stroke};
+use egui::{Color32, FontId, Id, RichText, Sense};
+
+mod graph;
 
 pub(super) fn show(
     ui: &mut egui::Ui,
@@ -18,8 +20,9 @@ pub(super) fn show(
     }
     let row_height = ui.text_style_height(&egui::TextStyle::Body).max(18.0) + 10.0;
     let spacing = ui.spacing().item_spacing.y;
-    let count = snapshot.commits.len();
-    for (index, commit) in snapshot.commits.iter().enumerate() {
+    let graph = graph::Layout::new(&snapshot.commits);
+    let indent = graph.indent();
+    for (commit, node) in snapshot.commits.iter().zip(&graph.nodes) {
         let (rect, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), row_height), Sense::hover());
         let response = ui.interact(
@@ -28,9 +31,10 @@ pub(super) fn show(
             Sense::click(),
         );
         let expanded = view.selected.as_deref() == Some(commit.id.as_str());
-        let center = egui::pos2(rect.left() + 8.0, rect.center().y);
-        if expanded || response.hovered() {
-            ui.painter().rect_filled(rect, 3.0, Color32::from_gray(46));
+        let highlighted = expanded || response.hovered();
+        let background = Color32::from_gray(if highlighted { 46 } else { 22 });
+        if highlighted {
+            ui.painter().rect_filled(rect, 3.0, background);
         }
         let font = header_font(ui);
         let mut subject = RichText::new(display_text(&commit.subject, 400));
@@ -40,12 +44,12 @@ pub(super) fn show(
         let galley = egui::WidgetText::from(subject).into_galley(
             ui,
             Some(egui::TextWrapMode::Truncate),
-            (rect.width() - super::HISTORY_INDENT - 8.0).max(1.0),
+            (rect.width() - indent - 8.0).max(1.0),
             font.clone(),
         );
         ui.painter().galley(
             egui::pos2(
-                rect.left() + super::HISTORY_INDENT,
+                rect.left() + indent,
                 rect.center().y - galley.size().y * 0.5,
             ),
             galley,
@@ -89,7 +93,7 @@ pub(super) fn show(
         let expanded = view.selected.as_deref() == Some(commit.id.as_str());
         if expanded {
             ui.scope(|ui| {
-                ui.spacing_mut().indent = super::HISTORY_INDENT;
+                ui.spacing_mut().indent = indent;
                 ui.visuals_mut().indent_has_left_vline = false;
                 ui.indent(("commit-files", &commit.id), |ui| {
                     let data = view
@@ -131,28 +135,14 @@ pub(super) fn show(
                 });
             });
         }
-        let bottom = ui.min_rect().bottom();
-        let start = if index == 0 {
-            center.y
-        } else {
-            rect.top() - spacing
-        };
-        let end = if index + 1 == count {
-            if expanded { bottom } else { center.y }
-        } else {
-            bottom + spacing
-        };
-        ui.painter().line_segment(
-            [egui::pos2(center.x, start), egui::pos2(center.x, end)],
-            Stroke::new(1.5, chrome::COMPLETED),
+        node.paint(
+            ui.painter(),
+            rect,
+            ui.min_rect().bottom(),
+            spacing,
+            expanded,
+            background,
         );
-        if expanded {
-            ui.painter().circle_filled(center, 6.0, chrome::COMPLETED);
-            ui.painter()
-                .circle_filled(center, 3.5, Color32::from_gray(46));
-        } else {
-            ui.painter().circle_filled(center, 4.0, chrome::COMPLETED);
-        }
     }
 }
 

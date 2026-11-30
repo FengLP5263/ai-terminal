@@ -10,4 +10,6 @@ Preserve a paste request as Event::Paste even when the clipboard has no text. Na
 
 On Windows, position the IME candidate window at the cursor rectangle in physical pixels. Refresh the native form when the cursor geometry changes or composition starts, and translate the native composition end into an empty preedit so widgets discard unfinished text.
 
+On Windows, a configured icon also sets the native taskbar icon for taskbar windows on creation. Icon commands update both the native window caption and taskbar icons.
+
 The normalized manifest includes local license files for redistribution. Cargo.toml.orig is the unchanged upstream manifest.

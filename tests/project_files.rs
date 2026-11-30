@@ -55,7 +55,7 @@ fn search_finds_unloaded_ignored_paths_and_ranks_exact_names_with_a_result_limit
     assert_eq!(results.paths[0], Path::new("output/预览/Preview"));
     let exact = search(&mut client, "PREVIEW.EXE");
     assert_eq!(exact.paths, [Path::new("output/预览/Preview.exe")]);
-    let query = search(&mut client, r"output\预览\preview.exe");
+    let query = search(&mut client, r"OUTPUT\预览\preview.exe");
     assert_eq!(query.paths, exact.paths);
     assert!(client.directories.is_empty());
 }
@@ -77,6 +77,11 @@ fn search_discards_old_queries_and_refreshes_the_current_results() {
     fs::write(other.path().join("newer.txt"), []).unwrap();
     client.refresh();
     assert_eq!(search(&mut client, "new").paths.len(), 2);
+    fs::remove_file(other.path().join("new.txt")).unwrap();
+    client.refresh_on_focus(false);
+    assert_eq!(search(&mut client, "new").paths.len(), 2);
+    client.refresh_on_focus(true);
+    assert_eq!(search(&mut client, "new").paths, [Path::new("newer.txt")]);
     client.set_search("");
     client.poll();
     assert!(client.search_state().is_none());

@@ -1,5 +1,9 @@
 # Runtime, configuration, and operations
 
+Markdown tables measure rendered text and images with the native inline layout. Compact tables use their content width, long cells wrap to the available preview width, and wide tables scroll within their own bounds. When the window regains focus and the Files panel is visible, the existing background queue refreshes search results. Scoped searches return directory names as stored on disk.
+
+When Windows creates the main window, egui-winit sets the embedded branding icon for both the caption and the taskbar. Window launches from update slots use the same icon. Floating windows and popups use the native tool-window style, leaving the main window to represent the app in the taskbar.
+
 The floating bar creates its native viewport when enabled and at least one session exists. Closing the last session dismisses the bar and its popups, preserving the enabled preference and saved position. Creating a session restores the bar. The empty terminal area centers the shell picker entry point.
 
 0.17.0: the manager reads a fixed-name attachment on this project's latest stable GitHub release through WinHTTP at startup and every six hours while idle, with a 15-minute retry after a failed request. Download and archive validation run in the background. A verified candidate is written to a separate directory under workspace data. The current instance saves sessions and releases its lease before starting the candidate. A rendered candidate window atomically commits the launch record, which is scoped to the original executable path. An invalid record or failed runtime verification falls back to the original executable.

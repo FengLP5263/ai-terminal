@@ -794,6 +794,10 @@ impl FileClient {
     pub fn refresh(&mut self) {
         self.refresh_directories();
         self.reload_file();
+        self.refresh_search();
+    }
+
+    fn refresh_search(&mut self) {
         if let Some(query) = self.search.as_ref().map(|search| search.query.clone()) {
             self.request_search(&query);
         }
@@ -802,6 +806,7 @@ impl FileClient {
     pub fn refresh_on_focus(&mut self, refresh_tree: bool) {
         if refresh_tree {
             self.refresh_directories();
+            self.refresh_search();
         }
         let Some(state) = self.file.as_ref().filter(|state| !state.loading) else {
             return;
