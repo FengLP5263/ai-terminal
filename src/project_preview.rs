@@ -58,6 +58,7 @@ pub struct View {
     next_reading_view: u64,
     reading_view: u64,
     source: bool,
+    selection: crate::git_ui::diff::Selection,
     zoom: Option<f32>,
     texture: Option<TextureHandle>,
     checker: Option<TextureHandle>,
@@ -157,6 +158,7 @@ impl View {
     }
 
     fn release_rendered(&mut self, ctx: &egui::Context) {
+        self.selection = Default::default();
         if self.document.is_none() {
             return;
         }
@@ -372,6 +374,7 @@ impl View {
                 &data.content,
                 ("project-document", self.reading_view),
                 true,
+                Some(&mut self.selection),
             );
         }
         // Apply requests only after rendering the immutable worker result.

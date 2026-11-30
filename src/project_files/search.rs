@@ -10,9 +10,15 @@ const MAX_RESULTS: usize = 200;
 const MAX_PENDING: usize = 16_384;
 const MAX_ENTRIES: usize = 200_000;
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchMatch {
+    pub path: PathBuf,
+    pub is_directory: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct SearchResults {
-    pub paths: Vec<PathBuf>,
+    pub entries: Vec<SearchMatch>,
     pub partial: bool,
 }
 
@@ -23,7 +29,10 @@ pub(super) fn find(
 ) -> Result<SearchResults, FileError> {
     let root = resolve(root, Path::new(""))?;
     let query = query.replace('\\', "/");
-    let query = query.strip_prefix("./").unwrap_or(&query);
+    let query = query
+        .strip_prefix("./")
+        .unwrap_or(&query)
+        .trim_end_matches('/');
     // An existing path prefix lets a targeted search skip unrelated directories.
     let scope = query
         .rsplit_once('/')
@@ -86,35 +95,34 @@ pub(super) fn find(
             if linked(&metadata) {
                 continue;
             }
-            if metadata.is_dir() {
+            let is_directory = metadata.is_dir();
+            if is_directory {
                 if directories.len() < MAX_PENDING {
-                    directories.push_back(directory.join(name));
+                    directories.push_back(directory.join(&name));
                 } else {
                     partial = true;
                 }
+            } else if !metadata.is_file() {
                 continue;
             }
-            if !metadata.is_file() {
-                continue;
-            }
-            let file = name.to_string_lossy().to_lowercase();
+            let name_lower = name.to_string_lossy().to_lowercase();
             let relative = if parent.is_empty() {
-                file.clone()
+                name_lower.clone()
             } else {
-                format!("{parent}/{file}")
+                format!("{parent}/{name_lower}")
             };
-            let rank = if file == needle || relative == needle {
+            let rank = if name_lower == needle || relative == needle {
                 0
-            } else if file.starts_with(&needle) {
+            } else if name_lower.starts_with(&needle) {
                 1
-            } else if file.contains(&needle) {
+            } else if name_lower.contains(&needle) {
                 2
             } else if relative.contains(&needle) {
                 3
             } else {
                 continue;
             };
-            ranked.push((rank, relative, directory.join(name)));
+            ranked.push((rank, relative, directory.join(name), is_directory));
             if ranked.len() > MAX_RESULTS {
                 ranked.pop();
                 partial = true;
@@ -123,10 +131,10 @@ pub(super) fn find(
     }
 
     Ok(SearchResults {
-        paths: ranked
+        entries: ranked
             .into_sorted_vec()
             .into_iter()
-            .map(|(_, _, path)| path)
+            .map(|(_, _, path, is_directory)| SearchMatch { path, is_directory })
             .collect(),
         partial,
     })

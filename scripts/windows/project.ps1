@@ -9,6 +9,8 @@ ai-terminal 本地开发、验证与打包的 Windows 权威入口。
     .\scripts\windows\project.ps1 test                                             # Rust 与 Python 离线回归
     .\scripts\windows\project.ps1 ci                                               # 组合治理、格式和测试
     .\scripts\windows\project.ps1 run                                              # 构建并打开交互窗口
+    .\scripts\windows\project.ps1 preview                                          # 生成隔离的验收项目并打开预览
+    .\scripts\windows\project.ps1 preview -GenerateOnly                            # 仅生成验收数据
 
 .EXAMPLE
 # 本地制品与校验
@@ -25,10 +27,13 @@ ai-terminal 本地开发、验证与打包的 Windows 权威入口。
     .\scripts\windows\project.ps1 verify-claude -AllowModelRequest                 # 明确授权一次可能计费的真实模型核查
 
 .PARAMETER Action
-governance（默认）、format-check、check、test、ci、build、run、release、smoke、measure-idle、package、verify-package、skill-package、verify-skills、installer、verify-installer、installer-smoke、verify-claude。
+governance（默认）、format-check、check、test、ci、build、run、preview、release、smoke、measure-idle、package、verify-package、skill-package、verify-skills、installer、verify-installer、installer-smoke、verify-claude。
 
 .PARAMETER Release
-smoke 和 measure-idle 使用 release 目录；否则使用 debug。
+preview、smoke 和 measure-idle 使用 release 目录；否则使用 debug。
+
+.PARAMETER GenerateOnly
+preview 仅生成可移植样例，不启动或构建原生程序。
 
 .PARAMETER Path
 verify-package 的 ZIP；相对路径以仓库根目录为准。
@@ -59,8 +64,8 @@ installer-smoke 的旧版本验收 JSON，必须与当前包有相同验收身�
 命令失败返回非零；真实模型调用、远端发布和清理用户数据不包含在默认检查内。
 #>
 param(
-    [ValidateSet('governance','format-check','check','test','ci','build','run','release','smoke','measure-idle','package','verify-package','skill-package','verify-skills','installer','verify-installer','installer-smoke','verify-claude')][string]$Action='governance',
-    [switch]$Release,[string]$Path,[switch]$AllowDirty,[switch]$AllowModelRequest,
+    [ValidateSet('governance','format-check','check','test','ci','build','run','preview','release','smoke','measure-idle','package','verify-package','skill-package','verify-skills','installer','verify-installer','installer-smoke','verify-claude')][string]$Action='governance',
+    [switch]$Release,[switch]$GenerateOnly,[string]$Path,[switch]$AllowDirty,[switch]$AllowModelRequest,
     [switch]$Acceptance,[string]$AcceptanceId,[string]$Previous,
     [ValidateSet('debug','release')][string]$Profile='release',[ValidatePattern('^[A-Za-z0-9-]+$')][string]$Label='native'
 )
@@ -90,6 +95,24 @@ try {
         'ci' {Invoke-ProjectPython -Parameters @('scripts/check-repository.py');Invoke-ProjectDev 'check';Invoke-ProjectDev 'test'; & cargo test --offline --locked -p egui-winit --lib paste_tests; if($LASTEXITCODE -ne 0){throw 'egui-winit paste regression failed.'};Invoke-ProjectPython -Parameters @('-m','unittest','discover','-s','tests','-p','test_*.py')}
         'build' {Invoke-ProjectDev 'build'}
         'run' {Invoke-ProjectDev 'run'}
+        'preview' {
+            $taskArguments=@('scripts/preview_project.py')
+            if(-not $GenerateOnly){
+                $taskMode=if($Release){'release'}else{'build'}
+                $taskVariant=if($Release){'release'}else{'debug'}
+                Invoke-ProjectDev $taskMode
+                $taskCargoArgs=@('--no-deps','--locked','--offline','--format-version','1')
+                if(Test-Path -LiteralPath '.tools/cargo-network.toml'){
+                    $taskCargoArgs=@('--config','.tools/cargo-network.toml','metadata')+$taskCargoArgs
+                }else{
+                    $taskCargoArgs=@('metadata')+$taskCargoArgs
+                }
+                $taskMetadata=& cargo @taskCargoArgs | ConvertFrom-Json
+                if($LASTEXITCODE -ne 0){throw 'Could not locate Cargo builds.'}
+                $taskArguments+=@('--bin-dir',(Join-Path $taskMetadata.target_directory $taskVariant))
+            }
+            Invoke-ProjectPython -Parameters $taskArguments
+        }
         'release' {Invoke-ProjectDev 'release'}
         'smoke' {& (Join-Path $taskRoot 'scripts\smoke.ps1') -Release:$Release}
         'measure-idle' {& (Join-Path $taskRoot 'scripts\measure-idle.ps1') -Release:$Release -Label $Label}

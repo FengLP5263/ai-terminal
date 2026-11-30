@@ -2,7 +2,9 @@
 
 [简体中文](overview.md) | English
 
-The Git commit graph draws branch and merge paths from parent IDs in the existing topological snapshot. It draws up to four continuous lanes and retains all loaded commit rows even in dense merges. Edges connect loaded commits. The existing Git palette and commit details remain in use.
+The local acceptance project is generated from `tests/fixtures/preview/`. Its coverage index connects interactive fixtures, offline regressions and native probes. The generator places its project, media and workspace data in a separate `output/preview-*/` directory. Governance detects unlisted test suites or probes. The shipped application does not include fixture data.
+
+The Git commit graph draws branch and merge paths from parent IDs in the existing topological snapshot. It draws up to four continuous lanes and retains all loaded commit rows even in dense merges. Edges connect loaded commits. The checked-out branch's first-parent history stays on the leftmost vertical track and uses #2ADB5C. Side branches use their own colors and connect to that track at their shared ancestor. Commit details use the existing Git panel.
 
 Settings, naming and confirmation dialogs share the layout in `dialogs.rs`. They use the floating group member cards as the reference for a five-point corner radius, with 16-point window titles, 14-point body and section titles, and 32-point control rows. A thin rule separates settings sections on one surface. Styles are scoped to the dialogs.
 

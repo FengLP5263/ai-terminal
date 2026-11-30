@@ -1,0 +1,214 @@
+[
+  {
+    "id": "files",
+    "title": "文件树、搜索、Markdown、源码和图片",
+    "method": "本地样例",
+    "paths": [
+      "project/README.md",
+      "project/encoding/",
+      "project/large/",
+      "project/images/",
+      "project/errors/",
+      "project/docs/",
+      "project/ignored/"
+    ],
+    "checks": [
+      "tests/project_files.rs",
+      "tests/project_media.rs",
+      "tests/project_ui.rs",
+      "tests/file_icons.rs",
+      "tests/ui_text.rs",
+      "examples/project_files_probe.rs",
+      "examples/markdown_probe.rs",
+      "examples/file_icons_probe.rs",
+      "examples/git_syntax_probe.rs",
+      "src/file_icons.rs",
+      "src/project_files.rs",
+      "src/project_preview/markdown/emoji.rs"
+    ]
+  },
+  {
+    "id": "media",
+    "title": "音视频播放、控制条和会话恢复",
+    "method": "本地样例",
+    "paths": [
+      "project/media/"
+    ],
+    "checks": [
+      "tests/media_playback.rs",
+      "examples/media_probe.rs",
+      "src/media_player/controls.rs"
+    ]
+  },
+  {
+    "id": "git",
+    "title": "Git 变更、提交图、冲突和刷新",
+    "method": "本地样例",
+    "paths": [
+      "git-cases/"
+    ],
+    "checks": [
+      "tests/git_panel.rs",
+      "tests/git_repository.rs",
+      "examples/git_probe.rs",
+      "examples/git_count_probe.rs",
+      "src/git/syntax.rs",
+      "src/git/watch.rs",
+      "src/git_ui.rs",
+      "src/git_ui/files.rs",
+      "src/git_ui/history/graph.rs"
+    ]
+  },
+  {
+    "id": "workspace",
+    "title": "会话、分组、设置、浮窗和品牌图标",
+    "method": "本地样例 + 原生核查",
+    "paths": [
+      "project/验收指南.md"
+    ],
+    "checks": [
+      "tests/connection_ui.rs",
+      "tests/dialogs.rs",
+      "tests/settings_floating.rs",
+      "tests/font_preferences.rs",
+      "tests/session_groups.rs",
+      "tests/sidebar_interaction.rs",
+      "tests/shell_icons.rs",
+      "examples/agent_icons_capture.rs",
+      "examples/floating_opacity_probe.rs",
+      "examples/floating_scale_probe.rs",
+      "examples/island_hint_probe.rs",
+      "examples/island_move_probe.rs",
+      "examples/island_probe.rs",
+      "examples/island_zoom_probe.rs",
+      "examples/readme_capture.rs",
+      "examples/session_color_probe.rs",
+      "examples/session_group_menu_probe.rs",
+      "examples/session_groups_probe.rs",
+      "examples/settings_probe.rs",
+      "examples/sidebar_drag_probe.rs",
+      "examples/sidebar_tooltip_probe.rs",
+      "examples/titlebar_probe.rs",
+      "examples/workspace_probe.rs",
+      "src/app.rs",
+      "src/floating.rs",
+      "src/floating_group.rs",
+      "src/floating_hint.rs",
+      "src/model.rs",
+      "src/shortcut.rs",
+      "src/shutdown.rs",
+      "src/sidebar.rs",
+      "src/window_geometry.rs",
+      "src/zoom.rs"
+    ]
+  },
+  {
+    "id": "terminal",
+    "title": "Shell、输入法、剪贴板、缩放、滚动、字体和终端输出",
+    "method": "本地样例 + Windows 实机或原生探针",
+    "paths": [
+      "project/terminal/"
+    ],
+    "checks": [
+      "tests/emoji_layout.rs",
+      "tests/gl_buffer_capacity.rs",
+      "tests/gl_mesh_batch.rs",
+      "tests/native_pty.rs",
+      "tests/terminal_interaction.rs",
+      "tests/terminal_typography.rs",
+      "tests/shell_sessions.rs",
+      "examples/bash_probe.rs",
+      "examples/composer_probe.rs",
+      "examples/file_paste_probe.rs",
+      "examples/history_probe.rs",
+      "examples/scroll_probe.rs",
+      "examples/shell_switch_probe.rs",
+      "examples/terminal_output_probe.rs",
+      "examples/terminal_probe.rs",
+      "examples/terminal_resize_probe.rs",
+      "examples/typography_probe.rs",
+      "scripts/smoke.ps1",
+      "scripts/measure-idle.ps1",
+      "src/native_console.rs",
+      "src/shell.rs",
+      "vendor/egui_term/src/backend/mod.rs",
+      "vendor/egui_term/src/bindings.rs",
+      "vendor/egui_term/src/native_text.rs",
+      "vendor/egui_term/src/paste.rs",
+      "vendor/egui_term/src/theme.rs",
+      "vendor/egui_term/src/view.rs",
+      "vendor/egui-winit/src/lib.rs"
+    ]
+  },
+  {
+    "id": "agent",
+    "title": "Agent 发现、标题、身份、状态、恢复、权限和合成通知",
+    "method": "离线回归及原生探针。真实 CLI 登录、信任和可能计费的模型回合单独验收",
+    "paths": [],
+    "checks": [
+      "tests/agent_identity.rs",
+      "tests/bridge_process.rs",
+      "tests/claude_launch.rs",
+      "tests/cli_discovery.rs",
+      "tests/codex_launch.rs",
+      "tests/codex_terminal_notification.rs",
+      "tests/hook_commands.rs",
+      "tests/qoder.rs",
+      "tests/qoder_cn.rs",
+      "examples/agents_status_probe.rs",
+      "examples/discovery_probe.rs",
+      "examples/lifecycle_probe.rs",
+      "examples/qoder_cn_probe.rs",
+      "scripts/verify-claude.py",
+      "src/app/session_titles.rs",
+      "src/bridge.rs",
+      "src/discovery.rs",
+      "src/integration.rs",
+      "src/launch.rs",
+      "src/status.rs",
+      "vendor/egui_term/src/backend/notification.rs"
+    ]
+  },
+  {
+    "id": "control",
+    "title": "管理 CLI、只读操作、会话控制和权限边界",
+    "method": "隔离实例的 CLI 探针",
+    "paths": [],
+    "checks": [
+      "tests/control.rs",
+      "tests/native_controls.rs",
+      "examples/cli_probe.rs",
+      "src/app/control.rs",
+      "src/app/control/native.rs"
+    ]
+  },
+  {
+    "id": "release",
+    "title": "发行包、安装、更新、回退和技能包",
+    "method": "优化版探针及独立安装验收",
+    "paths": [],
+    "checks": [
+      "tests/test_installer.py",
+      "tests/test_packaging.py",
+      "tests/test_release_notes.py",
+      "tests/test_skill_bundle.py",
+      "examples/render_update_probe.rs",
+      "scripts/installer.py",
+      "scripts/package.py",
+      "scripts/skill_bundle.py",
+      "src/updater/tests.rs",
+      "src/updater/release.rs"
+    ]
+  },
+  {
+    "id": "maintenance",
+    "title": "双语、验收项目和仓库治理",
+    "method": "离线规则校验",
+    "paths": [],
+    "checks": [
+      "tests/test_bilingual_docs.py",
+      "tests/test_preview_project.py",
+      "scripts/check-repository.py"
+    ]
+  }
+]

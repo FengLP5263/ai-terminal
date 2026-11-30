@@ -31,9 +31,9 @@ Windows 原生 Agent 终端管理器。只做项目／会话导航、真实终�
 
 ## Git 与文件规则
 
-- 日常在 `develop`；首次提交建立 `main` 同源基线。独立功能用 `feature/<name>`，修复用 `fix/<name>`。
+- `main` 是唯一长期开发主线和发版基线。从最新的 `main` 创建工作分支，功能用 `feature/<name>`，修复用 `fix/<name>`。
 - 发行按 [语义化版本规范](docs/versioning.md) 决定：兼容修复升修订号，兼容新增功能升次版本并清零修订号，稳定契约的不兼容改动升主版本；0.x 的开发期约定见规范。每次对照上个正式标签的完整范围定版，不覆盖已发布标签或制品。
-- 后续进入 main 走审查流程；提交、远端、标签、PR 合并、发布分别以用户当前授权为准。
+- 工作分支通过验证和审查后，经 PR 直接合入 `main`。提交、远端操作、标签、PR 合并和发布分别以用户当前授权为准。
 - 本地源码不含真实 `.env`、私钥、用户配置、数据库、输出、运行数据或交接压缩包。
 - `.tools/env.ps1`、`.tools/cargo-network.toml` 是可选本机工具链／网络配置，必须保持忽略。
 - 文档使用相对路径或环境变量，禁止写入开发者机器用户名和个人工作目录。
@@ -50,6 +50,7 @@ Windows 原生 Agent 终端管理器。只做项目／会话导航、真实终�
 .\scripts\windows\project.ps1 check
 .\scripts\windows\project.ps1 test
 .\scripts\windows\project.ps1 smoke -Release
+.\scripts\windows\project.ps1 preview
 .\scripts\windows\project.ps1 package
 ```
 
@@ -65,4 +66,5 @@ PowerShell 使用 UTF-8 文本 I/O；带中文的 ps1 保存为 UTF-8 BOM。命�
 完成必须满足：变更范围明确；治理检查、fmt、Clippy 与相应测试通过；
 终端/UI/生命周期改动补原生 smoke 和实际截图；真实 Agent 核查与合成事件分开记录。
 改命令同步 Windows/POSIX 入口、脚本目录和项目技能；改协议／数据／架构同步对应架构文档。
+用户可见功能新增或变更时同步更新 `tests/fixtures/preview/` 的验收样例和覆盖清单；依赖系统、CLI 或安装环境的场景记录对应的实机步骤或探针。
 没有远端发布流程时只交付本地制品，不伪造发布完成。测试通过不能代替实际视觉与输入验收。

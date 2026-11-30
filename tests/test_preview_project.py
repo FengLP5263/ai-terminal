@@ -1,0 +1,64 @@
+"""Keep the manual preview mapped to current suites and check its text samples."""
+import importlib.util
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("preview_project", ROOT / "scripts/preview_project.py")
+preview = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preview)
+
+
+class PreviewProjectTests(unittest.TestCase):
+    def test_catalog_covers_every_top_level_suite_and_native_probe(self):
+        cases = preview.scenario_catalog()
+        self.assertEqual(len(cases), len({case["id"] for case in cases}))
+
+    def test_case_index_reads_test_names_from_current_source(self):
+        self.assertIn("test_catalog_rejects_new_unlisted_probe", preview.test_names(Path(__file__)))
+        self.assertIn("selecting_a_folder_match_reveals_its_contents_in_the_tree",
+                      preview.test_names(ROOT / "tests/project_ui.rs"))
+
+    def test_catalog_rejects_new_unlisted_probe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            preview.write(root / "tests/fixtures/preview/scenarios.json", "[]")
+            preview.write(root / "examples/new_probe.rs", "")
+            with self.assertRaisesRegex(ValueError, "examples/new_probe.rs"):
+                preview.scenario_catalog(root)
+
+    def test_git_preview_has_linear_runs_merges_and_a_second_page(self):
+        git = shutil.which("git")
+        self.assertIsNotNone(git, "Git is required to generate the preview")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project"
+            preview.create_git_cases(root, project, git)
+            parents = preview.run(
+                [git, "log", "--topo-order", "--format=%P", "HEAD"], cwd=project,
+            ).stdout.splitlines()
+            self.assertEqual(74, len(parents))
+            self.assertEqual([1] * 8, [len(line.split()) for line in parents[:8]])
+            merges = [index for index, line in enumerate(parents) if len(line.split()) == 2]
+            self.assertEqual([8, 48], merges)
+            self.assertGreater(len(parents[50:]), 0)
+
+    def test_workspaces_and_markdown_samples_are_generated_from_the_catalog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project"
+            preview.create_text(project, preview.scenario_catalog())
+            preview.create_workspace(root, project)
+            readme = (project / "README.md").read_text(encoding="utf-8")
+            self.assertIn("👩🏽‍💻", readme)
+            self.assertIn("images/透明图.png", readme)
+            self.assertIn("docs/中文 空格/链接目标.md", readme)
+            self.assertTrue((project / "docs/中文 空格/链接目标.md").is_file())
+            self.assertEqual([], list((project / "docs/空目录").iterdir()))
+            self.assertTrue((project / "large/分页示例.txt").stat().st_size > 2 * 1024 * 1024)
+            self.assertTrue((root / "data/sessions.json").is_file())
+            self.assertIn("examples/project_files_probe.rs", (project / "覆盖清单.md").read_text(encoding="utf-8"))
+            self.assertIn("search_returns_folders_including_empty_and_ignored_directories",
+                          (project / "回归测试索引.md").read_text(encoding="utf-8"))

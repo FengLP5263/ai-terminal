@@ -1,6 +1,8 @@
 # Runtime, configuration, and operations
 
-Markdown tables measure rendered text and images with the native inline layout. Compact tables use their content width, long cells wrap to the available preview width, and wide tables scroll within their own bounds. When the window regains focus and the Files panel is visible, the existing background queue refreshes search results. Scoped searches return directory names as stored on disk.
+Markdown tables measure rendered text and images with the native inline layout. Cell contents are vertically centered using their measured heights. Compact tables use their content width, long cells wrap to the available preview width, and wide tables scroll within their own bounds. When the window regains focus and the Files panel is visible, the existing background queue refreshes search results. Search matches files and folders and retains path names as stored on disk. Choosing a folder result loads and expands it in the file tree on demand.
+
+Read-only source preview uses visible glyph positions to select text. Copying uses the decoded display text from the current page and excludes line numbers. Changing files, paging, or reloading clears the selection. The file title context menu provides path copying.
 
 When Windows creates the main window, egui-winit sets the embedded branding icon for both the caption and the taskbar. Window launches from update slots use the same icon. Floating windows and popups use the native tool-window style, leaving the main window to represent the app in the taskbar.
 

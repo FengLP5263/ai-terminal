@@ -105,10 +105,23 @@ impl eframe::App for Probe {
         input
             .events
             .retain(|e| matches!(e, egui::Event::Screenshot { .. }));
-        if self.stage == SEARCH_STAGE && self.frames == 4 {
+        if self.stage == SEARCH_STAGE {
             input.focused = true;
-            input.events.push(egui::Event::Text("说明".into()));
-            ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("project-file-search")));
+            if self.frames == 3 {
+                ctx.memory_mut(|memory| {
+                    memory.request_focus(egui::Id::new("project-file-search-toggle"));
+                });
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            if self.frames == 4 && project_ui::search_has_focus(ctx) {
+                input.events.push(egui::Event::Text("说明".into()));
+            }
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
@@ -191,8 +204,15 @@ impl eframe::App for Probe {
         let search_ready = self.stage != SEARCH_STAGE
             || self.client.search_state().is_some_and(|s| {
                 s.result.as_ref().is_some_and(|r| {
-                    r.as_ref()
-                        .is_ok_and(|r| r.paths == [std::path::Path::new("docs/使用说明.md")])
+                    r.as_ref().is_ok_and(|r| {
+                        let [folder, file] = r.entries.as_slice() else {
+                            return false;
+                        };
+                        folder.is_directory
+                            && folder.path == std::path::Path::new("docs/说明资料")
+                            && !file.is_directory
+                            && file.path == std::path::Path::new("docs/使用说明.md")
+                    })
                 })
             });
         if !self.pending
@@ -209,12 +229,18 @@ impl eframe::App for Probe {
 }
 fn main() -> eframe::Result {
     ai_terminal::launch::prepare_gui_environment();
-    let output = PathBuf::from(std::env::args().nth(1).expect("fresh output directory"));
+    let mut args = std::env::args().skip(1);
+    let output = PathBuf::from(args.next().expect("fresh output directory"));
+    let first_stage = if args.next().as_deref() == Some("search") {
+        SEARCH_STAGE
+    } else {
+        0
+    };
     std::fs::create_dir_all(&output).unwrap();
     assert!(!output.join("result.json").exists());
     let root = output.join("demo-project");
     std::fs::create_dir(&root).unwrap();
-    for folder in ["src", "scripts", "docs"] {
+    for folder in ["src", "scripts", "docs", "docs/说明资料"] {
         std::fs::create_dir(root.join(folder)).unwrap();
     }
     for (path, text) in [
@@ -310,7 +336,7 @@ fn main() -> eframe::Result {
                 terminal,
                 root,
                 output,
-                stage: 0,
+                stage: first_stage,
                 frames: 0,
                 pending: false,
                 began: Instant::now(),

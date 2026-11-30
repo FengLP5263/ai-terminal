@@ -25,6 +25,7 @@ pub enum ActionIcon {
     Collapse,
     Expand,
     Edit,
+    Search,
 }
 
 pub fn paint_action(painter: &egui::Painter, rect: Rect, icon: ActionIcon, color: Color32) {
@@ -66,6 +67,10 @@ pub fn paint_action(painter: &egui::Painter, rect: Rect, icon: ActionIcon, color
                 vec![point(1.0, -2.5), point(3.5, 0.0), point(1.0, 2.5)]
             };
             painter.add(egui::Shape::line(points, stroke));
+        }
+        ActionIcon::Search => {
+            painter.circle_stroke(point(-1.5, -1.5), 4.0 * scale, stroke);
+            painter.line_segment([point(1.3, 1.3), point(5.5, 5.5)], stroke);
         }
         ActionIcon::Edit => {
             painter.add(egui::Shape::closed_line(

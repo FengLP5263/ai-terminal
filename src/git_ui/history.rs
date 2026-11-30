@@ -82,7 +82,7 @@ pub(super) fn show(
                             .as_deref()
                             .filter(|d| d.id == commit.id)
                     });
-                tooltip(ui, commit, data, &mut view.copied);
+                tooltip(ui, commit, data, &mut view.copied, node.color());
                 if data.is_none()
                     && (view.selected.is_none() || view.expanded_details.is_some())
                     && !view.inspection.as_ref().is_some_and(|i| i.id == commit.id)
@@ -173,9 +173,10 @@ fn tooltip(
     commit: &Commit,
     data: Option<&CommitDetails>,
     copied: &mut Option<String>,
+    accent: Color32,
 ) {
     let locale = i18n::locale(ui.ctx());
-    ui.label(RichText::new(display_text(&commit.author, 150)).color(chrome::COMPLETED));
+    ui.label(RichText::new(display_text(&commit.author, 150)).color(accent));
     let seconds = commit.timestamp.rem_euclid(86400);
     ui.weak(format!(
         "{} {:02}:{:02}:{:02} UTC",
@@ -211,10 +212,10 @@ fn tooltip(
                     header_font(ui).size,
                     egui::FontFamily::Name("codicons".into()),
                 ))
-                .color(chrome::COMPLETED),
+                .color(accent),
         );
         let short_id: String = commit.id.chars().take(7).collect();
-        ui.label(RichText::new(short_id).color(chrome::COMPLETED));
+        ui.label(RichText::new(short_id).color(accent));
         copy_id(ui, commit, "tooltip", copied);
         if copied.as_deref() == Some(commit.id.as_str()) {
             ui.weak(locale.text("已复制", "Copied"));

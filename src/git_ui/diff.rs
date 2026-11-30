@@ -1,7 +1,10 @@
 //! Virtualized, read-only unified diff using the application's existing colors and font.
 use super::{chrome, display_text, header_font, i18n};
 use crate::git::{PatchKind, PatchResult};
-use egui::{Color32, Id, RichText};
+use egui::{Color32, FontId, Id, RichText, text::CCursor};
+
+mod selection;
+pub(crate) use selection::Selection;
 
 /// Returns true when the user closes the file and returns to the live terminal.
 pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
@@ -129,17 +132,19 @@ pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
             patch,
             ("git-file-diff", &result.source, &result.path),
             false,
+            None,
         );
     }
     close
 }
 
 /// Shared source rendering for diffs and ordinary project documents; only visible rows are laid out.
-pub fn body(
+pub(crate) fn body(
     ui: &mut egui::Ui,
     patch: &crate::git::FilePatch,
     salt: impl std::hash::Hash + std::fmt::Debug,
     single_numbers: bool,
+    mut selection: Option<&mut Selection>,
 ) {
     let font = header_font(ui);
     ui.style_mut().override_font_id = Some(font.clone());
@@ -151,12 +156,43 @@ pub fn body(
         .x;
     let gutter = char_width * if single_numbers { 8.0 } else { 16.0 };
     let width = (gutter + patch.max_columns as f32 * char_width + 20.0).max(ui.available_width());
+    let selection_id = ui.make_persistent_id(("source-selection", &salt));
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::both()
             .id_salt(salt)
             .auto_shrink([false, false])
             .show_rows(ui, row_height, patch.presentation.rows.len(), |ui, rows| {
+                if let Some(selection) = selection.as_deref_mut()
+                    && !rows.is_empty()
+                {
+                    let first = ui.max_rect().min;
+                    let response = ui
+                        .interact(
+                            egui::Rect::from_min_max(
+                                first + egui::vec2(gutter, 0.0),
+                                egui::pos2(first.x + width, ui.max_rect().bottom()),
+                            ),
+                            selection_id,
+                            egui::Sense::click_and_drag(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::Text);
+                    let locate = |pointer: egui::Pos2| {
+                        let index = rows.start
+                            + (((pointer.y - first.y) / row_height).floor() as usize)
+                                .min(rows.len() - 1);
+                        let row = &patch.presentation.rows[index];
+                        let line = &patch.lines[row.source];
+                        let origin = first
+                            + egui::vec2(gutter, (index - rows.start) as f32 * row_height + 2.5);
+                        let column = line_galley(ui, &font, line, row)
+                            .cursor_from_pos(pointer - origin)
+                            .index
+                            .0;
+                        (index, column)
+                    };
+                    selection.update(&response, patch, locate);
+                }
                 for index in rows {
                     let row = &patch.presentation.rows[index];
                     let line = &patch.lines[row.source];
@@ -208,39 +244,24 @@ pub fn body(
                             ),
                         );
                     }
-                    let mut job = egui::text::LayoutJob::default();
-                    let mut start = 0;
-                    for token in &row.tokens {
-                        let end = (token.end as usize).min(line.text.len());
-                        if let Some(text) = line.text.get(start..end) {
-                            job.append(
-                                text,
-                                0.0,
-                                egui::TextFormat {
-                                    font_id: font.clone(),
-                                    color: Color32::from_rgb(
-                                        token.color[0],
-                                        token.color[1],
-                                        token.color[2],
-                                    ),
-                                    ..Default::default()
-                                },
-                            );
-                            start = end;
-                        }
-                    }
-                    if start < line.text.len() || job.text.is_empty() {
-                        job.append(
-                            &line.text[start..],
+                    let galley = line_galley(ui, &font, line, row);
+                    if let Some((start, end, continues)) = selection
+                        .as_deref()
+                        .and_then(|selection| selection.columns(index, &line.text))
+                    {
+                        let x = |column| {
+                            text_origin.x + galley.pos_from_cursor(CCursor::new(column)).left()
+                        };
+                        let extra = if continues { char_width * 0.5 } else { 0.0 };
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_max(
+                                egui::pos2(x(start), rect.top()),
+                                egui::pos2(x(end) + extra, rect.bottom()),
+                            ),
                             0.0,
-                            egui::TextFormat {
-                                font_id: font.clone(),
-                                color: chrome::TEXT,
-                                ..Default::default()
-                            },
+                            ui.visuals().selection.bg_fill,
                         );
                     }
-                    let galley = crate::ui_text::layout_job(ui.ctx(), job);
                     ui.painter()
                         .galley(text_origin, galley.clone(), chrome::TEXT);
                     crate::ui_text::paint_emoji(
@@ -253,4 +274,39 @@ pub fn body(
                 }
             });
     });
+}
+
+fn line_galley(
+    ui: &egui::Ui,
+    font: &FontId,
+    line: &crate::git::PatchLine,
+    row: &crate::git::syntax::Row,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    let mut start = 0;
+    let mut append = |text, color| {
+        job.append(
+            text,
+            0.0,
+            egui::TextFormat {
+                font_id: font.clone(),
+                color,
+                ..Default::default()
+            },
+        );
+    };
+    for token in &row.tokens {
+        let end = (token.end as usize).min(line.text.len());
+        if let Some(text) = line.text.get(start..end) {
+            append(
+                text,
+                Color32::from_rgb(token.color[0], token.color[1], token.color[2]),
+            );
+            start = end;
+        }
+    }
+    if start < line.text.len() || line.text.is_empty() {
+        append(&line.text[start..], chrome::TEXT);
+    }
+    crate::ui_text::layout_job(ui.ctx(), job)
 }

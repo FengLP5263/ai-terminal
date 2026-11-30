@@ -18,6 +18,7 @@ The entry points are `scripts/windows/project.ps1 <action>` on Windows and `sh s
 | `test` | Rust workspace and Python package-verification tests. |
 | `ci` | Governance, check, and test. |
 | `build`, `run` | Build the debug app, or build and open its interactive window. |
+| `preview` | Generate a local acceptance project and open it in an isolated Windows instance. |
 | `release` | Build the optimized app. |
 | `smoke -Release` | Isolated native smoke with real PTYs, synthetic status, a GPU screenshot, and owned-process cleanup. |
 | `measure-idle -Release` | Short-window manager CPU and memory measurement. |
@@ -31,7 +32,7 @@ Windows builds compile embedded icon resources through `build.rs` and Windows SD
 
 ## Options and side effects
 
-- The default action is `governance`. `-Release` selects the release directory for smoke and measurements; build before running them.
+- The default action is `governance`. `-Release` selects the optimized build for preview, smoke and idle measurements. Build before running smoke or measurements.
 - Labels accept letters, digits, and hyphens. The real-model helper supports debug/release profiles and defaults to release.
 - Packaging requires a clean Git tree. `-AllowDirty` is only for local acceptance and marks the manifest dirty; do not present it as a clean release.
 - Packaging also generates `<ZIP stem>.release/ai-terminal-windows-x64-update.json`. Ship it alongside the clean ZIP using the original filenames. `verify-package` checks the update attachment when it is present, and older ZIPs still verify on their own.
@@ -39,6 +40,18 @@ Windows builds compile embedded icon resources through `build.rs` and Windows SD
 - Optional `.tools/env.ps1` and `.tools/cargo-network.toml` are ignored local configuration and are not packaged.
 - Errors return nonzero. Default checks do not upgrade dependencies, modify user data, or access remotes. Packages use unique directories under `output/packages/` and do not overwrite running previews.
 - Legacy scripts (`dev.ps1`, `smoke.ps1`, `measure-idle.ps1`, `verify-claude.py`) remain compatible and use the same safety boundaries.
+
+## Local acceptance project
+
+```powershell
+.\scripts\windows\project.ps1 preview
+.\scripts\windows\project.ps1 preview -Release
+.\scripts\windows\project.ps1 preview -GenerateOnly
+```
+
+`sh scripts/posix/project.sh preview -GenerateOnly` also generates the data. Install Python, Git and an FFmpeg build with libx264 on PATH for local video and image generation. Each run creates a separate `output/preview-*/` directory and records its full paths in `preview.json`. On Windows the default builds and opens the Markdown sample. `-GenerateOnly` writes the project, isolated workspace data and sample Git repositories.
+
+Follow the README to the acceptance guide and coverage index. The fixtures and scenario mapping live in `tests/fixtures/preview/`, and `scripts/preview_project.py` generates the assets. Update the samples and guide with changes in visible behavior. The index points to dedicated probes or device-based checks for protocols, physical input, Agent behavior, installation and updates. Governance rejects unlisted top-level suites and native probes as well as stale references.
 
 ## Verification boundaries
 
@@ -168,7 +181,7 @@ Native form verification (Windows): build `cargo build --offline --locked --rele
 
 Native Windows settings entry: `ai-terminal.exe --settings`, optionally with `--data-dir <directory>` for an isolated preview. Existing Windows/POSIX project actions and parameters are unchanged; non-Windows POSIX hosts still explicitly reject native GUI actions.
 
-Native project-file checks (Windows): build with `cargo build --offline --locked --release --bins --example project_files_probe`, then run `target/release/examples/project_files_probe.exe output/<unique-project-files>`. Production tree/shared-panel/read-only document components and owned fixtures generate eighteen bilingual/scaled captures, including errors, transparent PNG, JPEG, SVG, Markdown tables/code/illustrations and a large-text next page. One real no-profile PowerShell PTY retains identity while viewing; the probe Job reaps only owned processes. No user configuration, fixture code or model is executed. Existing Windows/POSIX actions and arguments are unchanged; non-Windows native actions still fail explicitly.
+Native project-file checks (Windows): build with `cargo build --offline --locked --release --bins --example project_files_probe`, then run `target/release/examples/project_files_probe.exe output/<unique-project-files>`. Production tree/shared-panel/read-only document components and owned fixtures generate bilingual/scaled captures, including errors, transparent PNG, JPEG, SVG, Markdown tables/code/illustrations, a large-text next page, and file search. One real no-profile PowerShell PTY retains identity while viewing; the probe Job reaps only owned processes. No user configuration, fixture code or model is executed. Existing Windows/POSIX actions and arguments are unchanged; non-Windows native actions still fail explicitly. Append `search` to run only the file search case. It activates the toolbar button by keyboard, then types a query and captures the results.
 
 The 0.9.0 README `files` mode creates fixed sample files only inside its owned output directory and reuses the production file tree and read-only document components. The public header uses a fixed example path, without reading user projects. Inspect both project-files native PNGs for the open-file marker, folder icons, syntax colors, indentation and emoji before copying unchanged and recording hashes.
 

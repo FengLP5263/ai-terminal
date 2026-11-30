@@ -19,7 +19,7 @@ Set up Windows, Rust MSVC, C++ Build Tools, Windows SDK, and Python as described
 .\scripts\windows\project.ps1 run
 ```
 
-`main` is the public release branch; `develop` is for integration. Fork from `develop` into `feature/<name>` or `fix/<name>` and normally target `develop` in your PR. Keep commits focused and do not rewrite others' history. Maintainers review changes entering `main`. See the [Git workflow](.agents/skills/ai-terminal-git-workflow/SKILL.en.md) for branch synchronization, PR merges, and releases.
+`main` is the development and release branch. Create `feature/<name>` or `fix/<name>` from the latest upstream `main` and open a PR directly against upstream `main`, including when working from a fork. Keep commits focused and do not rewrite others' history. PRs merge after validation and maintainer review. See the [Git workflow](.agents/skills/ai-terminal-git-workflow/SKILL.en.md) for branch synchronization, PR merges, and releases.
 
 ## Preserve these boundaries
 

@@ -1,0 +1,16 @@
+# AI Terminal local acceptance guide
+
+[简体中文](验收指南.md) | English
+
+| Feature | Sample and interaction |
+| --- | --- |
+| Markdown | [Open the main sample](README.md) to check color emoji, images, anchors, links, tasks, quotes, code block copying and tables. Switch between preview and source. Narrow the window to check wrapping and horizontal table scrolling. Inspect how this build handles math and footnotes. |
+| File tree and search | Click the magnifier and search for `说明`, `中文 空格`, or `docs/空目录/`. Select a folder to reveal and expand it. Expand and collapse several folders. Inspect ignored items and copy a path through the result context menu. |
+| Source, encoding and pagination | Inspect highlighting in [Rust](src/示例.rs), [PowerShell](src/demo.ps1), and [JSON](src/config.json). Drag across lines and press Ctrl+C. Right-click the text to copy the current page or the title to copy the full path. `encoding/` includes UTF-8 BOM, UTF-16 LE/BE and invalid data. `large/` includes paged text and long lines. `errors/` includes an empty file, binary data, an invalid image and an unsupported Word document. |
+| Images | `images/` includes transparent PNG, JPEG, SVG, GIF, WebP, BMP, ICO and TIFF. Check zoom, pan, reset, transparency and the GIF first frame. |
+| Media | Open the WAV or MP4 in `media/` from the audio or video session. Play, pause, seek, mute and adjust volume. Verify that video controls overlay the picture and fade, then switch away and back to inspect restored playback position and volume. |
+| Git | The Git session includes staged and unstaged changes, deletion, rename, an untracked file and a binary diff. The main repository has 74 commits. History starts with a linear run followed by branches and merges. The checked-out branch and its shared history stay on one green vertical track. Side branches use their own colors. Check the straight track after switching the sample repository to topic/media. Scroll to the bottom of the initial 50 rows and select Load more commits to see older history. Other sessions cover a conflict, an unborn repository and a plain directory. |
+| Sessions, sidebar and floating bar | Switch, hover, drag, right-click, rename, color and group sample sessions. Test language, font, opacity, borders, scale and restoration. Close the sample sessions to inspect the empty workspace. |
+| Terminal and physical input | In the terminal session, run `chcp 65001` then `type terminal\彩色输出.ansi` to check ANSI styles, Unicode, wide glyphs, long lines and copying. Test physical IME composition, clipboard, multi-monitor DPI and the taskbar icon on Windows. |
+
+The [coverage index](覆盖清单.md) connects each area with its regressions and probes. Real Agent login, consent and model turns, and actual installation, updating and recovery use the separate checks listed there.
