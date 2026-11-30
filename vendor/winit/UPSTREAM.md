@@ -12,4 +12,6 @@ The README's contribution link points to the pinned upstream revision because th
 
 During Windows native movement, apply the WM_DPICHANGED suggested rectangle directly. Recomputing its mouse anchor and nudging it back toward the previous monitor can recursively change DPI, stretch the window and flicker. ScaleFactorChanged delivery and the existing non-drag/maximized/fullscreen paths remain intact. Reference: [upstream issue 4600](https://github.com/rust-windowing/winit/issues/4600) and [Microsoft guidance](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged). This is a local compatibility patch, not an upstream merged fix.
 
+On Windows, opting out of the taskbar uses the native tool-window style on otherwise taskbar-eligible windows. The style is set before creation and follows the same flag during later style changes and taskbar recreation.
+
 Validation uses the application's two-window native probe with move state held across real DPI boundaries, suggested/actual rectangle comparisons, recursion counts and post-release dimensions. Programmatic window movement does not establish physical mouse-drag acceptance. Upstream tests/examples remain source references; the project does not claim to have run the full upstream test suite.

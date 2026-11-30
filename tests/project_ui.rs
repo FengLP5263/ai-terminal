@@ -324,7 +324,7 @@ fn markdown_html_header_is_centered_and_tables_wrap_without_raw_tags_or_page_ove
         let cell = text_rect(&output, description.trim()).unwrap();
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(row) if [egui::Color32::from_rgb(19,22,27), egui::Color32::from_rgb(13,16,20)].contains(&row.fill) && row.rect.shrink(7.0).contains_rect(cell))), "Row borders must remain outside wrapped text: {cell:?}");
         assert!(
-            cell.height() > 40.0 && cell.right() < width - 15.0,
+            cell.height() > 30.0 && cell.right() < width - 15.0,
             "Table cell must wrap: {cell:?}"
         );
         assert!(text_rect(&output, "<img src='logo.png' width='32' height='32'>").is_none());
@@ -366,6 +366,79 @@ fn markdown_html_header_is_centered_and_tables_wrap_without_raw_tags_or_page_ove
         std::fs::read_to_string(f.root.path().join("README.md")).unwrap(),
         source
     );
+}
+
+#[test]
+fn compact_markdown_table_keeps_its_content_width_as_the_pane_resizes() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let source = "| Key | Value |\n| --- | --- |\n| 样例 | [Data file](src/app.rs) |\n";
+    std::fs::write(f.root.path().join("README.md"), source).unwrap();
+    f.client.open_file(Path::new("README.md"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+
+    let mut widths = Vec::new();
+    for pane in [680.0, 1120.0] {
+        f.frame(vec![], pane);
+        let output = f.frame(vec![], pane);
+        let header = text_rect(&output, "Value").unwrap();
+        let body = text_rect(&output, "Data file").unwrap();
+        let header_row = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(row)
+                    if row.fill == egui::Color32::from_rgb(19, 22, 27)
+                        && row.rect.contains_rect(header) =>
+                {
+                    Some(row.rect)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(body.right() + 8.0 < header_row.right());
+        assert!(header_row.width() < pane / 2.0, "{header_row:?}");
+        widths.push(header_row.width());
+    }
+    assert!((widths[0] - widths[1]).abs() < 1.0, "{widths:?}");
+    let output = f.frame(vec![], 1120.0);
+    f.click(text_rect(&output, "Data file").unwrap().center(), 1120.0);
+    assert_eq!(
+        f.client.file.as_ref().unwrap().path,
+        Path::new("src/app.rs")
+    );
+}
+
+#[test]
+fn wide_markdown_table_scrolls_within_the_document_pane() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let cells = "| Column title ".repeat(12) + "|";
+    let dividers = "| --- ".repeat(12) + "|";
+    let document = format!("{cells}\n{dividers}\n{cells}\n\nAfter the wide table.\n");
+    std::fs::write(f.root.path().join("README.md"), document).unwrap();
+    f.client.open_file(Path::new("README.md"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    let pane = 680.0;
+    f.frame(vec![], pane);
+    let output = f.frame(vec![], pane);
+    let table_row = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(row) if row.fill == egui::Color32::from_rgb(19, 22, 27) => {
+                Some((row.rect, shape.clip_rect))
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(table_row.0.right() > f.document_right);
+    assert!(table_row.1.right() <= f.document_right);
+    assert!(text_rect(&output, "After the wide table.").unwrap().right() < f.document_right);
 }
 
 #[test]

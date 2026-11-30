@@ -983,8 +983,14 @@ impl Window {
 
     #[inline]
     pub fn set_skip_taskbar(&self, skip: bool) {
-        self.window_state_lock().skip_taskbar = skip;
-        unsafe { set_skip_taskbar(self.hwnd(), skip) };
+        let window = self.window;
+        let state = Arc::clone(&self.window_state);
+        self.thread_executor.execute_in_thread(move || {
+            WindowState::set_window_flags(state.lock().unwrap(), window, |flags| {
+                flags.set(WindowFlags::SKIP_TASKBAR, skip);
+            });
+            unsafe { set_skip_taskbar(window, skip) };
+        });
     }
 
     #[inline]
@@ -1360,6 +1366,8 @@ unsafe fn init(
     let menu = attributes.platform_specific.menu;
     let fullscreen = attributes.fullscreen.clone();
     let maximized = attributes.maximized;
+    // Set the native style before Explorer discovers the window.
+    window_flags.set(WindowFlags::SKIP_TASKBAR, attributes.platform_specific.skip_taskbar);
     let mut initdata = InitData { event_loop, attributes, window_flags, window: None };
 
     let (style, ex_style) = window_flags.to_window_styles();

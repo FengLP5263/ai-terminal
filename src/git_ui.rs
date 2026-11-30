@@ -8,7 +8,6 @@ use egui::{Color32, RichText};
 pub mod diff;
 mod files;
 mod history;
-const HISTORY_INDENT: f32 = 25.0;
 
 #[derive(Default)]
 pub struct GitView {
