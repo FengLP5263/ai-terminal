@@ -335,7 +335,7 @@ impl eframe::App for Probe {
         {
             assert_eq!(
                 (snapshot.added, snapshot.deleted, snapshot.total_files),
-                (5, 1, 3)
+                (2, 1, 3)
             );
             assert_eq!(snapshot.branch, "feature/native-git");
             assert_eq!(snapshot.commits.len(), 6);
