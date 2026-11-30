@@ -338,7 +338,13 @@ impl eframe::App for Probe {
                 (5, 1, 3)
             );
             assert_eq!(snapshot.branch, "feature/native-git");
-            assert_eq!(snapshot.commits.len(), 4);
+            assert_eq!(snapshot.commits.len(), 6);
+            assert!(
+                snapshot
+                    .commits
+                    .iter()
+                    .any(|commit| commit.parents.len() == 2)
+            );
             self.pending = true;
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
