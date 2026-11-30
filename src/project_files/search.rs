@@ -29,11 +29,15 @@ pub(super) fn find(
         .rsplit_once('/')
         .map(|(prefix, _)| Path::new(prefix))
         .filter(|path| !path.iter().any(|part| part.eq_ignore_ascii_case(".git")))
-        .filter(|path| resolve(&root, path).is_ok_and(|full| full.is_dir()))
-        .unwrap_or_else(|| Path::new(""));
+        .and_then(|path| resolve(&root, path).ok())
+        .and_then(|full| full.canonicalize().ok())
+        .filter(|full| full.is_dir())
+        .and_then(|full| full.strip_prefix(&root).ok().map(Path::to_owned))
+        .filter(|path| !path.iter().any(|part| part.eq_ignore_ascii_case(".git")))
+        .unwrap_or_default();
     let needle = query.to_lowercase();
     let began = Instant::now();
-    let mut directories = VecDeque::from([scope.to_owned()]);
+    let mut directories = VecDeque::from([scope.clone()]);
     let mut ranked = BinaryHeap::new();
     let mut visited = 0;
     let mut partial = false;

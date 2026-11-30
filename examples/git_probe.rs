@@ -335,10 +335,16 @@ impl eframe::App for Probe {
         {
             assert_eq!(
                 (snapshot.added, snapshot.deleted, snapshot.total_files),
-                (5, 1, 3)
+                (2, 1, 3)
             );
             assert_eq!(snapshot.branch, "feature/native-git");
-            assert_eq!(snapshot.commits.len(), 4);
+            assert_eq!(snapshot.commits.len(), 6);
+            assert!(
+                snapshot
+                    .commits
+                    .iter()
+                    .any(|commit| commit.parents.len() == 2)
+            );
             self.pending = true;
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
@@ -405,6 +411,21 @@ fn fixture(root: &Path) {
         "feat: show current branch commit history",
     ] {
         if message == "feat: show current branch commit history" {
+            run(&["switch", "-c", "fixture/graph", "HEAD~2"]);
+            run(&[
+                "commit",
+                "--allow-empty",
+                "-m",
+                "fix: keep the terminal layout stable",
+            ]);
+            run(&["switch", "feature/native-git"]);
+            run(&[
+                "merge",
+                "--no-ff",
+                "-m",
+                "Merge terminal layout fixes",
+                "fixture/graph",
+            ]);
             std::fs::write(
                 root.join("terminal.rs"),
                 original.replacen("old\n", "committed\n", 1),

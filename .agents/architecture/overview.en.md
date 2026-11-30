@@ -2,6 +2,8 @@
 
 [简体中文](overview.md) | English
 
+The Git commit graph draws branch and merge paths from parent IDs in the existing topological snapshot. It draws up to four continuous lanes and retains all loaded commit rows even in dense merges. Edges connect loaded commits. The existing Git palette and commit details remain in use.
+
 Settings, naming and confirmation dialogs share the layout in `dialogs.rs`. They use the floating group member cards as the reference for a five-point corner radius, with 16-point window titles, 14-point body and section titles, and 32-point control rows. A thin rule separates settings sections on one surface. Styles are scoped to the dialogs.
 
 0.12.0-preview.5: Git line totals come only from Git diff; untracked files show U without line counts, and unborn repositories use the index diff. Supplemental body reads, counting, dedicated caches and counting deadlines are removed. The worktree list still records totals before its 10,000-row display cap and paints visible rows only. Background queries, filesystem notifications, coalesced wakeups and cancellation remain.
