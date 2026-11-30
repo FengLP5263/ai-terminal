@@ -27,9 +27,9 @@ Windows-native Agent terminal manager. The project focuses on project/session na
 
 ## Git and files
 
-- Use `develop` for daily work; `main` was established from the same initial baseline. Independent features use `feature/<name>` and fixes use `fix/<name>`.
+- Use `main` as the single long-lived development and release branch. Branch from the latest `main` using `feature/<name>` for features and `fix/<name>` for fixes.
 - Choose releases with the [semantic version policy](docs/versioning.en.md): patch for compatible fixes, minor with patch reset for compatible features, and major for incompatible stable contracts; the policy defines 0.x conventions. Classify the full range since the previous stable tag and never overwrite published tags/artifacts.
-- Changes enter `main` through review. Commit, remote, tag, PR merge, and release actions follow the user's current authorization separately.
+- After validation and review, merge work branches directly into `main` through PRs. Commit, remote, tag, PR merge, and release actions follow the user's current authorization separately.
 - Do not track real `.env` files, private keys, user configuration, databases, output, runtime data, or handoff archives. Optional machine-local `.tools/env.ps1` and `.tools/cargo-network.toml` remain ignored.
 - Use relative paths or environment variables in documentation; do not include developer usernames or personal workspace paths.
 - Maintain current project-authored documentation in Chinese and English, with reciprocal links and governance checks as described in the [bilingual policy](docs/i18n.en.md); the ledger records historical translation progress.
@@ -45,6 +45,7 @@ See [scripts/README.en.md](scripts/README.en.md). Windows:
 .\scripts\windows\project.ps1 check
 .\scripts\windows\project.ps1 test
 .\scripts\windows\project.ps1 smoke -Release
+.\scripts\windows\project.ps1 preview
 .\scripts\windows\project.ps1 package
 ```
 
@@ -52,4 +53,4 @@ The POSIX counterpart is `sh scripts/posix/project.sh <action>`. Native builds c
 
 ## Completion
 
-There is no other source-repository dependency. Codex, Claude Code, and PowerShell are external CLIs; user-selected working directories and adjacent projects are not automatically in scope. Document the change and run governance, fmt, Clippy, and relevant tests. Terminal, UI, and lifecycle changes additionally require native smoke and actual screenshots. Distinguish real Agent checks from synthetic events. Update affected architecture, data, protocol, scripts, and project skills. Testing does not replace visual and input acceptance; do not invent a release workflow.
+There is no other source-repository dependency. Codex, Claude Code, and PowerShell are external CLIs; user-selected working directories and adjacent projects are not automatically in scope. Document the change and run governance, fmt, Clippy, and relevant tests. Terminal, UI, and lifecycle changes additionally require native smoke and actual screenshots. Distinguish real Agent checks from synthetic events. Update affected architecture, data, protocol, scripts, and project skills. Update the acceptance samples and scenario index in `tests/fixtures/preview/` whenever a user-visible feature is added or changed. Record the device steps or probes for cases that depend on the OS, external CLIs, or installation. Testing does not replace visual and input acceptance; do not invent a release workflow.

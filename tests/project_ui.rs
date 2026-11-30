@@ -122,6 +122,124 @@ impl Fixture {
     }
 }
 #[test]
+fn source_preview_copies_a_dragged_range_without_line_numbers() {
+    let mut f = Fixture::new();
+    let first = "  \"name\": \"示例 👩🏽‍💻\",";
+    let second = "  \"enabled\": true";
+    let source = format!("{{\n{first}\n{second}\n}}\n");
+    std::fs::write(f.root.path().join("package.json"), &source).unwrap();
+    f.client.open_file(Path::new("package.json"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|f| f.data.is_some())
+    });
+
+    f.frame(vec![], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    let first_rect = text_rect(&output, first).unwrap();
+    let second_rect = text_rect(&output, second).unwrap();
+    let from = Pos2::new(first_rect.left() + 1.0, first_rect.center().y);
+    let to = Pos2::new(second_rect.right() + 4.0, second_rect.center().y);
+    let pointer = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    f.frame(vec![Event::PointerMoved(from), pointer(from, true)], 1200.0);
+    f.frame(vec![Event::PointerMoved(to)], 1200.0);
+    f.frame(vec![pointer(to, false)], 1200.0);
+    let output = f.frame(vec![Event::Copy], 1200.0);
+    assert!(output.platform_output.commands.iter().any(
+        |command| matches!(command, egui::OutputCommand::CopyText(text) if text == &format!("{first}\n{second}"))
+    ), "{:?}", output.platform_output.commands);
+    assert_eq!(
+        std::fs::read_to_string(f.root.path().join("package.json")).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn selecting_the_current_page_copies_long_lines_without_added_breaks() {
+    let mut f = Fixture::new();
+    let source = format!("{{\n  \"text\": \"{}\"\n}}\n", "测试".repeat(2500));
+    std::fs::write(f.root.path().join("package.json"), &source).unwrap();
+    f.client.open_file(Path::new("package.json"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|f| f.data.is_some())
+    });
+    f.frame(vec![], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    let row = text_rect(&output, "{").unwrap();
+    f.click(row.center(), 1200.0);
+    let output = f.frame(
+        vec![
+            Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers {
+                    ctrl: true,
+                    command: true,
+                    ..Modifiers::NONE
+                },
+            },
+            Event::Copy,
+        ],
+        1200.0,
+    );
+    assert!(
+        output.platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if text == &source)
+        ),
+        "select-all did not copy the source page"
+    );
+}
+
+#[test]
+fn file_title_context_menu_copies_the_full_path() {
+    let mut f = Fixture::new();
+    f.client.open_file(Path::new("src/app.rs"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| file.data.is_some())
+    });
+    f.frame(vec![], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    let title = text_rect(&output, "src/app.rs").unwrap().center();
+    let pointer = |pos, button, pressed| Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    f.frame(
+        vec![
+            Event::PointerMoved(title),
+            pointer(title, PointerButton::Secondary, true),
+        ],
+        1200.0,
+    );
+    f.frame(
+        vec![pointer(title, PointerButton::Secondary, false)],
+        1200.0,
+    );
+    let output = f.frame(vec![], 1200.0);
+    let copy = text_rect(&output, "Copy full path").unwrap().center();
+    f.frame(
+        vec![
+            Event::PointerMoved(copy),
+            pointer(copy, PointerButton::Primary, true),
+        ],
+        1200.0,
+    );
+    let output = f.frame(vec![pointer(copy, PointerButton::Primary, false)], 1200.0);
+    let full = f.client.root.as_ref().unwrap().join("src/app.rs");
+    assert!(output.platform_output.commands.iter().any(
+        |command| matches!(command, egui::OutputCommand::CopyText(path) if path == &full.to_string_lossy())
+    ), "{:?}", output.platform_output.commands);
+}
+
+#[test]
 fn folder_click_loads_children_and_file_click_opens_a_read_only_document() {
     let mut f = Fixture::new();
     f.frame(vec![], 1200.0);
@@ -157,13 +275,67 @@ fn folder_click_loads_children_and_file_click_opens_a_read_only_document() {
 }
 
 #[test]
+fn a_folder_move_between_mouse_down_and_up_does_not_open_a_different_entry() {
+    let mut f = Fixture::new();
+    std::fs::create_dir(f.root.path().join("docs")).unwrap();
+    std::fs::write(f.root.path().join("docs/readme.md"), "# Docs").unwrap();
+    f.client.refresh();
+    wait(&mut f.client, |c| {
+        c.directories[Path::new("")]
+            .data
+            .as_ref()
+            .is_some_and(|listing| {
+                listing
+                    .entries
+                    .iter()
+                    .any(|entry| entry.path == Path::new("docs"))
+            })
+    });
+
+    f.frame(vec![], 900.0);
+    let output = f.frame(vec![], 900.0);
+    let pos = text_rect(&output, "src").unwrap().center();
+    let mouse = |pressed| {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    f.frame(mouse(true), 900.0);
+    // A newly loaded ancestor can insert rows above a pressed item.
+    f.view.expand(Path::new("docs"), &mut f.client);
+    wait(&mut f.client, |c| {
+        c.directories[Path::new("docs")].data.is_some()
+    });
+    let output = f.frame(vec![], 900.0);
+    assert!(
+        text_rect(&output, "readme.md")
+            .unwrap()
+            .y_range()
+            .contains(pos.y)
+    );
+    f.frame(mouse(false), 900.0);
+    assert!(f.client.file.is_none());
+}
+
+#[test]
 fn typing_a_file_search_opens_an_unexpanded_match_and_clear_restores_the_tree() {
     let mut f = Fixture::new();
     f.frame(vec![], 1200.0);
+    f.frame(vec![], 1200.0);
     let search_id = egui::Id::new("project-file-search");
-    let search = f.ctx.read_response(search_id).unwrap().rect;
-    f.click(search.center(), 1200.0);
+    let button_id = egui::Id::new("project-file-search-toggle");
+    assert!(f.ctx.read_response(search_id).is_none());
+    let button = f.ctx.read_response(button_id).unwrap().rect;
+    f.click(button.center(), 1200.0);
     assert!(project_ui::search_has_focus(&f.ctx));
+    f.frame(vec![], 1200.0);
+    assert!(f.ctx.read_response(search_id).is_some());
     f.frame(vec![Event::Text("APP.RS".into())], 1200.0);
     wait(&mut f.client, |c| {
         c.search_state().is_some_and(|s| s.result.is_some())
@@ -193,16 +365,79 @@ fn typing_a_file_search_opens_an_unexpanded_match_and_clear_restores_the_tree() 
     );
     assert!(f.client.search_state().is_none());
     assert!(text_rect(&output, "package.json").is_some());
+    let button = f.ctx.read_response(button_id).unwrap().rect;
+    f.click(button.center(), 1200.0);
+    f.frame(vec![], 1200.0);
+    assert!(f.ctx.read_response(search_id).is_none());
+    assert!(!project_ui::search_has_focus(&f.ctx));
 }
+#[test]
+fn selecting_a_folder_match_reveals_its_contents_in_the_tree() {
+    let mut f = Fixture::new();
+    let nested = f.root.path().join("src/nested");
+    std::fs::create_dir_all(nested.join("target")).unwrap();
+    for index in 0..60 {
+        std::fs::create_dir(nested.join(format!("folder-{index:02}"))).unwrap();
+    }
+    std::fs::write(nested.join("target/child.txt"), "child").unwrap();
+    f.client.open_file(Path::new("package.json"));
+    f.frame(vec![], 1200.0);
+    f.frame(vec![], 1200.0);
+    let button = f
+        .ctx
+        .read_response(egui::Id::new("project-file-search-toggle"))
+        .unwrap();
+    f.click(button.rect.center(), 1200.0);
+    f.frame(vec![Event::Text("src/nested/target".into())], 1200.0);
+    wait(&mut f.client, |c| {
+        c.search_state().is_some_and(|s| s.result.is_some())
+    });
+    let output = f.frame(vec![], 1200.0);
+    f.click(text_rect(&output, "target").unwrap().center(), 1200.0);
+
+    assert!(f.client.search_state().is_none());
+    wait(&mut f.client, |c| {
+        ["src", "src/nested", "src/nested/target"]
+            .iter()
+            .all(|path| {
+                c.directories
+                    .get(Path::new(path))
+                    .is_some_and(|state| state.data.is_some())
+            })
+    });
+    f.frame(vec![], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    assert!(text_rect(&output, "target").is_some());
+    assert!(text_rect(&output, "child.txt").is_some());
+    assert!(!project_ui::search_has_focus(&f.ctx));
+    assert_eq!(
+        f.client.file.as_ref().unwrap().path,
+        Path::new("package.json")
+    );
+}
+
 #[test]
 fn panel_tabs_are_exclusive_and_the_files_entry_exists_outside_git() {
     let mut f = Fixture::new();
     f.frame(vec![], 1000.0);
-    let output = f.frame(vec![], 1000.0);
+    let search = f
+        .ctx
+        .read_response(egui::Id::new("project-file-search-toggle"))
+        .unwrap();
+    f.click(search.rect.center(), 1000.0);
+    let output = f.frame(vec![Event::Text("APP.RS".into())], 1000.0);
+    assert!(f.client.search_state().is_some());
     let git = text_rect(&output, "\u{ec6f} Git").unwrap();
     f.click(git.center(), 1000.0);
     assert!(f.git_open && !f.files_open);
+    assert!(f.client.search_state().is_none());
+    assert!(!project_ui::search_has_focus(&f.ctx));
     let output = f.frame(vec![], 1000.0);
+    assert!(
+        f.ctx
+            .read_response(egui::Id::new("project-file-search-toggle"))
+            .is_none()
+    );
     let files = text_rect(&output, "\u{ea83} Files").unwrap();
     f.click(files.center(), 1000.0);
     assert!(f.files_open && !f.git_open);
@@ -306,7 +541,7 @@ fn markdown_html_header_is_centered_and_tables_wrap_without_raw_tags_or_page_ove
         .unwrap();
     let description = "This table description must wrap within its own column instead of widening the entire document. ".repeat(3);
     let source = format!(
-        "<div align='center'>\n\n<img src='logo.png' width='96'>\n\n# Doc title\n\n[Header file](src/app.rs)\n\n</div>\n\n| Icon | Description |\n|---|---|\n| <img src='logo.png' width='32' height='32'> | {description} |\n\n[After table](src/app.rs)\n"
+        "<div align='center'>\n\n<img src='logo.png' width='96'>\n\n# Doc title\n\n[Header file](src/app.rs)\n\n</div>\n\n| Icon | Description | Action |\n|---|---|:---:|\n| <img src='logo.png' width='32' height='32'> | {description} | [Cell link](src/app.rs) |\n\n[After table](src/app.rs)\n"
     );
     std::fs::write(f.root.path().join("README.md"), &source).unwrap();
     f.client.open_file(Path::new("README.md"));
@@ -323,6 +558,11 @@ fn markdown_html_header_is_centered_and_tables_wrap_without_raw_tags_or_page_ove
         );
         let cell = text_rect(&output, description.trim()).unwrap();
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(row) if [egui::Color32::from_rgb(19,22,27), egui::Color32::from_rgb(13,16,20)].contains(&row.fill) && row.rect.shrink(7.0).contains_rect(cell))), "Row borders must remain outside wrapped text: {cell:?}");
+        let link = text_rect(&output, "Cell link").unwrap();
+        assert!(
+            (link.center().y - cell.center().y).abs() < 2.0,
+            "Single-line cell must center in a wrapped row: {link:?}, {cell:?}"
+        );
         assert!(
             cell.height() > 30.0 && cell.right() < width - 15.0,
             "Table cell must wrap: {cell:?}"
@@ -398,6 +638,10 @@ fn compact_markdown_table_keeps_its_content_width_as_the_pane_resizes() {
                 _ => None,
             })
             .unwrap();
+        assert!(
+            (header.center().y - header_row.center().y).abs() < 2.0,
+            "Header text must center vertically: {header:?}, {header_row:?}"
+        );
         assert!(body.right() + 8.0 < header_row.right());
         assert!(header_row.width() < pane / 2.0, "{header_row:?}");
         widths.push(header_row.width());
@@ -915,11 +1159,35 @@ fn files_use_shared_type_icons_and_inherited_font_without_scaling_a_painted_laye
         assert!((tabs.center().y - collapse.center().y).abs() < 2.0);
         assert!((collapse.center().y - refresh.center().y).abs() < 2.0);
         assert!((refresh.center().y - close.center().y).abs() < 2.0);
+        let search = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Circle(circle)
+                    if circle.stroke.color == egui::Color32::from_gray(210) =>
+                {
+                    Some(circle)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let search_center = search.center;
+        let button_half = ai_terminal::chrome::CONTROL * 0.5;
+        assert!((tabs.center().y - search_center.y).abs() < 3.0);
         assert!(
-            tabs.right() <= collapse.left()
+            tabs.right() <= search_center.x - button_half
+                && search_center.x + button_half <= collapse.left()
                 && collapse.right() <= refresh.left()
-                && refresh.right() <= close.left()
+                && refresh.right() <= close.left(),
+            "zoom {zoom}: tabs={tabs:?} search={search_center:?} collapse={collapse:?} refresh={refresh:?} close={close:?}"
         );
+        assert!(
+            f.ctx
+                .read_response(egui::Id::new("project-file-search"))
+                .is_none()
+        );
+        f.click(search_center, 520.0);
+        let output = f.frame(vec![], 520.0);
         let search = f
             .ctx
             .read_response(egui::Id::new("project-file-search"))
@@ -963,6 +1231,8 @@ fn files_use_shared_type_icons_and_inherited_font_without_scaling_a_painted_laye
             text_rect(&output, "\u{ec6f} Git").unwrap().right()
                 < text_rect(&output, "\u{ea76}").unwrap().left()
         );
+        f.click(search_center, 520.0);
+        f.frame(vec![], 520.0);
     }
 }
 #[test]

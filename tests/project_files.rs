@@ -1,4 +1,4 @@
-use ai_terminal::project_files::{self as files, EntryKind, FileClient, FileError};
+use ai_terminal::project_files::{self as files, EntryKind, FileClient, FileError, SearchMatch};
 use std::{
     fs,
     path::Path,
@@ -22,18 +22,15 @@ fn search(client: &mut FileClient, query: &str) -> files::SearchResults {
     wait(client, |c| {
         c.search_state().is_some_and(|s| s.result.is_some())
     });
-    let result = client
+    client
         .search_state()
         .unwrap()
         .result
         .as_ref()
         .unwrap()
         .as_ref()
-        .unwrap();
-    files::SearchResults {
-        paths: result.paths.clone(),
-        partial: result.partial,
-    }
+        .unwrap()
+        .clone()
 }
 
 #[test]
@@ -51,12 +48,45 @@ fn search_finds_unloaded_ignored_paths_and_ranks_exact_names_with_a_result_limit
     client.set_root(Some(root));
     let results = search(&mut client, "PREVIEW");
     assert!(results.partial);
-    assert_eq!(results.paths.len(), 200);
-    assert_eq!(results.paths[0], Path::new("output/预览/Preview"));
+    assert_eq!(results.entries.len(), 200);
+    assert_eq!(results.entries[0].path, Path::new("output/预览/Preview"));
     let exact = search(&mut client, "PREVIEW.EXE");
-    assert_eq!(exact.paths, [Path::new("output/预览/Preview.exe")]);
+    assert_eq!(
+        exact.entries,
+        [SearchMatch {
+            path: "output/预览/Preview.exe".into(),
+            is_directory: false
+        }]
+    );
     let query = search(&mut client, r"OUTPUT\预览\preview.exe");
-    assert_eq!(query.paths, exact.paths);
+    assert_eq!(query.entries, exact.entries);
+    assert!(client.directories.is_empty());
+}
+
+#[test]
+fn search_returns_folders_including_empty_and_ignored_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("Docs/说明")).unwrap();
+    repo_git(root, &["init", "-q"]);
+    fs::write(root.join(".gitignore"), "Docs/\n").unwrap();
+    fs::write(root.join("Docs/说明.txt"), []).unwrap();
+    let mut client = FileClient::new(egui::Context::default());
+    client.set_root(Some(root));
+
+    let folder = SearchMatch {
+        path: "Docs/说明".into(),
+        is_directory: true,
+    };
+    let file = SearchMatch {
+        path: "Docs/说明.txt".into(),
+        is_directory: false,
+    };
+    assert_eq!(
+        search(&mut client, "说明").entries,
+        [folder.clone(), file.clone()]
+    );
+    assert_eq!(search(&mut client, r".\DOCS\说明\").entries, [folder, file]);
     assert!(client.directories.is_empty());
 }
 
@@ -73,15 +103,27 @@ fn search_discards_old_queries_and_refreshes_the_current_results() {
     assert!(client.search_state().is_none());
     client.set_search("old");
     let results = search(&mut client, "new");
-    assert_eq!(results.paths, [Path::new("new.txt")]);
+    assert_eq!(
+        results.entries,
+        [SearchMatch {
+            path: "new.txt".into(),
+            is_directory: false
+        }]
+    );
     fs::write(other.path().join("newer.txt"), []).unwrap();
     client.refresh();
-    assert_eq!(search(&mut client, "new").paths.len(), 2);
+    assert_eq!(search(&mut client, "new").entries.len(), 2);
     fs::remove_file(other.path().join("new.txt")).unwrap();
     client.refresh_on_focus(false);
-    assert_eq!(search(&mut client, "new").paths.len(), 2);
+    assert_eq!(search(&mut client, "new").entries.len(), 2);
     client.refresh_on_focus(true);
-    assert_eq!(search(&mut client, "new").paths, [Path::new("newer.txt")]);
+    assert_eq!(
+        search(&mut client, "new").entries,
+        [SearchMatch {
+            path: "newer.txt".into(),
+            is_directory: false
+        }]
+    );
     client.set_search("");
     client.poll();
     assert!(client.search_state().is_none());
@@ -341,8 +383,9 @@ fn links_outside_the_project_are_visible_but_never_traversed() {
     ));
     let mut client = FileClient::new(egui::Context::default());
     client.set_root(Some(&project));
-    assert!(search(&mut client, "private").paths.is_empty());
-    assert!(search(&mut client, "link/private.txt").paths.is_empty());
+    assert!(search(&mut client, "link").entries.is_empty());
+    assert!(search(&mut client, "private").entries.is_empty());
+    assert!(search(&mut client, "link/private.txt").entries.is_empty());
 }
 
 fn repo_git(root: &Path, args: &[&str]) {

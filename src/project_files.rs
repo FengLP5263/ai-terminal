@@ -13,7 +13,7 @@ use std::{
 };
 
 mod search;
-pub use search::SearchResults;
+pub use search::{SearchMatch, SearchResults};
 
 pub const MAX_ENTRIES: usize = 1000;
 pub const MAX_DIRECTORIES: usize = 64;

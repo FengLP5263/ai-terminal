@@ -4,7 +4,7 @@ use crate::{
     git::GitClient,
     git_ui::{Actions, GitView},
     i18n,
-    project_files::{Entry, EntryKind, FileClient, FileError},
+    project_files::{Entry, EntryKind, FileClient, FileError, SearchMatch},
 };
 use egui::{Color32, FontFamily, FontId, RichText};
 use std::{
@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const SEARCH_BUTTON_ID: &str = "project-file-search-toggle";
 const SEARCH_INPUT_ID: &str = "project-file-search";
 
 pub fn search_has_focus(ctx: &egui::Context) -> bool {
@@ -149,8 +150,11 @@ pub struct FileView {
     revision: Option<u64>,
     locale: Option<&'static str>,
     rows: Vec<Row>,
+    search_open: bool,
+    search_focus_pending: bool,
     search_text: String,
     search_scroll_reset: bool,
+    reveal_pending: Option<PathBuf>,
     preview: crate::project_preview::View,
 }
 impl FileView {
@@ -158,6 +162,7 @@ impl FileView {
         &mut self.preview
     }
     pub fn collapse(&mut self, path: &Path, client: &mut FileClient) {
+        self.reveal_pending = None;
         self.expanded.retain(|p| !p.starts_with(path));
         client.collapse(path);
         self.revision = None;
@@ -166,6 +171,7 @@ impl FileView {
         if self.root != client.root {
             self.root = client.root.clone();
             self.expanded.clear();
+            self.reveal_pending = None;
             self.search_text.clear();
         }
         self.expanded.insert(path.into());
@@ -173,6 +179,7 @@ impl FileView {
         self.revision = None;
     }
     pub fn collapse_all(&mut self, client: &mut FileClient) {
+        self.reveal_pending = None;
         self.expanded.clear();
         client.collapse(Path::new(""));
         self.revision = None;
@@ -241,29 +248,58 @@ impl FileView {
         if self.root != client.root {
             self.root = client.root.clone();
             self.expanded.clear();
+            self.reveal_pending = None;
             self.revision = None;
             self.search_text.clear();
         }
         if client.root.is_none() {
+            self.hide_search(ui.ctx(), client);
             ui.weak(locale.text(
                 "当前会话没有工作目录。",
                 "This session has no working directory.",
             ));
             return None;
         }
-        self.search_field(ui, client, locale);
+        if self.search_open {
+            self.search_field(ui, client, locale);
+        }
         if let Some(search) = client.search_state() {
             let reset_scroll =
                 search.result.is_some() && std::mem::take(&mut self.search_scroll_reset);
-            return search_results(ui, search, client, locale, reset_scroll);
+            let entry = search_results(ui, search, client, locale, reset_scroll)?;
+            if !entry.is_directory {
+                return Some(entry.path);
+            }
+            self.hide_search(ui.ctx(), client);
+            let ancestors: Vec<_> = entry
+                .path
+                .ancestors()
+                .take_while(|path| !path.as_os_str().is_empty())
+                .collect();
+            for directory in ancestors.into_iter().rev() {
+                self.expand(directory, client);
+            }
+            self.reveal_pending = Some(entry.path);
+            ui.ctx().request_repaint();
+            return None;
         }
         client.ensure_directory(Path::new(""));
         let locale_key = locale.text("zh", "en");
+        let mut reveal_row = None;
         if self.revision != Some(client.revision) || self.locale != Some(locale_key) {
             self.locale = Some(locale_key);
             self.rows.clear();
             self.flatten(Path::new(""), 0, client, locale);
             self.revision = Some(client.revision);
+            if let Some(path) = &self.reveal_pending {
+                reveal_row = self
+                    .rows
+                    .iter()
+                    .position(|row| matches!(row, Row::Entry(entry, _) if entry.path == *path));
+                if reveal_row.is_some() {
+                    self.reveal_pending = None;
+                }
+            }
         }
         let font = font(ui);
         ui.style_mut().override_font_id = Some(font.clone());
@@ -271,142 +307,150 @@ impl FileView {
         let selected = client.file.as_ref().map(|f| f.path.clone());
         let mut toggle = None;
         let mut open = None;
-        egui::ScrollArea::vertical()
+        let mut scroll = egui::ScrollArea::vertical()
             .id_salt(("project-tree", &self.root))
-            .auto_shrink([false, false])
-            .show_rows(ui, height, self.rows.len(), |ui, range| {
-                for index in range {
-                    match &self.rows[index] {
-                        Row::Note(path, depth, note) => {
-                            let response = ui.add_sized(
-                                [ui.available_width(), height],
-                                egui::Label::new(RichText::new(note).color(chrome::SECONDARY))
-                                    .truncate(),
-                            );
-                            response.on_hover_text(format!("{}\n{}", path.display(), note));
-                            let _ = depth;
-                        }
-                        Row::Entry(entry, depth) => {
-                            let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), height),
-                                egui::Sense::click(),
-                            );
-                            let response = response.on_hover_text(format!(
-                                "{}{}{}",
-                                client.root.as_ref().unwrap().join(&entry.path).display(),
-                                if entry.kind == EntryKind::Link {
-                                    locale.text(
-                                        "\n链接（不自动跟随）",
-                                        "\nLink (not followed automatically)",
-                                    )
+            .auto_shrink([false, false]);
+        if let Some(row) = reveal_row {
+            scroll =
+                scroll.vertical_scroll_offset(row as f32 * (height + ui.spacing().item_spacing.y));
+        }
+        scroll.show_rows(ui, height, self.rows.len(), |ui, range| {
+            for index in range {
+                match &self.rows[index] {
+                    Row::Note(path, depth, note) => {
+                        let response = ui.add_sized(
+                            [ui.available_width(), height],
+                            egui::Label::new(RichText::new(note).color(chrome::SECONDARY))
+                                .truncate(),
+                        );
+                        response.on_hover_text(format!("{}\n{}", path.display(), note));
+                        let _ = depth;
+                    }
+                    Row::Entry(entry, depth) => {
+                        let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
+                        // Loading a folder can insert rows above an active pointer gesture.
+                        let response = ui.interact(
+                            rect,
+                            ui.make_persistent_id(("tree-entry", &entry.path)),
+                            egui::Sense::click(),
+                        );
+                        let response = response.on_hover_text(format!(
+                            "{}{}{}",
+                            client.root.as_ref().unwrap().join(&entry.path).display(),
+                            if entry.kind == EntryKind::Link {
+                                locale.text(
+                                    "\n链接（不自动跟随）",
+                                    "\nLink (not followed automatically)",
+                                )
+                            } else {
+                                ""
+                            },
+                            if entry.ignored {
+                                locale.text("\n已被 Git 忽略", "\nIgnored by Git")
+                            } else {
+                                ""
+                            }
+                        ));
+                        let active = selected.as_deref() == Some(entry.path.as_path());
+                        if active || response.hovered() {
+                            ui.painter().rect_filled(
+                                rect,
+                                3,
+                                if active {
+                                    chrome::SELECTED
                                 } else {
-                                    ""
+                                    chrome::HOVER
                                 },
-                                if entry.ignored {
-                                    locale.text("\n已被 Git 忽略", "\nIgnored by Git")
+                            );
+                        }
+                        if active {
+                            ui.painter().vline(
+                                rect.left(),
+                                rect.y_range(),
+                                egui::Stroke::new(2.0, chrome::WORKING),
+                            );
+                        }
+                        let mut left = rect.left() + *depth as f32 * 16.0 + 4.0;
+                        let center = rect.center().y;
+                        if entry.kind == EntryKind::Directory {
+                            ui.painter().text(
+                                egui::pos2(left, center),
+                                egui::Align2::LEFT_CENTER,
+                                if self.expanded.contains(&entry.path) {
+                                    "\u{eab4}"
                                 } else {
-                                    ""
-                                }
-                            ));
-                            let active = selected.as_deref() == Some(entry.path.as_path());
-                            if active || response.hovered() {
-                                ui.painter().rect_filled(
-                                    rect,
-                                    3,
-                                    if active {
-                                        chrome::SELECTED
-                                    } else {
-                                        chrome::HOVER
-                                    },
-                                );
-                            }
-                            if active {
-                                ui.painter().vline(
-                                    rect.left(),
-                                    rect.y_range(),
-                                    egui::Stroke::new(2.0, chrome::WORKING),
-                                );
-                            }
-                            let mut left = rect.left() + *depth as f32 * 16.0 + 4.0;
-                            let center = rect.center().y;
-                            if entry.kind == EntryKind::Directory {
+                                    "\u{eab6}"
+                                },
+                                glyph_font(font.size),
+                                chrome::SECONDARY,
+                            );
+                        }
+                        left += font.size + 4.0;
+                        match entry.kind {
+                            EntryKind::Directory | EntryKind::Link => {
+                                let glyph = if entry.kind == EntryKind::Link {
+                                    "\u{eaee}"
+                                } else if self.expanded.contains(&entry.path) {
+                                    "\u{eaf7}"
+                                } else {
+                                    "\u{ea83}"
+                                };
                                 ui.painter().text(
                                     egui::pos2(left, center),
                                     egui::Align2::LEFT_CENTER,
-                                    if self.expanded.contains(&entry.path) {
-                                        "\u{eab4}"
-                                    } else {
-                                        "\u{eab6}"
-                                    },
+                                    glyph,
                                     glyph_font(font.size),
-                                    chrome::SECONDARY,
+                                    if entry.kind == EntryKind::Link {
+                                        chrome::SECONDARY
+                                    } else {
+                                        chrome::WORKING
+                                    },
                                 );
                             }
-                            left += font.size + 4.0;
-                            match entry.kind {
-                                EntryKind::Directory | EntryKind::Link => {
-                                    let glyph = if entry.kind == EntryKind::Link {
-                                        "\u{eaee}"
-                                    } else if self.expanded.contains(&entry.path) {
-                                        "\u{eaf7}"
-                                    } else {
-                                        "\u{ea83}"
-                                    };
-                                    ui.painter().text(
-                                        egui::pos2(left, center),
-                                        egui::Align2::LEFT_CENTER,
-                                        glyph,
-                                        glyph_font(font.size),
-                                        if entry.kind == EntryKind::Link {
-                                            chrome::SECONDARY
-                                        } else {
-                                            chrome::WORKING
-                                        },
-                                    );
-                                }
-                                _ => {
-                                    file_icons::icon(&entry.name, false).paint(
-                                        ui,
-                                        egui::Rect::from_center_size(
-                                            egui::pos2(left + font.size / 2.0, center),
-                                            egui::Vec2::splat(font.size),
-                                        ),
-                                    );
-                                }
+                            _ => {
+                                file_icons::icon(&entry.name, false).paint(
+                                    ui,
+                                    egui::Rect::from_center_size(
+                                        egui::pos2(left + font.size / 2.0, center),
+                                        egui::Vec2::splat(font.size),
+                                    ),
+                                );
                             }
-                            left += font.size + 7.0;
-                            let bounds =
-                                egui::Rect::from_min_max(egui::pos2(left, rect.top()), rect.max);
-                            let mut text_ui = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .id_salt(("tree-file", &entry.path))
-                                    .max_rect(bounds)
-                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                            );
-                            text_ui.set_clip_rect(bounds.intersect(ui.clip_rect()));
-                            crate::ui_text::label_with_font(
-                                &mut text_ui,
-                                &entry.name,
-                                font.clone(),
-                                if entry.ignored {
-                                    chrome::SECONDARY
-                                } else {
-                                    chrome::TEXT
-                                },
-                                bounds.width().max(0.0),
-                            );
-                            if response.clicked() {
-                                if entry.kind == EntryKind::Directory {
-                                    toggle = Some(entry.path.clone());
-                                } else {
-                                    open = Some(entry.path.clone());
-                                }
+                        }
+                        left += font.size + 7.0;
+                        let bounds =
+                            egui::Rect::from_min_max(egui::pos2(left, rect.top()), rect.max);
+                        let mut text_ui = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt(("tree-file", &entry.path))
+                                .max_rect(bounds)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        );
+                        text_ui.set_clip_rect(bounds.intersect(ui.clip_rect()));
+                        crate::ui_text::label_with_font(
+                            &mut text_ui,
+                            &entry.name,
+                            font.clone(),
+                            if entry.ignored {
+                                chrome::SECONDARY
+                            } else {
+                                chrome::TEXT
+                            },
+                            bounds.width().max(0.0),
+                        );
+                        if response.clicked() {
+                            if entry.kind == EntryKind::Directory {
+                                toggle = Some(entry.path.clone());
+                            } else {
+                                open = Some(entry.path.clone());
                             }
                         }
                     }
                 }
-            });
+            }
+        });
         if let Some(path) = toggle {
+            self.reveal_pending = None;
             if self.expanded.remove(&path) {
                 self.expanded.retain(|p| !p.starts_with(&path));
                 client.collapse(&path);
@@ -430,26 +474,35 @@ impl FileView {
         open
     }
 
+    fn hide_search(&mut self, ctx: &egui::Context, client: &mut FileClient) {
+        if std::mem::take(&mut self.search_open) {
+            self.search_text.clear();
+            self.search_focus_pending = false;
+            self.search_scroll_reset = false;
+            client.set_search("");
+            ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::new(SEARCH_INPUT_ID)));
+        }
+    }
+
     fn search_field(&mut self, ui: &mut egui::Ui, client: &mut FileClient, locale: i18n::Locale) {
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("\u{ea6d}")
-                    .font(glyph_font(font(ui).size))
-                    .color(chrome::SECONDARY),
-            );
             let clear_width = if self.search_text.is_empty() {
                 0.0
             } else {
                 24.0 + ui.spacing().item_spacing.x
             };
+            let margin = egui::vec2(8.0, 4.0);
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.search_text)
                     .id(egui::Id::new(SEARCH_INPUT_ID))
-                    .hint_text(locale.text("搜索文件名或路径", "Find files by name or path"))
-                    .desired_width((ui.available_width() - clear_width).max(0.0))
+                    .hint_text(locale.text("搜索文件或文件夹", "Find files or folders"))
+                    .desired_width((ui.available_width() - clear_width - 2.0 * margin.x).max(0.0))
                     .char_limit(1024)
-                    .margin(egui::vec2(7.0, 5.0)),
+                    .margin(margin),
             );
+            if std::mem::take(&mut self.search_focus_pending) {
+                response.request_focus();
+            }
             let clear = !self.search_text.is_empty()
                 && ui
                     .add_sized(
@@ -477,18 +530,17 @@ impl FileView {
                     )
                 });
             }
+            if escape && self.search_text.is_empty() {
+                self.hide_search(ui.ctx(), client);
+                return;
+            }
             if clear || escape {
-                if escape && self.search_text.is_empty() {
-                    response.surrender_focus();
-                } else {
-                    self.search_text.clear();
-                    if clear {
-                        response.request_focus();
-                    }
-                }
+                self.search_text.clear();
+                response.request_focus();
             }
             // Synchronize on change only. A new request cancels the previous query.
             if response.changed() || clear || escape {
+                self.reveal_pending = None;
                 client.set_search(&self.search_text);
                 self.search_scroll_reset = true;
             }
@@ -502,7 +554,7 @@ fn search_results(
     client: &FileClient,
     locale: i18n::Locale,
     reset_scroll: bool,
-) -> Option<PathBuf> {
+) -> Option<SearchMatch> {
     let results = match &search.result {
         None => {
             ui.weak(locale.text("正在搜索…", "Searching…"));
@@ -519,8 +571,8 @@ fn search_results(
             "仅显示部分结果，可输入更具体的路径。",
             "Partial results. Try a more specific path.",
         ));
-    } else if results.paths.is_empty() {
-        ui.weak(locale.text("未找到匹配的文件", "No matching files"));
+    } else if results.entries.is_empty() {
+        ui.weak(locale.text("未找到匹配项", "No matches found"));
     }
     let font = font(ui);
     let path_font = egui::FontId::new((font.size - 2.0).max(1.0), font.family.clone());
@@ -535,10 +587,13 @@ fn search_results(
     if reset_scroll {
         scroll = scroll.vertical_scroll_offset(0.0);
     }
-    scroll.show_rows(ui, row_height, results.paths.len(), |ui, range| {
-        for path in &results.paths[range] {
-            let (rect, response) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), row_height),
+    scroll.show_rows(ui, row_height, results.entries.len(), |ui, range| {
+        for entry in &results.entries[range] {
+            let path = &entry.path;
+            let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row_height));
+            let response = ui.interact(
+                rect,
+                ui.make_persistent_id(("search-entry", path)),
                 egui::Sense::click(),
             );
             let absolute = root.join(path).display().to_string();
@@ -560,7 +615,17 @@ fn search_results(
                 rect.min + egui::vec2(6.0, 4.0),
                 egui::Vec2::splat(font.size),
             );
-            file_icons::icon(&name, false).paint(ui, icon_rect);
+            if entry.is_directory {
+                ui.painter().text(
+                    icon_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    PROJECT_FILES_ICON,
+                    glyph_font(font.size),
+                    chrome::WORKING,
+                );
+            } else {
+                file_icons::icon(&name, false).paint(ui, icon_rect);
+            }
             let bounds = egui::Rect::from_min_max(
                 egui::pos2(icon_rect.right() + 7.0, rect.top() + 3.0),
                 rect.max,
@@ -594,7 +659,7 @@ fn search_results(
                 }
             });
             if response.clicked() {
-                open = Some(path.clone());
+                open = Some(entry.clone());
             }
         }
     });
@@ -616,6 +681,9 @@ pub fn panel(
     git_open: &mut bool,
     files_open: &mut bool,
 ) -> PanelActions {
+    if !*files_open {
+        view.hide_search(ui.ctx(), client);
+    }
     if !*git_open && !*files_open {
         return PanelActions::default();
     }
@@ -638,7 +706,7 @@ pub fn panel(
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.spacing_mut().button_padding.x = 4.0;
                 ui.horizontal(|ui| {
-                    let controls = 3.0;
+                    let controls = 4.0;
                     let available =
                         (ui.available_width() - controls * (chrome::CONTROL + 4.0) - 8.0).max(0.0);
                     let font = font(ui);
@@ -693,29 +761,56 @@ pub fn panel(
                                 result.git.refresh = true;
                             }
                         }
-                        if *files_open
-                            && icon_button(
+                        if *files_open {
+                            let collapse = icon_button(
                                 ui,
                                 "\u{eac5}",
                                 locale.text("全部收起", "Collapse all folders"),
                                 false,
-                            )
-                            .clicked()
-                        {
-                            view.collapse_all(client);
+                            );
+                            if collapse.clicked() {
+                                view.collapse_all(client);
+                            }
+                            // The toolbar budget above leaves one slot to the left of collapse.
+                            if client.root.is_some() && !ui.is_sizing_pass() {
+                                let search = collapse.rect.translate(egui::vec2(
+                                    -chrome::CONTROL - ui.spacing().item_spacing.x,
+                                    0.0,
+                                ));
+                                let label = if view.search_open {
+                                    locale.text("收起搜索", "Hide file search")
+                                } else {
+                                    locale.text("搜索文件和文件夹", "Search files and folders")
+                                };
+                                if chrome::icon_at(
+                                    ui,
+                                    search,
+                                    egui::Id::new(SEARCH_BUTTON_ID),
+                                    chrome::ActionIcon::Search,
+                                    label,
+                                )
+                                .clicked()
+                                {
+                                    if view.search_open {
+                                        view.hide_search(ui.ctx(), client);
+                                    } else {
+                                        view.search_open = true;
+                                        view.search_focus_pending = true;
+                                    }
+                                }
+                            }
                         }
                     });
                 });
             });
-            if !*files_open && !*git_open {
-                return;
-            }
             if *files_open {
                 ui.separator();
-            }
-            if *files_open {
                 result.file = view.contents(ui, client);
             } else {
+                view.hide_search(ui.ctx(), client);
+                if !*git_open {
+                    return;
+                }
                 if git.is_some_and(|g| g.snapshot.is_some() && !g.watching) {
                     ui.weak(locale.text(
                         "目录监控不可用，可手动刷新。",
@@ -780,19 +875,34 @@ impl FileView {
                 |ui| {
                     ui.set_width(width);
                     file_icons::icon(&state.path.to_string_lossy(), false).show(ui, font.size);
+                    let path = state.path.to_string_lossy().replace('\\', "/");
+                    let absolute = root
+                        .as_ref()
+                        .map(|r| r.join(&state.path))
+                        .unwrap_or_else(|| state.path.clone());
                     ui.add(
-                        egui::Label::new(
-                            RichText::new(state.path.to_string_lossy().replace('\\', "/")).strong(),
-                        )
-                        .truncate(),
+                        egui::Label::new(RichText::new(&path).strong())
+                            .selectable(true)
+                            .truncate(),
                     )
-                    .on_hover_text(
-                        root.as_ref()
-                            .map(|r| r.join(&state.path))
-                            .unwrap_or_else(|| state.path.clone())
-                            .display()
-                            .to_string(),
-                    );
+                    .on_hover_text(absolute.to_string_lossy())
+                    .context_menu(|ui| {
+                        if ui
+                            .button(locale.text("复制相对路径", "Copy relative path"))
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(path);
+                            ui.close();
+                        }
+                        if root.is_some()
+                            && ui
+                                .button(locale.text("复制完整路径", "Copy full path"))
+                                .clicked()
+                        {
+                            ui.ctx().copy_text(absolute.to_string_lossy().into_owned());
+                            ui.close();
+                        }
+                    });
                 },
             );
         }

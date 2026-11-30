@@ -4,6 +4,25 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## Unreleased
+
+## [0.18.0] - 2026-11-30
+
+### Added
+
+- Find folders by name or path in the Files panel. Select a result to reveal and expand it in the file tree.
+- Drag to select, select the current page, and copy text in read-only source previews. Copy the file path from the document title.
+
+### Improved
+
+- Click the magnifier in the Files toolbar to open and focus the search field.
+- Mark the current Git commit with a green ring and center dot, and make regular commit dots slightly larger. Align the current branch along a straight green line and give side branches their own node and line colors.
+
+### Fixed
+
+- Vertically center Markdown table headers and body cells.
+- Fix a flashing outline when switching folders in the Files panel.
+
 ## [0.17.2] - 2026-11-30
 
 ### Fixed

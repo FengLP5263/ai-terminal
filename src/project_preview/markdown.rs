@@ -163,7 +163,7 @@ fn table_ui(
     }
     let available = ui.available_width().max(1.0);
     let mut widths = vec![2.0 * CELL_SIDE_PADDING + 1.0; count];
-    let mut heights = vec![MIN_ROW_HEIGHT; table.rows.len()];
+    let mut cell_sizes = vec![vec![egui::Vec2::ZERO; count]; table.rows.len()];
     // Measure the same inline widgets that are painted, including images and links.
     for (row_index, row) in table.rows.iter().enumerate() {
         for (column, width) in widths.iter_mut().enumerate() {
@@ -176,7 +176,7 @@ fn table_ui(
                 row_index == 0,
             );
             *width = width.max(measured.x.ceil() + 2.0 * CELL_SIDE_PADDING);
-            heights[row_index] = heights[row_index].max(measured.y + 2.0 * CELL_VERTICAL_PADDING);
+            cell_sizes[row_index][column] = measured;
         }
     }
     let natural_width: f32 = widths.iter().sum();
@@ -190,9 +190,8 @@ fn table_ui(
             *column = floor + (*column - floor) * fraction;
         }
         for (row_index, row) in table.rows.iter().enumerate() {
-            let mut height = MIN_ROW_HEIGHT;
             for (column, &width) in widths.iter().enumerate() {
-                let measured = measure_cell(
+                cell_sizes[row_index][column] = measure_cell(
                     ui,
                     (id, row_index, column, "wrapped"),
                     row.get(column).map_or("", String::as_str),
@@ -200,9 +199,7 @@ fn table_ui(
                     width,
                     row_index == 0,
                 );
-                height = height.max(measured.y + 2.0 * CELL_VERTICAL_PADDING);
             }
-            heights[row_index] = height;
         }
     }
     ui.vertical(|ui| {
@@ -213,7 +210,11 @@ fn table_ui(
             .show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    for (row_index, (row, height)) in table.rows.iter().zip(heights).enumerate() {
+                    for (row_index, (row, sizes)) in table.rows.iter().zip(cell_sizes).enumerate() {
+                        let height = sizes
+                            .iter()
+                            .map(|size| size.y + 2.0 * CELL_VERTICAL_PADDING)
+                            .fold(MIN_ROW_HEIGHT, f32::max);
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
                         let fill = if row_index % 2 == 0 {
@@ -226,16 +227,19 @@ fn table_ui(
                         ui.painter()
                             .rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
                         let mut x = rect.left();
-                        for (column, cell_width) in widths.iter().enumerate() {
+                        for (column, (&cell_width, size)) in widths.iter().zip(sizes).enumerate() {
+                            let content_width = (cell_width - 2.0 * CELL_SIDE_PADDING).max(1.0);
+                            let center =
+                                table.alignment[column] == Alignment::Center || row_index == 0;
+                            let gutter = if center {
+                                ((content_width - size.x) / 2.0).max(0.0)
+                            } else {
+                                0.0
+                            };
+                            let content_left = x + CELL_SIDE_PADDING;
                             let max_rect = egui::Rect::from_min_size(
-                                egui::pos2(
-                                    x + CELL_SIDE_PADDING,
-                                    rect.top() + CELL_VERTICAL_PADDING,
-                                ),
-                                egui::vec2(
-                                    (cell_width - 2.0 * CELL_SIDE_PADDING).max(1.0),
-                                    height - 2.0 * CELL_VERTICAL_PADDING,
-                                ),
+                                egui::pos2(content_left + gutter, rect.center().y - size.y / 2.0),
+                                egui::vec2(content_width, size.y),
                             );
                             let mut cell_ui = ui.new_child(
                                 egui::UiBuilder::new()
@@ -243,12 +247,18 @@ fn table_ui(
                                     .max_rect(max_rect)
                                     .layout(egui::Layout::top_down(egui::Align::Min)),
                             );
+                            cell_ui.set_clip_rect(ui.clip_rect().intersect(
+                                egui::Rect::from_min_max(
+                                    egui::pos2(content_left, rect.top()),
+                                    egui::pos2(content_left + content_width, rect.bottom()),
+                                ),
+                            ));
                             inline(
                                 &mut cell_ui,
                                 row.get(column).map_or("", String::as_str),
                                 md,
                                 clicked,
-                                table.alignment[column] == Alignment::Center || row_index == 0,
+                                false,
                                 None,
                                 row_index == 0,
                             );
@@ -272,7 +282,13 @@ fn measure_cell(
     width: f32,
     strong: bool,
 ) -> egui::Vec2 {
-    let mut measure = ui.new_child(egui::UiBuilder::new().id_salt(id).invisible().sizing_pass());
+    let mut measure = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(id)
+            .layout(egui::Layout::top_down(egui::Align::Min))
+            .invisible()
+            .sizing_pass(),
+    );
     measure.set_width((width - 2.0 * CELL_SIDE_PADDING).max(1.0));
     inline(
         &mut measure,

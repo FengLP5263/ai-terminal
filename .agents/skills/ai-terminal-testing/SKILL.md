@@ -20,6 +20,8 @@ description: 验证 ai-terminal 的离线 Rust 回归、治理脚本、Windows �
 .\scripts\windows\project.ps1 measure-idle -Release
 ```
 
+使用 `.\scripts\windows\project.ps1 preview` 打开可交互验收项目。指南与覆盖清单联系实际样例、离线回归、原生探针和实机步骤。检查新增套件是否已登记，并在功能改动时更新 `tests/fixtures/preview/`。运行期数据放在独立 `output/preview-*/`。
+
 POSIX 配对入口见 scripts/README.md，macOS/Linux 只验证支持的静态治理／ZIP 校验。
 测试保留现有模块内和 tests/ 布局。常规 test 包括 Rust workspace 与 Python 包校验测试，不调用模型 API。
 Codex 配置测试在 CLI 未安装时可能跳过；Windows 的实际安装／真回合必须另行记录。

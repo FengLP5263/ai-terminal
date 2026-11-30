@@ -21,6 +21,7 @@ PowerShell 可用 Get-Help 查看完整命令头；POSIX 使用 --help。Python 
 | ci | project.ps1 ci | project.sh ci | governance + check + test | 2026-10-30 Windows 通过；Git Bash 相关分支通过 |
 | build | project.ps1 build | project.sh build | debug 构建 | Windows 既有实现；新入口静态检查 |
 | run | project.ps1 run | project.sh run | 构建并打开交互窗口 | Windows 既有实现；本轮不重复开窗 |
+| preview | project.ps1 preview | project.sh preview -GenerateOnly | 生成验收项目，并可在 Windows 构建和打开隔离窗口 | Windows 原生；数据可跨平台生成 |
 | release | project.ps1 release | project.sh release | release 构建 | 2026-10-30 package 调用通过 |
 | smoke | project.ps1 smoke -Release | project.sh smoke -Release | 隔离真实 PTY、合成状态、GPU 截图和回收 | 2026-10-30 Windows 通过；Git Bash 相关分支通过 |
 | measure-idle | project.ps1 measure-idle -Release | project.sh measure-idle -Release | 管理器短窗口 CPU/内存测量 | 2026-10-30 Windows 通过；Git Bash 相关分支通过 |
@@ -36,7 +37,7 @@ Windows 构建由 `build.rs` 编译程序图标资源；需 Windows SDK 的 rc.e
 
 ## 参数与影响
 
-- Action 默认 governance。Release 仅切换 smoke/measure 的 debug/release 目录，测试前需已构建。
+- Action 默认 governance。-Release 为 preview、smoke 和 measure-idle 选用优化构建。后两项需事先构建。
 - Label 只允许字母、数字、连字符；Profile 为真实模型 helper 的 debug/release，默认 release。
 - package 默认拒绝脏工作区；-AllowDirty 仅本地验收并在 manifest 标记，不能冒充干净发行。
 - package 另在 `<ZIP 同名>.release/` 生成 `ai-terminal-windows-x64-update.json`。正式发行时与干净 ZIP 同时上传，保留两个附件的文件名。verify-package 会核对同目录结构中的更新附件，历史 ZIP 仍可单独校验。
@@ -44,6 +45,18 @@ Windows 构建由 `build.rs` 编译程序图标资源；需 Windows SDK 的 rc.e
 - .tools/env.ps1 和 .tools/cargo-network.toml 是可选且忽略的本机配置，不含在包和提交中。
 - 错误返回非零；默认检查不升级依赖、不改用户数据、不操作远端。新包在 output/packages/ 唯一目录，不覆盖运行中的预览。
 - 旧 scripts/dev.ps1、smoke.ps1、measure-idle.ps1、verify-claude.py 保留为兼容实现；使用同一权限和失败边界。
+
+## 本地验收项目
+
+```powershell
+.\scripts\windows\project.ps1 preview
+.\scripts\windows\project.ps1 preview -Release
+.\scripts\windows\project.ps1 preview -GenerateOnly
+```
+
+`sh scripts/posix/project.sh preview -GenerateOnly` 同样可生成数据。需要 Python、Git 和含 libx264 编码器的 FFmpeg，用于本地生成视频及图片样例。每次生成独立的 `output/preview-*/`，完整路径记录在 `preview.json`。Windows 默认构建、打开样例并定位到 README；`-GenerateOnly` 只生成项目、独立会话配置及 Git 样例。
+
+从 README 进入《验收指南》，再打开《覆盖清单》。样例和映射以 `tests/fixtures/preview/` 为入口，资源由 `scripts/preview_project.py` 生成。可见行为有变化时同时更新用例和指南；纯协议、真实输入、Agent 和安装更新在清单中指向对应探针或实机流程。治理检查会拒绝漏列的新测试套件、原生探针和失效引用。
 
 ## 当前 CI 边界
 
@@ -180,7 +193,7 @@ git_probe 的 JSON 样例现带 UTF-8 BOM 与正常中文；沿用现有命令�
 
 Windows 原生设置入口：`ai-terminal.exe --settings`；可组合 `--data-dir <目录>` 用于隔离预览。现有 Windows／POSIX project 动作及参数不变；POSIX 非 Windows 平台仍明确拒绝原生 GUI 动作。
 
-项目文件原生核查（Windows）：`cargo build --offline --locked --release --bins --example project_files_probe` 后运行 `target/release/examples/project_files_probe.exe output/<unique-project-files>`。使用正式文件树／共享面板／只读文档和自建样例，生成中英、多档缩放、异常文件、透明 PNG、JPEG、SVG、Markdown 表格／代码／插图及大文本下一页 18 张图；一个真实无 profile PowerShell PTY 在查看期间保持身份，探针 Job 仅回收自身进程。不读用户配置、不执行样例代码或模型。既有 Windows／POSIX 动作与参数不变，非 Windows 原生动作仍明确失败。
+项目文件原生核查（Windows）：`cargo build --offline --locked --release --bins --example project_files_probe` 后运行 `target/release/examples/project_files_probe.exe output/<unique-project-files>`。使用正式文件树／共享面板／只读文档和自建样例，生成中英、多档缩放、异常文件、透明 PNG、JPEG、SVG、Markdown 表格／代码／插图、大文本下一页及文件搜索的截图；一个真实无 profile PowerShell PTY 在查看期间保持身份，探针 Job 仅回收自身进程。不读用户配置、不执行样例代码或模型。既有 Windows／POSIX 动作与参数不变，非 Windows 原生动作仍明确失败。 末尾加 `search` 可单独核查文件搜索，用键盘触发工具栏按钮展开并聚焦输入框，再搜索并截图。
 
 0.9.0 README 的 `files` 模式仅在自己的输出目录建立固定示例文件，复用正式文件树和只读正文组件；对外顶部路径固定为示例，不读取用户项目。核对两套 project-files 原生 PNG、当前文件标记、文件夹图标、语法颜色、缩进与 emoji 后原样复制并记录摘要。
 

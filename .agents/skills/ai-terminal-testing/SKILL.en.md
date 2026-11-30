@@ -4,6 +4,8 @@ Native file-paste checks (Windows): build with `cargo build --offline --locked -
 
 [简体中文](SKILL.md) | English
 
+Open the interactive acceptance project with `.\scripts\windows\project.ps1 preview`. Its guide and coverage index link the fixtures, offline regressions, native probes and device checks. Register new suites and update `tests/fixtures/preview/` with visible feature changes. Each run keeps its data in a separate `output/preview-*/` directory.
+
 Sidebar hover emoji: `cargo test --offline --locked --test ui_text --test sidebar_interaction` checks original multiline content, complete graphemes, native color textures and narrow wrapping. Build/run sidebar_tooltip_probe as documented in scripts/README.md; visually review six native expanded/collapsed and two header captures at 100%/114%/200% and verify clean exit. Names, long paths, groups and status hints are fixed fixtures; no PTY, Agent/model, user configuration or system input injection. Synthetic hover does not establish real Agent-task acceptance.
 
 The terminal-link regression `cargo test --offline --locked -p egui_term --lib opening_link_releases_grid` uses a separate test process with a ten-second deadline, no-profile PowerShell, and fixed example.invalid text. It checks no launch without a hovered link, exact target extraction, both FairMutex locks released during the launcher callback, and subsequent scrolling/synchronization. An injected launcher prevents browser opening and model requests. The old nested-lock path must time out; native smoke and screenshots are checked separately.

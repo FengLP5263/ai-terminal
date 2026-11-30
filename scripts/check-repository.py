@@ -16,6 +16,7 @@ import sys
 import tomllib
 import check_bilingual
 import package as project_package
+from preview_project import scenario_catalog
 
 ROOT=Path(__file__).resolve().parent.parent
 NATIVE_EXECUTABLE='assets/windows/conpty/x64/OpenConsole.exe'
@@ -25,6 +26,10 @@ REQUIRED += ['.agents/skills/ai-terminal-'+name+'/SKILL.md' for name in ['develo
 
 def check():
     errors=[]
+    try:
+        scenario_catalog(ROOT)
+    except (OSError, ValueError) as exc:
+        errors.append(f'preview coverage index: {exc}')
     for item in REQUIRED:
         if not (ROOT/item).is_file():errors.append('missing: '+item)
     try:project_package.release_notes(tomllib.loads((ROOT/'Cargo.toml').read_text(encoding='utf-8'))['package']['version'])
