@@ -1,7 +1,7 @@
 use super::package;
 use std::{
     fs,
-    io::{Cursor, Write},
+    io::{self, Cursor, Write},
 };
 use zip::write::SimpleFileOptions;
 
@@ -61,4 +61,99 @@ fn verifies_package_before_activation_and_detects_later_runtime_damage() {
     fs::write(stage.join("OpenConsole.exe"), b"old").unwrap();
     assert!(package::verify_runtime(&stage, &version, false).is_err());
     assert_eq!(fs::read(&current).unwrap(), b"existing launcher");
+}
+
+fn check_result(updater: &mut super::Updater, result: io::Result<Option<super::Offer>>) {
+    let (sender, receiver) = super::mpsc::sync_channel(1);
+    assert!(sender.send(result).is_ok());
+    updater.task = Some(super::Task::Check(receiver));
+}
+
+fn update_offer(version: &str, current: &super::Version) -> super::Offer {
+    let manifest = serde_json::json!({
+        "schema_version": 1, "version": version, "dirty": false,
+        "notes": {"zh_cn": "", "en": ""},
+        "name": format!("ai-terminal-v{version}-windows-x64-sample.zip"),
+        "size": 1024, "sha256": "a".repeat(64)
+    });
+    let release = super::release::select(&serde_json::to_vec(&manifest).unwrap(), current)
+        .unwrap()
+        .unwrap();
+    super::Offer {
+        version: release.version.clone(),
+        notes: release.notes.clone(),
+        payload: super::Payload::Remote(release),
+    }
+}
+
+fn updater_at(root: &std::path::Path, now: super::Instant) -> super::Updater {
+    let install = super::Install::resolve(root, &[], false).unwrap();
+    let (restart, _) = super::mpsc::sync_channel(1);
+    let mut updater = super::Updater::new(
+        install,
+        super::Source::GitHub,
+        super::Version::new(0, 17, 1),
+        false,
+        restart,
+    );
+    updater.next_check = now;
+    updater
+}
+
+fn discover_mock(_: super::Source, current: &super::Version) -> io::Result<Option<super::Offer>> {
+    Ok(Some(update_offer("0.18.0", current)))
+}
+
+#[test]
+fn pending_update_is_refreshed_and_preserved_during_a_failed_check() {
+    let root = tempfile::tempdir().unwrap();
+    let now = super::Instant::now();
+    let ctx = egui::Context::default();
+    let mut updater = updater_at(root.path(), now);
+    let old_offer = update_offer("0.17.2", &updater.current);
+    check_result(&mut updater, Ok(Some(old_offer)));
+    updater.poll_at(&ctx, now, discover_mock);
+
+    let due = now + super::CHECK_INTERVAL;
+    updater.poll_at(&ctx, due - super::Duration::from_secs(1), discover_mock);
+    assert!(updater.task.is_none());
+    updater.poll_at(&ctx, due, discover_mock);
+    let Some(super::Task::Check(receiver)) = updater.task.take() else {
+        panic!("an existing offer prevented the next discovery");
+    };
+    let newer = receiver
+        .recv_timeout(super::Duration::from_secs(2))
+        .unwrap();
+    check_result(
+        &mut updater,
+        Err(io::Error::from(io::ErrorKind::ConnectionReset)),
+    );
+    updater.poll_at(&ctx, due, discover_mock);
+    assert_eq!(
+        updater.offer.as_ref().unwrap().version.to_string(),
+        "0.17.2"
+    );
+    check_result(&mut updater, newer);
+    updater.poll_at(&ctx, due + super::CHECK_RETRIES[0], discover_mock);
+    assert_eq!(updater.offer.unwrap().version.to_string(), "0.18.0");
+}
+
+#[test]
+fn failed_startup_checks_retry_quickly_then_back_off_and_reset_on_success() {
+    let root = tempfile::tempdir().unwrap();
+    let mut now = super::Instant::now();
+    let ctx = egui::Context::default();
+    let mut updater = updater_at(root.path(), now);
+    for delay in [10, 60, 900, 900] {
+        check_result(&mut updater, Err(io::Error::from(io::ErrorKind::NotFound)));
+        updater.poll_at(&ctx, now, discover_mock);
+        now += super::Duration::from_secs(delay);
+        assert_eq!(updater.next_check, now);
+    }
+    check_result(&mut updater, Ok(None));
+    updater.poll_at(&ctx, now, discover_mock);
+    assert_eq!(updater.next_check, now + super::CHECK_INTERVAL);
+    check_result(&mut updater, Err(io::Error::from(io::ErrorKind::TimedOut)));
+    updater.poll_at(&ctx, now, discover_mock);
+    assert_eq!(updater.next_check, now + super::Duration::from_secs(10));
 }
