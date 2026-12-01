@@ -6,6 +6,13 @@ Record user-visible additions, improvements, fixes, and compatibility changes fo
 
 ## Unreleased
 
+## [0.18.1] - 2026-12-01
+
+### Fixed
+
+- Continue checking hourly while an update is pending and refresh the offer when a newer stable release is found.
+- Retry connection failures or a missing manifest after 10 seconds and 60 seconds, then every 15 minutes if failures continue.
+
 ## [0.18.0] - 2026-11-30
 
 ### Added

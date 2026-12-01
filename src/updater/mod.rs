@@ -17,8 +17,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
-const CHECK_RETRY: Duration = Duration::from_secs(15 * 60);
+const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const CHECK_RETRIES: [Duration; 3] = [
+    Duration::from_secs(10),
+    Duration::from_secs(60),
+    Duration::from_secs(15 * 60),
+];
 
 #[derive(Clone)]
 pub enum Source {
@@ -130,6 +134,8 @@ enum Task {
     Prepare(Receiver<io::Result<Staged>>, Arc<AtomicU32>),
 }
 
+type Discover = fn(Source, &Version) -> io::Result<Option<Offer>>;
+
 pub struct Updater {
     install: Install,
     source: Source,
@@ -138,6 +144,7 @@ pub struct Updater {
     pub error: Option<String>,
     pub open: bool,
     next_check: Instant,
+    retry_step: usize,
     task: Option<Task>,
     staged: Option<Staged>,
     activate: bool,
@@ -162,6 +169,7 @@ impl Updater {
             error: None,
             open: false,
             next_check: Instant::now(),
+            retry_step: 0,
             task: None,
             staged: None,
         }
@@ -169,27 +177,47 @@ impl Updater {
 
     /// Files are fully verified before the app begins saving and closing sessions.
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+        self.poll_at(ctx, Instant::now(), Offer::discover)
+    }
+
+    fn schedule_retry(&mut self, now: Instant) {
+        self.next_check = now + CHECK_RETRIES[self.retry_step];
+        self.retry_step = (self.retry_step + 1).min(CHECK_RETRIES.len() - 1);
+    }
+
+    fn poll_at(&mut self, ctx: &egui::Context, now: Instant, discover: Discover) -> bool {
         match self.task.as_ref() {
             Some(Task::Check(receiver)) => match receiver.try_recv() {
                 Ok(offer) => {
-                    match offer {
-                        Ok(offer) => self.offer = offer,
-                        Err(_) => self.next_check = Instant::now() + CHECK_RETRY,
-                    }
                     self.task = None;
-                    #[cfg(feature = "update-preview")]
-                    if let Source::Preview { apply, .. } = self.source
-                        && self.offer.is_some()
-                    {
-                        self.open = true;
-                        if apply {
-                            self.start(ctx);
+                    match offer {
+                        Ok(offer) => {
+                            self.next_check = now + CHECK_INTERVAL;
+                            self.retry_step = 0;
+                            let changed = offer.as_ref().map(|offer| &offer.version)
+                                != self.offer.as_ref().map(|offer| &offer.version);
+                            if changed {
+                                self.error = None;
+                            }
+                            self.offer = offer;
+                            self.open &= self.offer.is_some();
+                            #[cfg(feature = "update-preview")]
+                            if let Source::Preview { apply, .. } = self.source
+                                && self.offer.is_some()
+                                && changed
+                            {
+                                self.open = true;
+                                if apply {
+                                    self.start(ctx);
+                                }
+                            }
                         }
+                        Err(_) => self.schedule_retry(now),
                     }
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.task = None;
-                    self.next_check = Instant::now() + CHECK_RETRY;
+                    self.schedule_retry(now);
                 }
                 Err(TryRecvError::Empty) => {}
             },
@@ -210,26 +238,28 @@ impl Updater {
                 }
                 Err(TryRecvError::Empty) => {}
             },
-            None if Instant::now() >= self.next_check && self.offer.is_none() => {
-                self.next_check = Instant::now() + CHECK_INTERVAL;
+            None if now >= self.next_check => {
                 let current = self.current.clone();
                 let source = self.source.clone();
-                if let Ok(receiver) = background(ctx, move || Offer::discover(source, &current)) {
+                if let Ok(receiver) = background(ctx, move || discover(source, &current)) {
                     self.task = Some(Task::Check(receiver));
                 } else {
-                    self.next_check = Instant::now() + CHECK_RETRY;
+                    self.schedule_retry(now);
                 }
             }
             None => {}
         }
-        if self.task.is_none() && self.offer.is_none() {
-            ctx.request_repaint_after(self.next_check.saturating_duration_since(Instant::now()));
+        if self.task.is_none() {
+            ctx.request_repaint_after(self.next_check.saturating_duration_since(now));
         }
         false
     }
 
     pub fn start(&mut self, ctx: &egui::Context) {
-        let Some(offer) = self.offer.clone().filter(|_| self.task.is_none()) else {
+        if matches!(self.task, Some(Task::Prepare(..))) {
+            return;
+        }
+        let Some(offer) = self.offer.clone() else {
             return;
         };
         let install = self.install.clone();

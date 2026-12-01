@@ -185,7 +185,7 @@
   {
     "id": "release",
     "title": "发行包、安装、更新、回退和技能包",
-    "method": "优化版探针及独立安装验收",
+    "method": "更新发现调度离线回归、Windows WinHTTP 公开附件回读及独立安装验收",
     "paths": [],
     "checks": [
       "tests/test_installer.py",
@@ -196,6 +196,7 @@
       "scripts/installer.py",
       "scripts/package.py",
       "scripts/skill_bundle.py",
+      "src/updater/mod.rs",
       "src/updater/tests.rs",
       "src/updater/release.rs"
     ]

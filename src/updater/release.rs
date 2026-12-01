@@ -35,12 +35,8 @@ struct Manifest {
 
 pub(super) fn check(current: &Version) -> io::Result<Option<Release>> {
     let path = format!("/{REPOSITORY}/releases/latest/download/{UPDATE_MANIFEST}");
-    match http::get(&path, RELEASE_LIMIT, |_| {}) {
-        Ok(metadata) => select(&metadata, current),
-        // Releases before the in-app updater do not have this attachment.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
+    let metadata = http::get(&path, RELEASE_LIMIT, |_| {})?;
+    select(&metadata, current)
 }
 
 impl Release {
@@ -61,7 +57,7 @@ impl Release {
     }
 }
 
-fn select(bytes: &[u8], current: &Version) -> io::Result<Option<Release>> {
+pub(super) fn select(bytes: &[u8], current: &Version) -> io::Result<Option<Release>> {
     let manifest: Manifest = serde_json::from_slice(bytes)?;
     let Ok(version) = Version::parse(&manifest.version) else {
         return Ok(None);
@@ -109,15 +105,40 @@ mod tests {
     #[test]
     #[ignore = "uses the public GitHub Releases network"]
     fn verifies_a_published_windows_zip_over_https() {
-        let release = check(&Version::new(0, 0, 0))
-            .expect("read the GitHub latest release attachment through WinHTTP")
-            .unwrap_or_else(|| Release {
-                version: Version::new(0, 16, 0),
-                notes: Notes::default(),
-                name: "ai-terminal-v0.16.0-windows-x64-20261125T171542Z-d7ede8.zip".into(),
-                size: 11_669_576,
-                sha256: "21589e3ef3434cb14b4e653fb05e73a27212111683590d9dee371b78012d2878".into(),
-            });
+        use crate::updater::{Install, Payload, Source, Updater};
+        use std::{
+            sync::mpsc,
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let profile = tempfile::tempdir().unwrap();
+        let install = Install::resolve(profile.path(), &[], false).unwrap();
+        let (restart, _receiver) = mpsc::sync_channel(1);
+        let mut updater = Updater::new(
+            install,
+            Source::GitHub,
+            Version::new(0, 17, 2),
+            false,
+            restart,
+        );
+        let ctx = egui::Context::default();
+        let deadline = Instant::now() + Duration::from_secs(90);
+        let release = loop {
+            updater.poll(&ctx);
+            if let Some(offer) = updater.offer.take() {
+                match offer.payload {
+                    Payload::Remote(release) => break release,
+                    #[cfg(feature = "update-preview")]
+                    Payload::Local(_) => unreachable!("the test uses GitHub"),
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no GitHub offer after automatic retries"
+            );
+            thread::sleep(Duration::from_millis(100));
+        };
         let mut progress = 0.0;
         let bytes = release
             .download(|value| progress = value)
