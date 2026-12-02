@@ -2,6 +2,7 @@
 use super::{chrome, display_text, header_font, i18n};
 use crate::git::{PatchKind, PatchResult};
 use egui::{Color32, FontId, Id, RichText, text::CCursor};
+use std::sync::{Arc, Weak};
 
 mod selection;
 pub(crate) use selection::Selection;
@@ -68,29 +69,36 @@ pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
                 )
                 .on_hover_ui(|ui| {
                     ui.label(&result.path);
-                    if let Some(patch) = &result.data {
-                        if !patch.binary {
-                            ui.weak(
-                                locale.text(
-                                    "UTF-8 · 按提交原文显示",
-                                    "UTF-8 · Original committed text",
-                                ),
-                            );
-                        }
-                        for line in patch
-                            .lines
-                            .iter()
-                            .filter(|l| l.kind == PatchKind::Note)
-                            .take(6)
-                        {
-                            ui.weak(display_text(&line.text, 300));
-                        }
-                    }
+                    show_metadata(ui, result);
                 });
             },
         );
     }
     ui.separator();
+    show_body(ui, result);
+    close
+}
+
+pub(crate) fn show_metadata(ui: &mut egui::Ui, result: &PatchResult) {
+    let locale = i18n::locale(ui.ctx());
+    if let Some(patch) = &result.data {
+        if !patch.binary {
+            ui.weak(locale.text("UTF-8 · 按提交原文显示", "UTF-8 · Original committed text"));
+        }
+        for line in patch
+            .lines
+            .iter()
+            .filter(|line| line.kind == PatchKind::Note)
+            .take(6)
+        {
+            ui.weak(display_text(&line.text, 300));
+        }
+    }
+}
+
+pub(crate) fn show_body(ui: &mut egui::Ui, result: &PatchResult) {
+    let locale = i18n::locale(ui.ctx());
+    ui.style_mut().override_font_id = Some(header_font(ui));
     if result.loading && result.data.is_none() {
         ui.weak(locale.text("正在读取文件差异…", "Reading file diff…"));
     }
@@ -127,15 +135,23 @@ pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
         if patch.presentation.rows.is_empty() && !patch.binary {
             ui.weak(locale.text("文件内容为空。", "File is empty."));
         }
+        let state_id = ui.make_persistent_id("git-diff-text-selection");
+        let document = Arc::downgrade(patch);
+        let mut selection = ui.data_mut(|data| {
+            data.remove_temp::<(Weak<crate::git::FilePatch>, Selection)>(state_id)
+                .filter(|(previous, _)| previous.ptr_eq(&document))
+                .map(|(_, selection)| selection)
+                .unwrap_or_default()
+        });
         body(
             ui,
             patch,
             ("git-file-diff", &result.source, &result.path),
             false,
-            None,
+            &mut selection,
         );
+        ui.data_mut(|data| data.insert_temp(state_id, (document, selection)));
     }
-    close
 }
 
 /// Shared source rendering for diffs and ordinary project documents; only visible rows are laid out.
@@ -144,7 +160,7 @@ pub(crate) fn body(
     patch: &crate::git::FilePatch,
     salt: impl std::hash::Hash + std::fmt::Debug,
     single_numbers: bool,
-    mut selection: Option<&mut Selection>,
+    selection: &mut Selection,
 ) {
     let font = header_font(ui);
     ui.style_mut().override_font_id = Some(font.clone());
@@ -157,15 +173,13 @@ pub(crate) fn body(
     let gutter = char_width * if single_numbers { 8.0 } else { 16.0 };
     let width = (gutter + patch.max_columns as f32 * char_width + 20.0).max(ui.available_width());
     let selection_id = ui.make_persistent_id(("source-selection", &salt));
-    ui.scope(|ui| {
+    ui.push_id(("diff-source-body", &salt), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::both()
-            .id_salt(salt)
+            .id_salt(&salt)
             .auto_shrink([false, false])
             .show_rows(ui, row_height, patch.presentation.rows.len(), |ui, rows| {
-                if let Some(selection) = selection.as_deref_mut()
-                    && !rows.is_empty()
-                {
+                if !rows.is_empty() {
                     let first = ui.max_rect().min;
                     let response = ui
                         .interact(
@@ -245,10 +259,7 @@ pub(crate) fn body(
                         );
                     }
                     let galley = line_galley(ui, &font, line, row);
-                    if let Some((start, end, continues)) = selection
-                        .as_deref()
-                        .and_then(|selection| selection.columns(index, &line.text))
-                    {
+                    if let Some((start, end, continues)) = selection.columns(index, &line.text) {
                         let x = |column| {
                             text_origin.x + galley.pos_from_cursor(CCursor::new(column)).left()
                         };

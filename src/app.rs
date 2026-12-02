@@ -88,7 +88,7 @@ struct Session {
     spec: SessionSpec,
     unnamed: bool,
     project_panel: model::ProjectPanel,
-    file_preview: Option<SessionFilePreview>,
+    document_tabs: Option<ai_terminal::project_ui::DocumentTabs>,
     status: Status,
     backend: Option<TerminalBackend>,
     job: Option<crate::platform::ProcessJob>,
@@ -103,11 +103,6 @@ struct Session {
     shells: Vec<ShellFrame>,
     title_attempt: Option<(session_titles::Target, bool)>,
 }
-struct SessionFilePreview {
-    file: ai_terminal::project_files::FileBookmark,
-    view: Option<ai_terminal::project_preview::ViewBookmark>,
-}
-
 struct ShellFrame {
     agent: Agent,
     invocation: String,
@@ -120,7 +115,7 @@ impl Session {
             spec,
             unnamed: false,
             project_panel: Default::default(),
-            file_preview: None,
+            document_tabs: None,
             status: Status::default(),
             backend: None,
             job: None,
@@ -887,6 +882,7 @@ impl App {
             && !self.confirm_exit
             && self.git.as_ref().is_none_or(|g| g.patch.is_none())
             && self.project_files.file.is_none()
+            && !self.project_view.has_documents()
             && self.closing.is_none()
     }
     fn sync_visibility(&self) {
@@ -905,19 +901,17 @@ impl App {
         }
     }
     fn open_project_file(&mut self, path: &std::path::Path, ctx: &egui::Context) {
-        if self
-            .project_files
-            .file
-            .as_ref()
-            .is_none_or(|file| file.path != path)
-        {
-            self.project_view.release_document(ctx);
-            self.project_files.open_file(path);
-        }
-        if let Some(git) = &mut self.git {
-            git.close_patch();
-        }
+        self.project_view
+            .open_document(ctx, &mut self.project_files, self.git.as_mut(), path);
         self.sync_visibility();
+    }
+
+    fn close_project_document(&mut self, ctx: &egui::Context, diff: bool) {
+        self.project_view
+            .close_document(ctx, &mut self.project_files, self.git.as_mut(), diff);
+        self.terminal_focus_pending = true;
+        self.sync_visibility();
+        ctx.request_repaint();
     }
 
     fn activate(&mut self, id: String, ctx: &egui::Context) {
@@ -925,32 +919,26 @@ impl App {
             return;
         };
         if self.active.as_deref() != Some(&id) {
-            let bookmark = self.project_files.take_bookmark().map(|file| {
-                let view = self
-                    .project_view
-                    .preview_mut()
-                    .take_bookmark(ctx, &file.path);
-                SessionFilePreview { file, view }
-            });
+            let bookmark =
+                self.project_view
+                    .take_documents(ctx, &mut self.project_files, self.git.as_mut());
             if let Some(previous) = self
                 .sessions
                 .iter_mut()
                 .find(|s| Some(&s.spec.id) == self.active.as_ref())
             {
                 previous.project_panel = model::ProjectPanel::from_settings(self.preferences);
-                previous.file_preview = bookmark;
+                previous.document_tabs = bookmark;
             }
             self.clear_project_preview(ctx);
             let session = &mut self.sessions[index];
             session.project_panel.apply(&mut self.preferences);
             let directory = &session.spec.directory;
             let bookmark = session
-                .file_preview
+                .document_tabs
                 .take()
-                .filter(|preview| directory.starts_with(&preview.file.root));
-            let root = bookmark
-                .as_ref()
-                .map_or(directory, |preview| &preview.file.root);
+                .filter(|preview| directory.starts_with(&preview.root));
+            let root = bookmark.as_ref().map_or(directory, |preview| &preview.root);
             self.project_files.set_root(Some(root));
             if let Some(git) = &mut self.git
                 && git.set_directory(Some(directory))
@@ -958,11 +946,12 @@ impl App {
                 self.git_view.reset();
             }
             self.project_session = Some(id.clone());
-            if let Some(SessionFilePreview { file, view }) = bookmark {
-                self.project_files.restore_bookmark(file);
-                if let Some(view) = view {
-                    self.project_view.preview_mut().restore_bookmark(view);
-                }
+            if let Some(bookmark) = bookmark {
+                self.project_view.restore_documents(
+                    bookmark,
+                    &mut self.project_files,
+                    self.git.as_mut(),
+                );
             }
         }
         self.terminal_focus_pending = true;
@@ -1092,6 +1081,7 @@ impl App {
             .find(|s| Some(&s.spec.id) == self.active.as_ref())
             .map(|s| s.spec.directory.as_path());
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        let had_tabs = self.project_view.has_documents();
         let had_diff = self.git.as_ref().is_some_and(|g| g.patch.is_some());
         if let Some(git) = &mut self.git {
             if git.set_directory(active_directory) {
@@ -1129,6 +1119,8 @@ impl App {
             self.project_view.release_document(ctx);
         }
         self.project_files.poll();
+        self.project_view
+            .update_documents(&mut self.project_files, self.git.as_mut());
         if focused && !self.git_focused && !root_changed {
             self.project_files
                 .refresh_on_focus(self.preferences.project_files_open);
@@ -1137,7 +1129,9 @@ impl App {
             self.project_files
                 .ensure_directory(std::path::Path::new(""));
         }
-        if had_document != self.project_files.file.is_some() {
+        if had_document != self.project_files.file.is_some()
+            || had_tabs != self.project_view.has_documents()
+        {
             self.sync_visibility();
         }
         self.git_focused = focused;
@@ -1589,16 +1583,8 @@ impl App {
                     self.set_ui_scale(1.0, &ctx);
                     self.terminal_focus_pending = true;
                 }
-                if self.project_files.file.is_some() {
-                    if self.project_view.document(ui,&mut self.project_files) {
-                        self.project_files.close_file();self.sync_visibility();self.terminal_focus_pending=true;ctx.request_repaint();
-                    }
-                    return;
-                }
-                self.project_view.release_document(&ctx);
-                if let Some(patch) = self.git.as_ref().and_then(|g| g.patch.as_ref()) {
-                    if ai_terminal::git_ui::diff::show(ui, patch) {
-                        if let Some(git) = &mut self.git {git.close_patch();}
+                if self.project_view.document(ui, &mut self.project_files, self.git.as_mut()) {
+                    if !self.project_view.has_documents() {
                         self.sync_visibility();
                         self.terminal_focus_pending = true;
                         ctx.request_repaint();
@@ -2130,9 +2116,8 @@ impl eframe::App for App {
         if let Some((source, path)) = git_actions.file
             && let Some(git) = &mut self.git
         {
-            git.open_file(source, &path);
-            self.project_view.release_document(&ctx);
-            self.project_files.close_file();
+            self.project_view
+                .open_diff(&ctx, &mut self.project_files, git, source, &path);
             self.sync_visibility();
         }
         if !was_git_open

@@ -192,7 +192,7 @@ impl eframe::App for Capture {
                 );
                 ui.add_space(8.0);
                 if self.files_client.file.is_some() {
-                    self.files_view.document(ui, &mut self.files_client);
+                    self.files_view.document(ui, &mut self.files_client, None);
                 } else if let Some(patch) = &self.git.patch {
                     git_ui::diff::show(ui, patch);
                 } else {

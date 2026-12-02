@@ -286,22 +286,50 @@ impl GitClient {
     pub fn open_patch(&mut self, id: &str, path: &str) {
         self.open_file(super::PatchSource::Commit(id.into()), path);
     }
-    pub fn open_file(&mut self, source: super::PatchSource, path: &str) {
+    pub fn open_file(&mut self, source: super::PatchSource, path: &str) -> bool {
         let Some(snapshot) = &self.snapshot else {
-            return;
+            return false;
         };
         let valid = match &source {
             super::PatchSource::Commit(id) => snapshot.commits.iter().any(|c| &c.id == id),
             super::PatchSource::WorkingTree => snapshot.files.iter().any(|f| f.path == path),
         };
-        if !valid
-            || self
-                .patch
-                .as_ref()
-                .is_some_and(|p| p.source == source && p.path == path && p.error.is_none())
+        if valid {
+            self.request_patch(source, path);
+        }
+        valid
+    }
+    /// Restore a previously validated tab, even if the commit is outside the loaded page.
+    pub(crate) fn reopen_file(
+        &mut self,
+        root: &Path,
+        source: super::PatchSource,
+        path: &str,
+    ) -> bool {
+        let Some(snapshot) = self
+            .snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.root == root)
+        else {
+            return false;
+        };
+        if source == super::PatchSource::WorkingTree
+            && !snapshot.files.iter().any(|f| f.path == path)
+        {
+            return false;
+        }
+        self.request_patch(source, path);
+        true
+    }
+    fn request_patch(&mut self, source: super::PatchSource, path: &str) {
+        if self
+            .patch
+            .as_ref()
+            .is_some_and(|p| p.source == source && p.path == path && p.error.is_none())
         {
             return;
         }
+        let snapshot = self.snapshot.as_ref().unwrap();
         self.patch_reader.read(&snapshot.root, source.clone(), path);
         self.patch = Some(super::PatchResult {
             source,
@@ -345,12 +373,13 @@ impl GitClient {
                         self.inspector.clear();
                         self.inspection = None;
                     }
-                    if self.patch.as_ref().is_some_and(|p| {
-                        !snapshot.as_ref().is_some_and(|s| match &p.source {
-                            super::PatchSource::Commit(id) => s.commits.iter().any(|c| &c.id == id),
-                            super::PatchSource::WorkingTree => {
-                                s.files.iter().any(|f| f.path == p.path)
-                            }
+                    if self.patch.as_ref().is_some_and(|patch| {
+                        !snapshot.as_ref().is_some_and(|next| {
+                            self.snapshot
+                                .as_ref()
+                                .is_some_and(|current| current.root == next.root)
+                                && (patch.source != super::PatchSource::WorkingTree
+                                    || next.files.iter().any(|file| file.path == patch.path))
                         })
                     }) {
                         self.close_patch();

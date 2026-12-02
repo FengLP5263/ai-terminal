@@ -141,6 +141,8 @@ def create_text(project, cases):
     for name, contents in samples.items():
         write(project / name, contents)
     (project / "docs/空目录").mkdir()
+    with zipfile.ZipFile(project / "errors/压缩包.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("说明.txt", "文件预览验收样例。")
     with zipfile.ZipFile(project / "errors/暂不支持.docx", "w", zipfile.ZIP_DEFLATED) as doc:
         doc.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
         doc.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')

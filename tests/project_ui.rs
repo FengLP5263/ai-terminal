@@ -70,7 +70,6 @@ impl Fixture {
     }
     fn frame(&mut self, events: Vec<Event>, width: f32) -> egui::FullOutput {
         let mut open = None;
-        let mut close = false;
         let output = self.ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 720.0))),
@@ -90,17 +89,15 @@ impl Fixture {
                 .file;
                 if self.client.file.is_some() {
                     self.document_right = ui.available_rect_before_wrap().right();
-                    close = self.view.document(ui, &mut self.client);
+                    self.view.document(ui, &mut self.client, None);
                 } else {
                     ui.label("TERMINAL");
                 }
             },
         );
         if let Some(path) = open {
-            self.client.open_file(&path);
-        }
-        if close {
-            self.client.close_file();
+            self.view
+                .open_document(&self.ctx, &mut self.client, None, &path);
         }
         output
     }
@@ -1376,4 +1373,72 @@ fn read_only_title_keeps_the_icon_next_to_the_left_aligned_filename() {
             "Title separated from its icon"
         );
     }
+}
+
+#[test]
+fn open_file_tabs_restore_reader_state_and_close_individually() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let markdown = Path::new("README.md");
+    let code = Path::new("src/app.rs");
+    std::fs::write(f.root.path().join(markdown), "# Tab state").unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, markdown);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|f| !f.loading)
+    });
+    f.frame(vec![], 1000.0);
+    f.view.preview_mut().set_source(true);
+
+    f.view.open_document(&f.ctx, &mut f.client, None, code);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|f| !f.loading)
+    });
+    let output = f.frame(vec![], 1000.0);
+    let tab = text_rect(&output, "README.md").unwrap();
+    assert!(text_rect(&output, "app.rs").is_some());
+    assert!(text_rect(&output, "src/app.rs").is_none());
+    f.click(tab.center(), 1000.0);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|f| !f.loading)
+    });
+    assert_eq!(f.client.file.as_ref().unwrap().path, markdown);
+    f.frame(vec![], 1000.0);
+    assert!(f.view.preview_mut().controls().0);
+
+    let saved = f.view.take_documents(&f.ctx, &mut f.client, None).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    f.client.set_root(Some(other.path()));
+    assert!(f.client.file.is_none());
+    f.client.set_root(Some(f.root.path()));
+    f.view.restore_documents(saved, &mut f.client, None);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|f| !f.loading)
+    });
+    let output = f.frame(vec![], 1000.0);
+    assert!(text_rect(&output, "app.rs").is_some());
+    let tab = text_rect(&output, "README.md").unwrap();
+    f.click(egui::pos2(tab.right() + 15.0, tab.center().y), 1000.0);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|f| !f.loading)
+    });
+    assert_eq!(f.client.file.as_ref().unwrap().path, code);
+    let output = f.frame(vec![], 1000.0);
+    assert!(text_rect(&output, "README.md").is_none());
+}
+
+#[test]
+fn non_previewable_file_centers_message_and_reload_inside_the_preview() {
+    let mut f = Fixture::new();
+    let binary = Path::new("archive.zip");
+    std::fs::write(f.root.path().join(binary), [b'P', b'K', 0, 0, 255]).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, binary);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|f| !f.loading)
+    });
+    let output = f.frame(vec![], 1040.0);
+    let message = text_rect(&output, "Text preview is unavailable for this file.").unwrap();
+    let reload = text_rect(&output, "Reload").unwrap();
+    assert!((message.center().x - f.document_right / 2.0).abs() < 12.0);
+    assert!((reload.center().x - message.center().x).abs() < 2.0);
+    assert!(message.top() > 300.0 && reload.bottom() < 480.0);
 }

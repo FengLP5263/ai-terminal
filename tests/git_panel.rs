@@ -53,6 +53,96 @@ fn text_rect(output: &egui::FullOutput, value: &str) -> Option<Rect> {
 }
 
 #[test]
+fn historical_diff_copies_selected_text_across_deleted_and_added_rows() {
+    use ai_terminal::git::{FilePatch, PatchKind, PatchLine, PatchResult, PatchSource};
+    use std::sync::Arc;
+
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    i18n::apply(&ctx, Language::En);
+    let source = PatchSource::Commit("1".repeat(40));
+    let path = "docs/copy.txt";
+    let old_first = "旧版 👩🏽‍💻";
+    let old_second = "  second removed line";
+    let new = "新版 ❤️";
+    let lines = [
+        (PatchKind::Deleted, Some(1), None, old_first),
+        (PatchKind::Deleted, Some(2), None, old_second),
+        (PatchKind::Added, None, Some(1), new),
+        (PatchKind::Context, Some(3), Some(2), "Common context"),
+    ]
+    .map(|(kind, old, new, text)| PatchLine {
+        kind,
+        old,
+        new,
+        text: text.into(),
+    })
+    .to_vec();
+    let result = PatchResult {
+        source: source.clone(),
+        path: path.into(),
+        data: Some(Arc::new(FilePatch {
+            source,
+            path: path.into(),
+            presentation: ai_terminal::git::syntax::prepare(path, &lines, || false),
+            lines,
+            binary: false,
+            partial: false,
+            first_parent: false,
+            max_columns: 32,
+        })),
+        error: None,
+        loading: false,
+    };
+    let frame = |result: &PatchResult, events| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| assert!(!ai_terminal::git_ui::diff::show(ui, result)),
+        )
+    };
+    frame(&result, vec![]);
+    let rendered = frame(&result, vec![]);
+    let start = text_rect(&rendered, old_first).unwrap();
+    let end = text_rect(&rendered, new).unwrap();
+    let from = Pos2::new(start.left() + 1.0, start.center().y);
+    let to = Pos2::new(end.right() + 5.0, end.center().y);
+    let pointer = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(
+        &result,
+        vec![Event::PointerMoved(from), pointer(from, true)],
+    );
+    frame(&result, vec![Event::PointerMoved(to)]);
+    frame(&result, vec![pointer(to, false)]);
+
+    let copied = frame(&result, vec![Event::Copy]);
+    let expected = format!("{old_first}\n{old_second}\n{new}");
+    assert!(copied.platform_output.commands.iter().any(
+        |command| matches!(command, egui::OutputCommand::CopyText(text) if text == &expected)
+    ));
+
+    let mut reread = result.clone();
+    let refreshed = Arc::make_mut(reread.data.as_mut().unwrap());
+    refreshed.lines.truncate(1);
+    refreshed.presentation = ai_terminal::git::syntax::prepare(path, &refreshed.lines, || false);
+    assert!(
+        !frame(&reread, vec![Event::Copy])
+            .platform_output
+            .commands
+            .iter()
+            .any(|command| matches!(command, egui::OutputCommand::CopyText(_)))
+    );
+}
+
+#[test]
 fn file_diff_is_read_only_and_keeps_text_colors_over_red_green_backgrounds() {
     use ai_terminal::{
         chrome,

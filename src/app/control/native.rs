@@ -437,11 +437,7 @@ impl App {
                 Ok(json!({ "path":path,"loading":loading } ))
             }
             Action::FileClose => {
-                self.project_view.release_document(ctx);
-                self.project_files.close_file();
-                self.terminal_focus_pending = true;
-                self.sync_visibility();
-                ctx.request_repaint();
+                self.close_project_document(ctx, false);
                 Ok(json!({ "closed":true } ))
             }
             Action::FileShow {
@@ -607,26 +603,22 @@ impl App {
                     .git
                     .as_mut()
                     .ok_or_else(|| ApiError::new("unavailable", "Git is unavailable"))?;
-                git.open_file(
+                self.project_view.open_diff(
+                    ctx,
+                    &mut self.project_files,
+                    git,
                     commit
                         .as_ref()
                         .map(|id| ai_terminal::git::PatchSource::Commit(id.clone()))
                         .unwrap_or(ai_terminal::git::PatchSource::WorkingTree),
                     path,
                 );
-                self.project_view.release_document(ctx);
-                self.project_files.close_file();
                 self.sync_visibility();
                 ctx.request_repaint();
                 Ok(json!({ "queued":true,"path":path } ))
             }
             Action::GitCloseDiff => {
-                if let Some(git) = &mut self.git {
-                    git.close_patch();
-                }
-                self.terminal_focus_pending = true;
-                self.sync_visibility();
-                ctx.request_repaint();
+                self.close_project_document(ctx, true);
                 Ok(json!({ "closed":true } ))
             }
             Action::TerminalRead { id, offset, limit } => {

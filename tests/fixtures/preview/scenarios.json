@@ -1,7 +1,7 @@
 [
   {
     "id": "files",
-    "title": "文件树、搜索、Markdown、源码和图片",
+    "title": "文件树、连续搜索、文件标签页和只读预览",
     "method": "本地样例",
     "paths": [
       "project/README.md",
@@ -9,6 +9,7 @@
       "project/large/",
       "project/images/",
       "project/errors/",
+      "project/errors/压缩包.zip",
       "project/docs/",
       "project/ignored/"
     ],
@@ -24,6 +25,8 @@
       "examples/git_syntax_probe.rs",
       "src/file_icons.rs",
       "src/project_files.rs",
+      "src/project_files/search.rs",
+      "src/project_ui/tabs.rs",
       "src/project_preview/markdown/emoji.rs"
     ]
   },
@@ -42,7 +45,7 @@
   },
   {
     "id": "git",
-    "title": "Git 变更、提交图、冲突和刷新",
+    "title": "Git 变更、提交图、差异标签、冲突和刷新",
     "method": "本地样例",
     "paths": [
       "git-cases/"
@@ -56,6 +59,9 @@
       "src/git/watch.rs",
       "src/git_ui.rs",
       "src/git_ui/files.rs",
+      "src/git_ui/diff.rs",
+      "src/git_ui/diff/selection.rs",
+      "src/project_ui/tabs.rs",
       "src/git_ui/history/graph.rs"
     ]
   },

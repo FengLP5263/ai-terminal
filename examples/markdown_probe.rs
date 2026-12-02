@@ -123,7 +123,7 @@ impl eframe::App for Probe {
         egui::Panel::top("markdown-probe-header").show(ui, |ui| {
             ui.label(format!("Native Markdown · {name}"));
         });
-        self.view.show(
+        let _ = self.view.show(
             ui,
             &mut self.client,
             &self.documents[self.stage],
