@@ -236,7 +236,7 @@ impl View {
         client: &mut FileClient,
         data: &Arc<Document>,
         path: &Path,
-    ) {
+    ) -> Option<PathBuf> {
         self.select(ui.ctx(), path, data);
         if let Some(media) = &data.media {
             match self.media_player(ui.ctx(), media) {
@@ -253,7 +253,7 @@ impl View {
                     ui.weak(error.as_str());
                 }
             }
-            return;
+            return None;
         }
         let locale = i18n::locale(ui.ctx());
         let paged = data.page.next.is_some() || data.page.cursor.offset > 0;
@@ -374,7 +374,7 @@ impl View {
                 &data.content,
                 ("project-document", self.reading_view),
                 true,
-                Some(&mut self.selection),
+                &mut self.selection,
             );
         }
         // Apply requests only after rendering the immutable worker result.
@@ -384,12 +384,6 @@ impl View {
         if next {
             client.next_page();
         }
-        if let Some(link) = self.markdown_link() {
-            client.open_file(&link);
-        }
-    }
-    // A deferred local file click is stored independently of the CommonMark cache.
-    fn markdown_link(&mut self) -> Option<std::path::PathBuf> {
         self.pending_link.take()
     }
     fn show_image(&mut self, ui: &mut egui::Ui, image: &PreviewImage) {

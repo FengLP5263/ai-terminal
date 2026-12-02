@@ -511,7 +511,7 @@ pub fn read_page(
 enum Kind {
     Directory(u64),
     File(u64, Cursor),
-    Search(u64, String),
+    Search(u64, String, u64),
 }
 struct Request {
     epoch: u64,
@@ -522,7 +522,7 @@ struct Request {
 enum ResultData {
     Directory(u64, Result<Arc<Listing>, FileError>),
     File(u64, Result<Arc<Document>, FileError>),
-    Search(u64, Result<SearchResults, FileError>),
+    Search(u64, Result<SearchResults, FileError>, bool),
 }
 struct Response {
     epoch: u64,
@@ -541,11 +541,13 @@ struct Shared {
     epoch: AtomicU64,
     ticket: AtomicU64,
     search_ticket: AtomicU64,
+    search_generation: AtomicU64,
 }
 
 pub struct SearchState {
     query: String,
     pub result: Option<Result<SearchResults, FileError>>,
+    pub initial: Option<SearchResults>,
 }
 
 /// One worker and bounded queues/cache for browsing and on-demand search.
@@ -570,11 +572,13 @@ impl FileClient {
             epoch: AtomicU64::new(0),
             ticket: AtomicU64::new(0),
             search_ticket: AtomicU64::new(0),
+            search_generation: AtomicU64::new(0),
         });
         let state = shared.clone();
         std::thread::Builder::new()
             .name("project-files".into())
             .spawn(move || {
+                let mut cached = None::<(u64, u64, PathBuf, search::Index)>;
                 loop {
                     let request = {
                         let mut queue = state.queue.lock().unwrap();
@@ -593,8 +597,10 @@ impl FileClient {
                                 Kind::File(ticket, _) => {
                                     state.ticket.load(Ordering::Relaxed) != *ticket
                                 }
-                                Kind::Search(ticket, _) => {
+                                Kind::Search(ticket, _, generation) => {
                                     state.search_ticket.load(Ordering::Relaxed) != *ticket
+                                        || state.search_generation.load(Ordering::Relaxed)
+                                            != *generation
                                 }
                                 Kind::Directory(_) => false,
                             }
@@ -602,35 +608,96 @@ impl FileClient {
                     if cancelled() {
                         continue;
                     }
+                    let mut more = false;
                     let data = match &request.kind {
-                        Kind::Directory(ticket) => ResultData::Directory(
+                        Kind::Directory(ticket) => Some(ResultData::Directory(
                             *ticket,
                             read_directory(&request.root, &request.path, cancelled).map(Arc::new),
-                        ),
-                        Kind::File(ticket, cursor) => ResultData::File(
+                        )),
+                        Kind::File(ticket, cursor) => Some(ResultData::File(
                             *ticket,
                             read_page(&request.root, &request.path, *cursor, cancelled)
                                 .map(Arc::new),
-                        ),
-                        Kind::Search(ticket, query) => ResultData::Search(
-                            *ticket,
-                            search::find(&request.root, query, cancelled),
-                        ),
+                        )),
+                        Kind::Search(ticket, query, generation) => {
+                            let result = (|| {
+                                if cached.as_ref().is_none_or(|(epoch, current, _, _)| {
+                                    *epoch != request.epoch || current != generation
+                                }) {
+                                    let root = resolve(&request.root, Path::new(""))?;
+                                    cached = Some((
+                                        request.epoch,
+                                        *generation,
+                                        root,
+                                        search::Index::new(PathBuf::new()),
+                                    ));
+                                }
+                                let (_, _, root, index) = cached.as_mut().unwrap();
+                                let warming = query.is_empty();
+                                let query = search::normalize(query);
+                                let scope = search::scope(root, &query);
+                                if !index.covers(&scope) {
+                                    *index = search::Index::new(scope.clone());
+                                }
+                                // Typing supersedes the result, not the directory scan.
+                                more = !index.advance(root, || {
+                                    state.stop.load(Ordering::Relaxed)
+                                        || state.epoch.load(Ordering::Relaxed) != request.epoch
+                                        || state.search_generation.load(Ordering::Relaxed)
+                                            != *generation
+                                })?;
+                                if warming {
+                                    return Ok(None);
+                                }
+                                if more && index.shown_ticket == Some(*ticket) {
+                                    return Ok(None);
+                                }
+                                let matches =
+                                    index.query(&query.to_lowercase(), &scope, cancelled)?;
+                                if more && matches.entries.is_empty() {
+                                    return Ok(None);
+                                }
+                                index.shown_ticket = Some(*ticket);
+                                Ok(Some(matches))
+                            })();
+                            match result {
+                                Ok(None) => None,
+                                Ok(Some(results)) => {
+                                    Some(ResultData::Search(*ticket, Ok(results), more))
+                                }
+                                Err(FileError::Cancelled) => None,
+                                Err(error) => {
+                                    more = false;
+                                    Some(ResultData::Search(*ticket, Err(error), false))
+                                }
+                            }
+                        }
                     };
                     if cancelled() {
                         continue;
                     }
                     let mut queue = state.queue.lock().unwrap();
-                    // Directory requests and one coalesced request each for preview and search.
-                    if queue.responses.len() < 128 {
+                    if cancelled() {
+                        continue;
+                    }
+                    let changed = data.is_some();
+                    if let Some(data) = data
+                        && queue.responses.len() < 128
+                    {
                         queue.responses.push_back(Response {
                             epoch: request.epoch,
-                            path: request.path,
+                            path: request.path.clone(),
                             data,
                         });
                     }
+                    // Give queued directory and preview work a turn between search batches.
+                    if more {
+                        queue.requests.push_back(request);
+                    }
                     drop(queue);
-                    ctx.request_repaint_of(egui::ViewportId::ROOT);
+                    if changed {
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                    }
                 }
             })
             .expect("project file worker");
@@ -693,10 +760,16 @@ impl FileClient {
     pub fn set_search(&mut self, query: &str) {
         let query = query.trim();
         if self.search.as_ref().map_or("", |search| &search.query) != query {
-            self.request_search(query);
+            self.request_search(query, false);
         }
     }
-    fn request_search(&mut self, query: &str) {
+    pub fn prepare_search(&mut self) {
+        if self.search.is_none() {
+            self.request_search("", true);
+        }
+    }
+
+    fn request_search(&mut self, query: &str, warm: bool) {
         let ticket = self.shared.search_ticket.fetch_add(1, Ordering::Relaxed) + 1;
         let mut queue = self.shared.queue.lock().unwrap();
         queue
@@ -707,17 +780,22 @@ impl FileClient {
             .retain(|response| !matches!(response.data, ResultData::Search(..)));
         self.search = None;
         if let Some(root) = &self.root
-            && !query.is_empty()
+            && (warm || !query.is_empty())
         {
-            self.search = Some(SearchState {
+            self.search = (!query.is_empty()).then(|| SearchState {
                 query: query.to_owned(),
                 result: None,
+                initial: None,
             });
             let request = Request {
                 epoch: self.shared.epoch.load(Ordering::Relaxed),
                 root: root.clone(),
                 path: PathBuf::new(),
-                kind: Kind::Search(ticket, query.to_owned()),
+                kind: Kind::Search(
+                    ticket,
+                    query.to_owned(),
+                    self.shared.search_generation.load(Ordering::Relaxed),
+                ),
             };
             // A queued file preview takes priority over traversing the project.
             let position = usize::from(
@@ -798,8 +876,11 @@ impl FileClient {
     }
 
     fn refresh_search(&mut self) {
+        self.shared
+            .search_generation
+            .fetch_add(1, Ordering::Relaxed);
         if let Some(query) = self.search.as_ref().map(|search| search.query.clone()) {
-            self.request_search(&query);
+            self.request_search(&query, false);
         }
     }
 
@@ -909,11 +990,16 @@ impl FileClient {
                 continue;
             }
             match response.data {
-                ResultData::Search(ticket, result) => {
+                ResultData::Search(ticket, result, more) => {
                     if self.shared.search_ticket.load(Ordering::Relaxed) == ticket
                         && let Some(search) = &mut self.search
                     {
-                        search.result = Some(result);
+                        if more {
+                            search.initial = result.ok();
+                        } else {
+                            search.initial = None;
+                            search.result = Some(result);
+                        }
                     }
                     continue;
                 }

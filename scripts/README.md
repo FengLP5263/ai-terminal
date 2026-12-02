@@ -193,7 +193,7 @@ git_probe 的 JSON 样例现带 UTF-8 BOM 与正常中文；沿用现有命令�
 
 Windows 原生设置入口：`ai-terminal.exe --settings`；可组合 `--data-dir <目录>` 用于隔离预览。现有 Windows／POSIX project 动作及参数不变；POSIX 非 Windows 平台仍明确拒绝原生 GUI 动作。
 
-项目文件原生核查（Windows）：`cargo build --offline --locked --release --bins --example project_files_probe` 后运行 `target/release/examples/project_files_probe.exe output/<unique-project-files>`。使用正式文件树／共享面板／只读文档和自建样例，生成中英、多档缩放、异常文件、透明 PNG、JPEG、SVG、Markdown 表格／代码／插图、大文本下一页及文件搜索的截图；一个真实无 profile PowerShell PTY 在查看期间保持身份，探针 Job 仅回收自身进程。不读用户配置、不执行样例代码或模型。既有 Windows／POSIX 动作与参数不变，非 Windows 原生动作仍明确失败。 末尾加 `search` 可单独核查文件搜索，用键盘触发工具栏按钮展开并聚焦输入框，再搜索并截图。
+项目文件原生核查（Windows）：`cargo build --offline --locked --release --bins --example project_files_probe` 后运行 `target/release/examples/project_files_probe.exe output/<unique-project-files>`。使用正式文件树／共享面板／只读文档和自建样例，生成中英、多档缩放、异常文件、透明 PNG、JPEG、SVG、Markdown 表格／代码／插图、大文本下一页及文件搜索的截图；一个真实无 profile PowerShell PTY 在查看期间保持身份，探针 Job 仅回收自身进程。不读用户配置、不执行样例代码或模型。既有 Windows／POSIX 动作与参数不变，非 Windows 原生动作仍明确失败。 末尾加 `search` 可单独核查文件搜索，用键盘触发工具栏按钮展开并聚焦输入框，再搜索并截图。 项目文件标签页核查沿用 project_files_probe，可在输出路径后加 tabs 单独采集居中的压缩包提示、多个文件标签和搜索结果。运行 cargo test --offline --locked --test project_files measures_file_search_latency -- --ignored --nocapture 可在隔离的 6,400 文件样例上测量首次查询和连续查询耗时。
 
 0.9.0 README 的 `files` 模式仅在自己的输出目录建立固定示例文件，复用正式文件树和只读正文组件；对外顶部路径固定为示例，不读取用户项目。核对两套 project-files 原生 PNG、当前文件标记、文件夹图标、语法颜色、缩进与 emoji 后原样复制并记录摘要。
 

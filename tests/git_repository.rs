@@ -1005,3 +1005,127 @@ fn file_diff_worker_handles_merge_limits_reuse_and_old_repository_cancellation()
     let wide = git::read_patch(repo.dir(), &repo.run(&["rev-parse", "HEAD"]), "wide.txt").unwrap();
     assert!(wide.partial && wide.lines.iter().all(|l| l.text.chars().count() <= 4001));
 }
+
+#[test]
+fn file_and_git_tabs_keep_distinct_revisions_and_restore_a_session() {
+    use ai_terminal::{
+        appearance, git::PatchSource, i18n, project_files::FileClient, project_ui::FileView,
+    };
+    let repo = Repo::new();
+    let path = "src/demo.txt";
+    repo.write(path, "first\n");
+    repo.commit("First file revision");
+    repo.write(path, "second\n");
+    repo.commit("Second file revision");
+    repo.write(path, "local working copy\n");
+
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    i18n::apply(&ctx, i18n::Language::En);
+    let mut git = GitClient::new(ctx.clone());
+    let snapshot = Arc::new(repo.snapshot());
+    let first = snapshot.commits[1].id.clone();
+    let second = snapshot.commits[0].id.clone();
+    git.snapshot = Some(snapshot.clone());
+    let mut files = FileClient::new(ctx.clone());
+    files.set_root(Some(&snapshot.root));
+    let mut view = FileView::default();
+
+    view.open_document(&ctx, &mut files, Some(&mut git), Path::new(path));
+    view.open_diff(
+        &ctx,
+        &mut files,
+        &mut git,
+        PatchSource::Commit(first.clone()),
+        path,
+    );
+    view.open_diff(
+        &ctx,
+        &mut files,
+        &mut git,
+        PatchSource::Commit(second.clone()),
+        path,
+    );
+    view.open_diff(&ctx, &mut files, &mut git, PatchSource::WorkingTree, path);
+    assert!(files.file.is_none());
+    assert_eq!(git.patch.as_ref().unwrap().source, PatchSource::WorkingTree);
+
+    // Reopening an existing revision selects it instead of adding another tab.
+    view.open_diff(
+        &ctx,
+        &mut files,
+        &mut git,
+        PatchSource::Commit(first.clone()),
+        path,
+    );
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while git.patch.as_ref().is_some_and(|p| p.loading) {
+        git.poll();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let patch = git.patch.as_ref().unwrap();
+    assert_eq!(patch.source, PatchSource::Commit(first.clone()));
+    assert!(
+        patch
+            .data
+            .as_ref()
+            .unwrap()
+            .lines
+            .iter()
+            .any(|line| line.text == "first")
+    );
+
+    let output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1100.0, 700.0),
+            )),
+            ..Default::default()
+        },
+        |ui| assert!(view.document(ui, &mut files, Some(&mut git))),
+    );
+    let filenames = output
+        .shapes
+        .iter()
+        .filter(|shape| {
+            matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.job.text == "demo.txt"
+            )
+        })
+        .count();
+    assert_eq!(filenames, 4, "ordinary, two revisions, and working tree");
+
+    let saved = view
+        .take_documents(&ctx, &mut files, Some(&mut git))
+        .unwrap();
+    git.close_patch();
+    git.snapshot = None;
+    git.loading = true;
+    view.restore_documents(saved, &mut files, Some(&mut git));
+    assert!(view.has_documents() && git.patch.is_none());
+    // The older commit may no longer be in the first page when revisiting a session.
+    let mut refreshed = (*snapshot).clone();
+    refreshed.commits.retain(|commit| commit.id != first);
+    git.snapshot = Some(Arc::new(refreshed));
+    git.loading = false;
+    view.update_documents(&mut files, Some(&mut git));
+    assert_eq!(
+        git.patch.as_ref().unwrap().source,
+        PatchSource::Commit(first)
+    );
+
+    view.close_document(&ctx, &mut files, Some(&mut git), true);
+    assert_eq!(
+        git.patch.as_ref().unwrap().source,
+        PatchSource::Commit(second)
+    );
+    view.close_document(&ctx, &mut files, Some(&mut git), true);
+    assert_eq!(git.patch.as_ref().unwrap().source, PatchSource::WorkingTree);
+    view.close_document(&ctx, &mut files, Some(&mut git), true);
+    assert!(git.patch.is_none());
+    assert_eq!(files.file.as_ref().unwrap().path, Path::new(path));
+    view.close_document(&ctx, &mut files, Some(&mut git), false);
+    assert!(!view.has_documents() && files.file.is_none());
+}

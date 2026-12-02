@@ -1,7 +1,7 @@
 //! Shared project/Git workbench and a virtualized, lazy file tree.
 use crate::{
     chrome, file_icons,
-    git::GitClient,
+    git::{GitClient, PatchSource},
     git_ui::{Actions, GitView},
     i18n,
     project_files::{Entry, EntryKind, FileClient, FileError, SearchMatch},
@@ -11,6 +11,9 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
+
+mod tabs;
+pub use tabs::DocumentTabs;
 
 const SEARCH_BUTTON_ID: &str = "project-file-search-toggle";
 const SEARCH_INPUT_ID: &str = "project-file-search";
@@ -156,6 +159,7 @@ pub struct FileView {
     search_scroll_reset: bool,
     reveal_pending: Option<PathBuf>,
     preview: crate::project_preview::View,
+    tabs: tabs::Tabs,
 }
 impl FileView {
     pub fn preview_mut(&mut self) -> &mut crate::project_preview::View {
@@ -264,8 +268,8 @@ impl FileView {
             self.search_field(ui, client, locale);
         }
         if let Some(search) = client.search_state() {
-            let reset_scroll =
-                search.result.is_some() && std::mem::take(&mut self.search_scroll_reset);
+            let reset_scroll = (search.result.is_some() || search.initial.is_some())
+                && std::mem::take(&mut self.search_scroll_reset);
             let entry = search_results(ui, search, client, locale, reset_scroll)?;
             if !entry.is_directory {
                 return Some(entry.path);
@@ -558,7 +562,7 @@ fn search_results(
     let results = match &search.result {
         None => {
             ui.weak(locale.text("正在搜索…", "Searching…"));
-            return None;
+            search.initial.as_ref()?
         }
         Some(Err(error)) => {
             ui.weak(error_message(error, locale));
@@ -566,12 +570,12 @@ fn search_results(
         }
         Some(Ok(results)) => results,
     };
-    if results.partial {
+    if search.result.is_some() && results.partial {
         ui.weak(locale.text(
             "仅显示部分结果，可输入更具体的路径。",
             "Partial results. Try a more specific path.",
         ));
-    } else if results.entries.is_empty() {
+    } else if search.result.is_some() && results.entries.is_empty() {
         ui.weak(locale.text("未找到匹配项", "No matches found"));
     }
     let font = font(ui);
@@ -796,6 +800,7 @@ pub fn panel(
                                     } else {
                                         view.search_open = true;
                                         view.search_focus_pending = true;
+                                        client.prepare_search();
                                     }
                                 }
                             }
@@ -827,98 +832,270 @@ pub fn panel(
     result
 }
 
-/// Returns true only when the user closes the document; rendering never writes a project file.
 impl FileView {
     pub fn release_document(&mut self, ctx: &egui::Context) {
         self.preview.clear(ctx);
+        self.tabs.clear();
     }
-    pub fn document(&mut self, ui: &mut egui::Ui, client: &mut FileClient) -> bool {
-        let Some(state) = client.file.clone() else {
-            self.preview.clear(ui.ctx());
+
+    fn tab_readers<'a>(
+        &'a mut self,
+        client: &'a mut FileClient,
+        git: Option<&'a mut GitClient>,
+    ) -> (&'a mut tabs::Tabs, tabs::Readers<'a>) {
+        (
+            &mut self.tabs,
+            tabs::Readers {
+                client,
+                git,
+                preview: &mut self.preview,
+            },
+        )
+    }
+
+    pub fn open_document(
+        &mut self,
+        ctx: &egui::Context,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+        path: &Path,
+    ) {
+        let (tabs, mut readers) = self.tab_readers(client, git);
+        tabs.open(ctx, &mut readers, path);
+    }
+
+    pub fn open_diff(
+        &mut self,
+        ctx: &egui::Context,
+        client: &mut FileClient,
+        git: &mut GitClient,
+        source: PatchSource,
+        path: &str,
+    ) {
+        let (tabs, mut readers) = self.tab_readers(client, Some(git));
+        tabs.open_diff(ctx, &mut readers, source, path);
+    }
+
+    pub fn close_document(
+        &mut self,
+        ctx: &egui::Context,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+        diff: bool,
+    ) {
+        let (tabs, mut readers) = self.tab_readers(client, git);
+        tabs.close_current(ctx, &mut readers, diff);
+    }
+
+    pub fn take_documents(
+        &mut self,
+        ctx: &egui::Context,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+    ) -> Option<DocumentTabs> {
+        let (tabs, mut readers) = self.tab_readers(client, git);
+        tabs.save(ctx, &mut readers)
+    }
+
+    pub fn restore_documents(
+        &mut self,
+        saved: DocumentTabs,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+    ) {
+        let (tabs, mut readers) = self.tab_readers(client, git);
+        tabs.restore(saved, &mut readers);
+    }
+
+    pub fn update_documents(&mut self, client: &mut FileClient, git: Option<&mut GitClient>) {
+        let (tabs, mut readers) = self.tab_readers(client, git);
+        tabs.update(&mut readers);
+    }
+
+    pub fn has_documents(&self) -> bool {
+        self.tabs.has_document()
+    }
+
+    /// Returns whether a document or a pending diff occupies the center pane.
+    pub fn document(
+        &mut self,
+        ui: &mut egui::Ui,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+    ) -> bool {
+        let (tabs, mut readers) = self.tab_readers(client, git);
+        tabs.update(&mut readers);
+        if !tabs.has_document() {
             return false;
-        };
-        if state.data.is_none() && !state.loading {
-            self.preview.clear(ui.ctx());
         }
-        let root = client.root.clone();
-        let locale = i18n::locale(ui.ctx());
-        let font = font(ui);
-        ui.style_mut().override_font_id = Some(font.clone());
-        let close;
-        let (row, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), chrome::CONTROL),
-            egui::Sense::hover(),
+        let multiple = tabs.multiple();
+        let patch = readers.git.as_deref().and_then(|git| git.patch.as_ref());
+        let waiting = readers.client.file.is_none() && patch.is_none();
+        let action = tabs.show(ui, readers.client.root.as_deref(), patch, waiting);
+        let ctx = ui.ctx().clone();
+        if let Some(state) = readers.client.file.clone() {
+            let (close, link) = show_file(ui, readers.client, readers.preview, &state, multiple);
+            if close {
+                tabs.close_current(&ctx, &mut readers, false);
+            } else if let Some(link) = link {
+                tabs.open(&ctx, &mut readers, &link);
+            }
+        } else if let Some(patch) = patch {
+            if multiple {
+                crate::git_ui::diff::show_body(ui, patch);
+            } else if crate::git_ui::diff::show(ui, patch) {
+                tabs.close_current(&ctx, &mut readers, true);
+            }
+        } else {
+            let locale = i18n::locale(&ctx);
+            ui.weak(locale.text("正在读取文件差异…", "Reading file diff…"));
+        }
+        if let Some(action) = action {
+            tabs.apply(&ctx, &mut readers, action);
+        }
+        true
+    }
+}
+
+fn show_file(
+    ui: &mut egui::Ui,
+    client: &mut FileClient,
+    preview: &mut crate::project_preview::View,
+    state: &crate::project_files::FileState,
+    multiple: bool,
+) -> (bool, Option<PathBuf>) {
+    if state.data.is_none() && !state.loading {
+        preview.clear(ui.ctx());
+    }
+    let locale = i18n::locale(ui.ctx());
+    let font = font(ui);
+    ui.style_mut().override_font_id = Some(font.clone());
+    let close = if multiple {
+        if state.loading {
+            ui.weak(locale.text("正在读取文件…", "Reading file…"));
+        }
+        false
+    } else {
+        file_header(ui, state, client.root.as_deref())
+    };
+    if let Some(error @ (FileError::Binary | FileError::Unsupported)) = &state.error {
+        let area = ui.available_rect_before_wrap();
+        let width = (area.width() - 16.0).clamp(1.0, 460.0);
+        let message =
+            ui.painter()
+                .layout(error_message(error, locale), font, chrome::WAITING, width);
+        let height = message.size().y + 10.0 + chrome::CONTROL;
+        let content = egui::Rect::from_min_size(
+            egui::pos2(
+                area.center().x - width / 2.0,
+                (area.center().y - height / 2.0).max(area.top()),
+            ),
+            egui::vec2(width, height),
         );
-        {
-            let mut header = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("project-document-header")
-                    .max_rect(row)
-                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
-            );
-            let ui = &mut header;
-            close = chrome::icon_button(
-                ui,
-                egui::Id::new("project-document-close"),
-                chrome::ActionIcon::Close,
-                locale.text("返回终端", "Return to terminal"),
-            )
-            .clicked();
-            ui.weak(locale.text("只读", "Read only"));
-            if state.loading {
-                ui.label("…");
-            }
-            let width = ui.available_width().max(0.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, chrome::CONTROL),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.set_width(width);
-                    file_icons::icon(&state.path.to_string_lossy(), false).show(ui, font.size);
-                    let path = state.path.to_string_lossy().replace('\\', "/");
-                    let absolute = root
-                        .as_ref()
-                        .map(|r| r.join(&state.path))
-                        .unwrap_or_else(|| state.path.clone());
-                    ui.add(
-                        egui::Label::new(RichText::new(&path).strong())
-                            .selectable(true)
-                            .truncate(),
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("unavailable-document")
+                .max_rect(content)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(message);
+                ui.add_space(10.0);
+                if ui
+                    .add_sized(
+                        [108.0_f32.min(width), chrome::CONTROL],
+                        egui::Button::new(locale.text("重新加载", "Reload")),
                     )
-                    .on_hover_text(absolute.to_string_lossy())
-                    .context_menu(|ui| {
-                        if ui
-                            .button(locale.text("复制相对路径", "Copy relative path"))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(path);
-                            ui.close();
-                        }
-                        if root.is_some()
-                            && ui
-                                .button(locale.text("复制完整路径", "Copy full path"))
-                                .clicked()
-                        {
-                            ui.ctx().copy_text(absolute.to_string_lossy().into_owned());
-                            ui.close();
-                        }
-                    });
-                },
-            );
+                    .clicked()
+                {
+                    client.reload_file();
+                }
+            },
+        );
+    } else if let Some(error) = &state.error {
+        ui.colored_label(chrome::WAITING, error_message(error, locale));
+        if ui.button(locale.text("重新加载", "Reload")).clicked() {
+            client.reload_file();
         }
-        ui.separator();
-        if let Some(error) = &state.error {
-            ui.colored_label(chrome::WAITING, error_message(error, locale));
-            if ui.button(locale.text("重新加载", "Reload")).clicked() {
-                client.reload_file();
-            }
+    }
+    let link = state
+        .data
+        .as_ref()
+        .and_then(|data| preview.show(ui, client, data, &state.path));
+    (close, link)
+}
+
+fn file_header(
+    ui: &mut egui::Ui,
+    state: &crate::project_files::FileState,
+    root: Option<&Path>,
+) -> bool {
+    let locale = i18n::locale(ui.ctx());
+    let font = font(ui);
+    let close;
+    let (row, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), chrome::CONTROL),
+        egui::Sense::hover(),
+    );
+    {
+        let mut header = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("project-document-header")
+                .max_rect(row)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        let ui = &mut header;
+        close = chrome::icon_button(
+            ui,
+            egui::Id::new("project-document-close"),
+            chrome::ActionIcon::Close,
+            locale.text("返回终端", "Return to terminal"),
+        )
+        .clicked();
+        ui.weak(locale.text("只读", "Read only"));
+        if state.loading {
+            ui.label("…");
         }
-        if let Some(data) = &state.data {
-            self.preview.show(ui, client, data, &state.path);
-        }
-        if close {
-            self.preview.clear(ui.ctx());
-        }
-        close
+        let width = ui.available_width().max(0.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, chrome::CONTROL),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_width(width);
+                file_icons::icon(&state.path.to_string_lossy(), false).show(ui, font.size);
+                let path = state.path.to_string_lossy().replace('\\', "/");
+                let absolute = root.map_or_else(|| state.path.clone(), |dir| dir.join(&state.path));
+                ui.add(
+                    egui::Label::new(RichText::new(&path).strong())
+                        .selectable(true)
+                        .truncate(),
+                )
+                .on_hover_text(absolute.to_string_lossy())
+                .context_menu(|ui| copy_path_menu(ui, root, &state.path));
+            },
+        );
+    }
+    ui.separator();
+    close
+}
+
+fn copy_path_menu(ui: &mut egui::Ui, root: Option<&Path>, path: &Path) {
+    let locale = i18n::locale(ui.ctx());
+    if ui
+        .button(locale.text("复制相对路径", "Copy relative path"))
+        .clicked()
+    {
+        ui.ctx()
+            .copy_text(path.to_string_lossy().replace('\\', "/"));
+        ui.close();
+    }
+    if let Some(root) = root
+        && ui
+            .button(locale.text("复制完整路径", "Copy full path"))
+            .clicked()
+    {
+        ui.ctx()
+            .copy_text(root.join(path).to_string_lossy().into_owned());
+        ui.close();
     }
 }

@@ -32,9 +32,13 @@ const CASES: &[(Language, f32, Option<&str>)] = &[
     (Language::En, 1.0, Some("large-next.txt")),
     (Language::ZhCn, 1.0, Some("document.docx")),
     (Language::ZhCn, 1.0, None),
+    (Language::ZhCn, 1.0, Some("archive.zip")),
+    (Language::ZhCn, 1.14, Some("docs/rich.md")),
     (Language::ZhCn, 1.34, None),
 ];
 const SEARCH_STAGE: usize = CASES.len() - 1;
+const TABS_STAGE: usize = SEARCH_STAGE - 1;
+const PREVIEW_STAGE: usize = TABS_STAGE - 1;
 #[path = "../src/platform.rs"]
 #[allow(dead_code)]
 mod platform;
@@ -135,6 +139,18 @@ impl eframe::App for Probe {
         if self.frames == 0 {
             ui.ctx().set_zoom_factor(zoom);
             i18n::apply(ui.ctx(), language);
+            self.view.release_document(ui.ctx());
+            self.client.close_file();
+            if self.stage == TABS_STAGE {
+                for open in ["README.md", "src/main.rs", "package.json"] {
+                    self.view.open_document(
+                        ui.ctx(),
+                        &mut self.client,
+                        None,
+                        std::path::Path::new(open),
+                    );
+                }
+            }
             if let Some(path) = path {
                 if let Some(parent) = std::path::Path::new(path)
                     .parent()
@@ -142,9 +158,12 @@ impl eframe::App for Probe {
                 {
                     self.view.expand(parent, &mut self.client);
                 }
-                self.client.open_file(std::path::Path::new(path));
-            } else {
-                self.client.close_file();
+                self.view.open_document(
+                    ui.ctx(),
+                    &mut self.client,
+                    None,
+                    std::path::Path::new(path),
+                );
             }
         }
         if self.frames == 1 {
@@ -187,7 +206,7 @@ impl eframe::App for Probe {
         );
         assert!(actions.file.is_none());
         if self.client.file.is_some() {
-            self.view.document(ui, &mut self.client);
+            self.view.document(ui, &mut self.client, None);
         } else {
             let view =
                 TerminalView::new(ui, &mut self.terminal).set_font(appearance::terminal_font(14.0));
@@ -231,15 +250,25 @@ fn main() -> eframe::Result {
     ai_terminal::launch::prepare_gui_environment();
     let mut args = std::env::args().skip(1);
     let output = PathBuf::from(args.next().expect("fresh output directory"));
-    let first_stage = if args.next().as_deref() == Some("search") {
-        SEARCH_STAGE
-    } else {
-        0
+    let first_stage = match args.next().as_deref() {
+        Some("search") => SEARCH_STAGE,
+        Some("tabs") => PREVIEW_STAGE,
+        _ => 0,
     };
     std::fs::create_dir_all(&output).unwrap();
     assert!(!output.join("result.json").exists());
     let root = output.join("demo-project");
     std::fs::create_dir(&root).unwrap();
+    {
+        use std::io::Write as _;
+        let file = std::fs::File::create(root.join("archive.zip")).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file("sample.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(b"Archive preview fixture").unwrap();
+        archive.finish().unwrap();
+    }
     for folder in ["src", "scripts", "docs", "docs/说明资料"] {
         std::fs::create_dir(root.join(folder)).unwrap();
     }

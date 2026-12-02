@@ -34,6 +34,43 @@ fn search(client: &mut FileClient, query: &str) -> files::SearchResults {
 }
 
 #[test]
+#[ignore = "measures local filesystem and search latency on a generated project"]
+fn measures_file_search_latency() {
+    let root = tempfile::tempdir().unwrap();
+    for directory in 0..80 {
+        let path = root.path().join(format!("folder-{directory:02}"));
+        fs::create_dir(&path).unwrap();
+        for file in 0..80 {
+            fs::write(path.join(format!("document-{file:02}.txt")), []).unwrap();
+        }
+    }
+    let mut client = FileClient::new(egui::Context::default());
+    client.set_root(Some(root.path()));
+    let mut first = Vec::new();
+    let mut completed = Vec::new();
+    for query in [
+        "document-13",
+        "document-42",
+        "document-69",
+        "folder-31",
+        "document-01",
+    ] {
+        let began = Instant::now();
+        client.set_search(query);
+        wait(&mut client, |c| {
+            c.search_state()
+                .is_some_and(|s| s.initial.is_some() || s.result.is_some())
+        });
+        first.push(began.elapsed().as_secs_f64() * 1000.0);
+        let found = search(&mut client, query);
+        completed.push(began.elapsed().as_secs_f64() * 1000.0);
+        assert!(!found.entries.is_empty());
+    }
+    println!("First visible result in ms (cold, then subsequent queries): {first:?}");
+    println!("Completed result in ms: {completed:?}");
+}
+
+#[test]
 fn search_finds_unloaded_ignored_paths_and_ranks_exact_names_with_a_result_limit() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

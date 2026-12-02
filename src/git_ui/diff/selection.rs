@@ -3,7 +3,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Response};
 
 type Point = (usize, usize);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Selection {
     anchor: Point,
     end: Point,
@@ -120,8 +120,8 @@ fn source_text(patch: &FilePatch, start: Point, end: Point) -> String {
     let mut text = String::new();
     for index in start.0..=end.0 {
         let line = &patch.lines[patch.presentation.rows[index].source];
-        // A missing source line number marks a continuation of a long line.
-        if index > start.0 && line.new.is_some() {
+        // Only project-file continuation rows have neither a new nor an old number.
+        if index > start.0 && (line.new.is_some() || line.old.is_some()) {
             text.push('\n');
         }
         let from = if index == start.0 {

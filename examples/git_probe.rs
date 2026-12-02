@@ -43,6 +43,7 @@ const STATES: [(f32, bool, bool, Language, FontChoice); 26] = [
     (2.0, false, true, Language::ZhCn, FontChoice::JetBrainsMono),
     (1.14, false, true, Language::En, FontChoice::Hack),
 ];
+const SELECTED_DIFF_STAGE: usize = 12;
 struct Probe {
     renderer: egui_term::TextRendererSession,
     terminal: TerminalBackend,
@@ -59,6 +60,7 @@ struct Probe {
     font_choice: FontChoice,
     interaction: u8,
     clicked_at: Instant,
+    diff_text: Option<egui::Pos2>,
 }
 impl eframe::App for Probe {
     #[cfg(feature = "renderer-glow")]
@@ -87,6 +89,34 @@ impl eframe::App for Probe {
         input
             .events
             .retain(|e| matches!(e, egui::Event::Screenshot { .. }));
+        if self.stage == SELECTED_DIFF_STAGE
+            && (4..7).contains(&self.interaction)
+            && let Some(pos) = self.diff_text
+        {
+            if self.interaction == 6 {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers {
+                        ctrl: true,
+                        command: true,
+                        ..egui::Modifiers::NONE
+                    },
+                });
+            } else {
+                input.events.push(egui::Event::PointerMoved(pos));
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: self.interaction == 4,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            self.interaction += 1;
+            return;
+        }
         if self.stage >= 22 && self.stage < STATES.len() && self.frames >= 4 {
             let path = match self.stage {
                 23 => "terminal.rs",
@@ -236,6 +266,15 @@ impl eframe::App for Probe {
             .show(ui, |ui| {
                 if let Some(patch) = &self.client.patch {
                     assert!(!git_ui::diff::show(ui, patch));
+                    if self.stage == SELECTED_DIFF_STAGE && patch.data.is_some() {
+                        let id = ui.make_persistent_id((
+                            "source-selection",
+                            &("git-file-diff", &patch.source, &patch.path),
+                        ));
+                        self.diff_text = ui.ctx().read_response(id).map(|response| {
+                            response.rect.intersect(ui.clip_rect()).min + egui::vec2(6.0, 8.0)
+                        });
+                    }
                     self.terminal.set_visible(false);
                     return;
                 }
@@ -300,6 +339,7 @@ impl eframe::App for Probe {
             self.frames = 0;
             self.pending = false;
             self.interaction = 0;
+            self.diff_text = None;
             self.since = Instant::now();
             if self.stage == STATES.len() {
                 std::fs::write(self.output.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"version":env!("CARGO_PKG_VERSION"),"real_local_git":true,"model_requests":false,"screenshots":self.records,"snapshot":self.client.snapshot.as_deref()})).unwrap()).unwrap();
@@ -307,6 +347,7 @@ impl eframe::App for Probe {
             }
         } else if !self.pending
             && self.frames >= 5
+            && (self.stage != SELECTED_DIFF_STAGE || self.interaction == 7)
             && self.since.elapsed() > Duration::from_millis(600)
             && self.terminal.plain_text().contains("GIT_PROBE_READY")
             && let Some(snapshot) = self.client.snapshot.as_ref()
@@ -513,6 +554,7 @@ fn main() -> eframe::Result {
                 font_choice: FontChoice::default(),
                 interaction: 0,
                 clicked_at: Instant::now(),
+                diff_text: None,
             }))
         }),
     )

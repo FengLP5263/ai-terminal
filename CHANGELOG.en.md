@@ -4,7 +4,17 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
-## Unreleased
+## [0.19.0] - 2026-12-02
+
+### Added
+
+- Open read-only files and Git diffs in one tab strip per session. File tabs restore reading and playback positions. Diff tabs show their revision source.
+
+### Improved
+
+- Reuse a background path index when searching for files so each query does not rescan the project.
+- Center the unavailable-preview message in the file pane.
+- Select and copy read-only Git diff text with its line breaks.
 
 ## [0.18.1] - 2026-12-01
 
