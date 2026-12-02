@@ -12,7 +12,7 @@ Use Codex, Claude Code, Qoder / Qoder CN, Kimi Code, ZCode and TRAE CLI in a fam
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#platform-support)
 [![License](https://img.shields.io/badge/license-MIT-5c8a66)](LICENSE)
 
-[Get started](#quick-start) · [Features](#built-for-multiple-sessions) · [Git workspace](#inspect-git-changes-and-history) · [Supported Agents](#supported-agents) · [CLI and Skill](#cli-and-agent-skill) · [Changelog](CHANGELOG.en.md) · [FAQ](#frequently-asked-questions) · [Contribute](CONTRIBUTING.en.md)
+[Get started](#quick-start) · [Features](#built-for-multiple-sessions) · [Companion avatars](#personalize-session-avatars) · [Git workspace](#inspect-git-changes-and-history) · [Supported Agents](#supported-agents) · [CLI and Skill](#cli-and-agent-skill) · [Changelog](CHANGELOG.en.md) · [FAQ](#frequently-asked-questions) · [Contribute](CONTRIBUTING.en.md)
 
 [简体中文](README.md) | English
 
@@ -40,7 +40,7 @@ Enable the floating bar to see session avatars and status above other windows. C
 | --- | --- |
 | **A real terminal** | Open PowerShell, CMD, or Git Bash and run your installed command-line tools directly. |
 | **Session groups** | Create or join teams from session context menus; compact monochrome name badges identify team members. The floating bar shows the first avatar and a simplified badge; hover to see “Group name × N” and switch between members with their session colors. |
-| **Agent recognition** | Starting Codex, Claude Code, Qoder / Qoder CN, Kimi Code, ZCode or TRAE CLI displays the corresponding avatar; other commands still work as ordinary terminal sessions. |
+| **Agent recognition** | Starting Codex, Claude Code, Qoder / Qoder CN, Kimi Code, ZCode or TRAE CLI shows the corresponding Agent icon by default. Other commands run in ordinary terminal sessions. |
 | **Task status** | See working, needs attention, completed, or failed states for supported Agents in the sidebar and floating bar. Status comes from supported lifecycle notifications and process exits; it is not a universal inference for every CLI. |
 | **Always-on-top bar** | Show only session avatars and status, up to 10 at a time. Drag the avatar area to see more, and click an avatar to return to its session. Scale it independently in Settings or with Ctrl+wheel over the bar. Background transparency can be adjusted immediately in Settings while avatars and status badges remain clear. |
 | **Your workspace** | Drag to reorder, rename or color sessions, collapse the sidebar, and scale the entire interface with Ctrl + mouse wheel. |
@@ -51,6 +51,14 @@ Enable the floating bar to see session avatars and status above other windows. C
 | **Read-only file diffs** | Click a working or committed file to inspect its complete body, syntax colors and red/green change backgrounds. |
 | **Terminal fonts** | Default to JetBrains Mono and switch instantly to Cascadia Mono, Hack or two available Windows fonts in Settings while sessions stay connected and saved choices are preserved. |
 | **Chinese and English** | Follow the system language or choose Simplified Chinese or English in settings. |
+
+## Personalize session avatars
+
+In 0.20.0 or later, right-click a session in the sidebar and open **Session avatar**. Choose Sprout, Sunny, Bubble, Mochi, Star, or Ember. Select **Agent icon** to restore the default.
+
+Each session remembers its choice across restarts. The sidebar and floating bar show the same portrait, with a brief animation on hover.
+
+![AI Terminal's session avatar menu with six cartoon companions](assets/readme/companion-avatars.en.png)
 
 ## Organize sessions into teams
 
@@ -66,9 +74,11 @@ Pending and unread member states remain visible on the floating bar. Grouping, r
 
 Click the folder button in the terminal header to browse the current project in the right-side Files tab. Switch between Files and Git, resize the panel, expand folders on demand, refresh or collapse all folders. Ordinary directories work too. Git-ignored entries have muted names and icons, remain expandable/readable, and explain their status on hover.
 
-Click a file to read its full content in the center with line numbers, syntax colors, indentation guides and color emoji. The tree marks the open file. Closing it returns to the original terminal while the Agent and background output keep running. See [project files](docs/files.en.md) for encoding support and read limits.
+Click the magnifying glass at the top of the Files tab to search for files and folders by name or path. Search builds its index in the background and reuses it as you type.
 
-Version 0.12.0 adds zoomable image viewing and rendered/source Markdown. Text above 2 MiB remains readable through pages. Word and similar Office documents are not previewed, and remote images are not downloaded automatically.
+Click a file to read its full content in the center with line numbers, syntax colors, indentation guides and color emoji. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Close the last tab to return to the terminal. See [project files](docs/files.en.md) for encoding support and read limits.
+
+Zoom images and switch Markdown between rendered content and source. Text above 2 MiB remains readable through pages. Word and similar Office documents are not previewed, and remote images are not downloaded automatically.
 
 ![AI Terminal project files: tree, standard folder icons and read-only syntax highlighting](assets/readme/project-files.en.png)
 
@@ -78,9 +88,9 @@ Switch Markdown between rendered content and source, with syntax-colored code bl
 
 Fit images to the window, view actual size or zoom; a checkerboard shows transparent areas.
 
-![Read-only image preview, zoom and transparency checkerboard](assets/readme/image-preview.en.png)
+[View the image preview screenshot](assets/readme/image-preview.en.png)
 
-Images and media are centered in the content area. Audio uses a compact player, with video controls below the picture; native controls provide play/pause, seeking, mute and volume. Playback starts only when you click Play; closing the preview or switching sessions stops it. Format availability depends on Windows codecs.
+Images and media are centered in the content area. Video controls overlay the bottom of the picture and fade when the pointer is idle during playback. Returning to a media tab restores its position and volume, ready to resume playback. Format availability depends on Windows codecs.
 
 ## Inspect Git changes and history
 
@@ -94,7 +104,7 @@ Requires an installed Git for Windows. The panel is read-only; staging, committi
 
 Drag the right-side terminal history thumb or click its track to locate earlier output. The terminal retains up to 5,000 history lines, and scrollbar gestures do not send arrow keys to the CLI.
 
-Click a file in Changes to see its net changes against HEAD, combining staged and unstaged edits. Untracked files show full additions and a green U marker with an Untracked hover explanation. Click a file under an expanded commit to inspect that commit’s diff. Both views include the first through last lines, old/new line numbers, file-type syntax highlighting (including PowerShell, shell, TS/TSX, JSON and Markdown), indent guides, color emoji and a current-file indicator. Red/green backgrounds mark changes while code retains its syntax colors; closing returns to the original terminal.
+Click a file in Changes to see its net changes against HEAD, combining staged and unstaged edits. Untracked files show full additions and a green U marker with an Untracked hover explanation. Click a file under an expanded commit to inspect that commit’s diff. Both views include the first through last lines, old/new line numbers, file-type syntax highlighting (including PowerShell, shell, TS/TSX, JSON and Markdown), indent guides, color emoji and a current-file indicator. Red and green backgrounds mark changes while code retains its syntax colors. Drag to select diff text and press Ctrl+C to copy it with its line breaks.
 
 ![AI Terminal read-only file diff with syntax highlighting, full line numbers and change backgrounds](assets/readme/git-diff.en.png)
 
@@ -139,7 +149,9 @@ ZCode was tested with the community distribution [zcode-app-cli](https://github.
 
 ### 1. Download and run
 
-Download the Windows x64 ZIP from [GitHub Releases](https://github.com/FengLP5263/ai-terminal/releases/latest), **extract the entire archive**, and run `ai-terminal.exe`. Starting with 0.4.3, keep `ai-terminal.exe`, `ai-terminal-hook.exe`, `ai-terminal-cli.exe`, `conpty.dll`, and `OpenConsole.exe` together. Rust, Python, and Electron are not required to run the release package.
+Choose the Windows x64 installer or portable ZIP from GitHub Releases. For the ZIP, **extract the entire archive**, then run `ai-terminal.exe` and keep the other application files in the same directory. [Download the latest stable release](https://github.com/FengLP5263/ai-terminal/releases/latest)
+
+If you already use AI Terminal, click the green arrow in the header when a new version is available, then choose **Update and restart**. [Installation and in-app updates](docs/installation.en.md)
 
 ### 2. Open a terminal and start an Agent
 
@@ -157,7 +169,7 @@ Install and configure [Codex CLI](https://github.com/openai/codex), [Claude Code
 
 Use the gear at the top left to set the language, terminal font and floating bar. Hover over a session avatar for details and click it to switch sessions. Drag the floating bar to reposition it, and turn it off in settings. Hold <kbd>Ctrl</kbd> and scroll to scale the entire interface.
 
-Interactively launching `powershell`, `cmd` or `bash` through a managed entry updates the avatar to the current shell; `exit` restores each level. Codex/Claude/Qoder/Qoder CN/Kimi Code/ZCode/TRAE CLI take avatar priority while active, then return to the current shell. One-off scripts and tool commands inside Agents do not change shell identity.
+With the default Agent icon selected, interactively launching `powershell`, `cmd` or `bash` through a managed entry shows the current shell's icon; `exit` restores each level. Codex/Claude/Qoder/Qoder CN/Kimi Code/ZCode/TRAE CLI take avatar priority while active, then return to the current shell. One-off scripts and tool commands inside Agents do not change shell identity.
 
 The terminal defaults to embedded **JetBrains Mono** with system **Microsoft YaHei UI** for CJK, preserving saved font choices. Settings also offers Cascadia Mono, Hack and available Windows fonts. Original native rendering is retained, and regular, bold, italic and bold-italic styles of embedded families ship with the app. See [third-party notices](THIRD_PARTY_NOTICES.en.md) for provenance and licensing.
 
@@ -205,7 +217,7 @@ ai-terminal-cli floating set --enabled true --transparency 0
 
 The full Windows package includes the CLI. Download the standalone Skill ZIP from the release page, extract it, and place the ai-terminal folder in your Agent's skill directory. User PATH is unchanged; owned sessions inherit this instance's CLI automatically. See the linked guides for external terminal use and installation details.
 
-The development Skill adds independent version.json metadata with its version, minimum CLI version and source. Software and Skills can update separately; check manager capabilities before using new commands, since updating a Skill does not upgrade the software. See [Skill versions and upgrades](docs/skills.en.md#versions-and-upgrades).
+AI Terminal Skill 0.15.2 adds bilingual guidance for choosing a companion avatar and restoring the default icon. The Skill and the app have independent versions. The avatar menu is available from app version 0.20.0. [Skill versions and upgrades](docs/skills.en.md#versions-and-upgrades) · [Download the standalone Skill](https://github.com/FengLP5263/ai-terminal/releases/download/app-v0.20.0/ai-terminal-skills-v0.15.2-20261202T084403Z-2f3773.zip)
 
 ## Develop from source
 

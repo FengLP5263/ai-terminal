@@ -12,7 +12,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#平台支持)
 [![License](https://img.shields.io/badge/license-MIT-5c8a66)](LICENSE)
 
-[下载使用](#快速开始) · [功能介绍](#为多会话而设计) · [Git 工作区](#查看-git-更改与历史) · [支持的 Agent](#支持的-agent) · [CLI 与技能](#cli-与-agent-技能) · [更新日志](CHANGELOG.md) · [常见问题](#常见问题) · [参与贡献](CONTRIBUTING.md)
+[下载使用](#快速开始) · [功能介绍](#为多会话而设计) · [伙伴头像](#自定义会话头像) · [Git 工作区](#查看-git-更改与历史) · [支持的 Agent](#支持的-agent) · [CLI 与技能](#cli-与-agent-技能) · [更新日志](CHANGELOG.md) · [常见问题](#常见问题) · [参与贡献](CONTRIBUTING.md)
 
 简体中文 | [English](README.en.md)
 
@@ -40,7 +40,7 @@ AI 任务可能运行很久。打开多个窗口后，来回确认哪个会话�
 | --- | --- |
 | **真正的终端** | 新建 PowerShell、CMD 或 Git Bash，在里面直接运行已安装的命令行工具。 |
 | **会话分组** | 右键会话新建或加入队伍，用紧凑的白底黑字工牌识别同组会话；浮窗显示组内第一个头像及简化工牌，悬停按“组名 × N”查看带原有配色的成员并点击切换。 |
-| **Agent 会话识别** | 启动 Codex、Claude Code、Qoder／Qoder CN、Kimi Code、ZCode 或 TRAE CLI 后显示对应头像；其他命令仍可作为普通终端使用。 |
+| **Agent 会话识别** | 启动 Codex、Claude Code、Qoder／Qoder CN、Kimi Code、ZCode 或 TRAE CLI 后默认显示对应 Agent 图标，其他命令可作为普通终端使用。 |
 | **任务状态** | 在侧栏和浮窗中查看支持的 Agent 的进行中、需要处理、完成或失败状态。状态来自支持的生命周期通知和进程退出，并非对所有 CLI 的通用推断。 |
 | **置顶浮窗** | 只显示会话头像和状态，一次最多显示 10 个；拖动头像区域可查看其余会话，点击头像回到会话；缩放独立于主窗口，可在设置或浮窗上的 Ctrl + 滚轮调整；背景透明度可在设置中即时调节，头像和状态标记保持清晰。 |
 | **整理自己的工作区** | 拖动会话排序、重命名、设置颜色、收起侧栏；使用 Ctrl + 滚轮调整整个界面大小。 |
@@ -51,6 +51,14 @@ AI 任务可能运行很久。打开多个窗口后，来回确认哪个会话�
 | **只读文件差异** | 点击本地更改或提交文件，查看完整正文、语法高亮及红绿增删背景。 |
 | **终端字体** | 默认 JetBrains Mono，设置修改立即生效并自动保存；可切换 Cascadia Mono、Hack 及两款可用的 Windows 字体；运行会话保持连接，已保存的选择不变。 |
 | **中英双语** | 自动跟随系统语言，也可在设置中手动选择简体中文或 English。 |
+
+## 自定义会话头像
+
+从 0.20.0 起，右键侧栏中的会话并打开「会话头像」，可选择芽芽、小晴、泡泡、团团、星星或小炭。「随 Agent 显示」可恢复默认图标。
+
+每个会话独立保存头像，重启后恢复。侧栏和浮窗显示同一款头像，悬停时播放一次短动画。
+
+![AI Terminal 的会话头像菜单与六款卡通伙伴](assets/readme/companion-avatars.png)
 
 ## 将会话组成队伍
 
@@ -66,7 +74,9 @@ AI 任务可能运行很久。打开多个窗口后，来回确认哪个会话�
 
 点击终端顶部的文件夹图标，在右侧“文件”页浏览当前项目的目录结构；可与“Git”切换，拖动调整面板宽度。文件夹按需展开，支持刷新和全部收起，普通目录也能使用。Git 忽略项以灰色名称和图标区分，仍可展开、查看，悬停显示说明。
 
-点击文件，在中间区域只读查看完整正文、行号、语法高亮、缩进线和彩色 emoji，右侧持续标记当前文件。关闭文件后返回原终端，Agent 和后台输出保持运行。读取边界与编码支持见[项目文件说明](docs/files.md)。
+点击文件页顶部的放大镜，可按名称或路径搜索文件和文件夹。搜索在后台建立索引，连续输入时复用索引。
+
+点击文件，在中间区域只读查看完整正文、行号、语法高亮、缩进线和彩色 emoji。普通文件和 Git 差异可在同一会话的标签栏中打开，切换时保留阅读位置。关闭最后一个标签页后返回原终端。读取边界与编码支持见[项目文件说明](docs/files.md)。
 
 支持图片缩放查看及 Markdown 渲染／源码切换；超过 2 MiB 的文本可以翻页继续查看。Word 等 Office 文档不预览，远程图片不自动下载。
 
@@ -78,9 +88,9 @@ Markdown 支持渲染与源码切换，代码块按语言着色，项目内插�
 
 图片可适应窗口、查看原尺寸或缩放，透明区域使用棋盘底色。
 
-![图片只读预览、缩放及透明棋盘底色](assets/readme/image-preview.png)
+[查看图片预览截图](assets/readme/image-preview.png)
 
-图片和音视频预览在内容区居中，音频显示限宽播放器，视频控件位于画面下方；支持原生播放／暂停、进度定位、静音与音量；点击播放才开始，关闭预览或切换会话时停止。格式支持取决于 Windows 解码器。
+图片和音视频预览在内容区居中。视频控件叠在画面底部，播放时会随指针闲置淡出。切回音视频标签时恢复播放位置和音量，可手动继续播放。格式支持取决于 Windows 解码器。
 
 ## 查看 Git 更改与历史
 
@@ -94,7 +104,7 @@ Markdown 支持渲染与源码切换，代码块按语言着色，项目内插�
 
 终端右侧的历史滚动条支持拖动滑块和点击轨道，快速定位之前的输出；保留 5000 行历史，滚动操作不会向 CLI 发送方向键。
 
-点击“更改”中的文件，查看当前文件相对 HEAD 的净变化，包含已暂存与未暂存修改；未跟踪文件显示整份新增，并以绿色 U 标记，悬停说明“未跟踪”。点击展开提交下的文件，可查看该次提交的差异。两者都从首行展示到末行，带旧／新行号、按文件类型的语法高亮（含 PowerShell、Shell、TS/TSX、JSON、Markdown 等）、缩进参考线、彩色 emoji 及当前文件指示；红绿背景标记增删，代码文字保留语法颜色，关闭后回到原终端。
+点击“更改”中的文件，查看当前文件相对 HEAD 的净变化，包含已暂存与未暂存修改；未跟踪文件显示整份新增，并以绿色 U 标记，悬停说明“未跟踪”。点击展开提交下的文件，可查看该次提交的差异。两者都从首行展示到末行，带旧／新行号、按文件类型的语法高亮（含 PowerShell、Shell、TS/TSX、JSON、Markdown 等）、缩进参考线、彩色 emoji 及当前文件指示；红绿背景标记增删，代码文字保留语法颜色。拖选差异正文后按 Ctrl+C 可复制所选文本及换行。
 
 ![AI Terminal 只读文件差异：语法高亮、完整行号与增删背景](assets/readme/git-diff.png)
 
@@ -139,7 +149,9 @@ ZCode 本次实测的是社区发行 [zcode-app-cli](https://github.com/kingswor
 
 ### 1. 下载并启动
 
-从 [GitHub Releases](https://github.com/FengLP5263/ai-terminal/releases/latest) 下载 Windows x64 ZIP，**完整解压**后运行 `ai-terminal.exe`。请将 `ai-terminal.exe`、`ai-terminal-hook.exe`、`ai-terminal-cli.exe`、`conpty.dll` 和 `OpenConsole.exe` 保留在同一目录。运行发行包不需要安装 Rust、Python 或 Electron。
+从 GitHub Releases 选择 Windows x64 安装程序或免安装 ZIP。使用 ZIP 时，**完整解压**后运行 `ai-terminal.exe`，并保留同目录下的其他程序文件。[下载最新正式版](https://github.com/FengLP5263/ai-terminal/releases/latest)
+
+检测到新版时，点击顶部的绿色箭头查看版本说明，再选择「更新并重启」。[安装和应用内更新说明](docs/installation.md)
 
 ### 2. 创建终端，启动 Agent
 
@@ -157,7 +169,7 @@ codex
 
 在左上角齿轮中设置语言、终端字体和浮窗；悬停会话头像可查看信息，点击即可切换。浮窗可拖动位置，并可在设置中关闭。按住 <kbd>Ctrl</kbd> 滚动鼠标滚轮可缩放整个界面。
 
-在受管终端里交互式启动 `powershell`、`cmd` 或 `bash` 时，头像会跟随当前 Shell；`exit` 逐层恢复。启动 Codex／Claude／Qoder／Qoder CN／Kimi Code／ZCode／TRAE CLI 时优先显示 Agent 头像，退出后恢复当前 Shell。单次脚本命令和 Agent 内部的工具命令不会因此改变 Shell 头像。
+会话使用默认 Agent 图标时，在受管终端里交互式启动 `powershell`、`cmd` 或 `bash` 会显示当前 Shell 的图标；`exit` 逐层恢复。启动 Codex／Claude／Qoder／Qoder CN／Kimi Code／ZCode／TRAE CLI 时优先显示 Agent 头像，退出后恢复当前 Shell。单次脚本命令和 Agent 内部的工具命令不会因此改变 Shell 头像。
 
 终端默认使用内嵌 **JetBrains Mono** 与系统**微软雅黑 UI**，已有字体选择保持不变；设置中还可选择 Cascadia Mono、Hack 及可用的 Windows 字体。保持原来的自然渲染方式，内置字体的常规、粗体、斜体和粗斜体随程序提供。来源和许可见[第三方说明](THIRD_PARTY_NOTICES.md)。
 
@@ -205,7 +217,7 @@ ai-terminal-cli floating set --enabled true --transparency 0
 
 CLI 随完整 Windows 软件包交付；Agent 技能可从发行页下载独立 Skill ZIP，解压后将 ai-terminal 文件夹放入对应 Agent 的技能目录。命令不会修改用户级 PATH，受管会话会自动继承本实例的 CLI 入口。外部终端的调用方式与技能安装细节见上方文档。
 
-开发版技能新增独立版本信息 version.json，列出技能版本、最低 CLI 版本和来源；软件包与技能包可分别升级。使用新命令前仍需检查当前管理器的能力，技能更新不会自动升级软件。详见[技能版本与升级](docs/skills.md#版本与升级)。
+AI Terminal 管理技能 0.15.2 补充了选择伙伴头像和恢复默认图标的双语说明。技能和应用各自管理版本，头像菜单从应用 0.20.0 起可用。[技能版本与升级](docs/skills.md#版本与升级) · [下载独立技能包](https://github.com/FengLP5263/ai-terminal/releases/download/app-v0.20.0/ai-terminal-skills-v0.15.2-20261202T084403Z-2f3773.zip)
 
 ## 从源码开发
 

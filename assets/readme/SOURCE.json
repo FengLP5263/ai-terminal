@@ -256,6 +256,26 @@
       "language": "en",
       "unmodified_native_capture": true,
       "synthetic_git": true
+    },
+    "companion-avatars.png": {
+      "sha256": "56c59fa4cf08a78495f6ddfe6134b8ac3863ea7a06332193cd524d9e39cfe8f9",
+      "bytes": 139142,
+      "width": 1170,
+      "height": 690,
+      "source": "examples/session_group_menu_probe.rs avatars, 100% zh capture",
+      "version": "0.20.0",
+      "language": "zh-CN",
+      "unmodified_native_capture": true
+    },
+    "companion-avatars.en.png": {
+      "sha256": "0493944a755dcd3c35a9fbe4044c6f80ba5275c8f868abba6711bb91e9435ca9",
+      "bytes": 138315,
+      "width": 1170,
+      "height": 690,
+      "source": "examples/session_group_menu_probe.rs avatars, 100% en capture",
+      "version": "0.20.0",
+      "language": "en",
+      "unmodified_native_capture": true
     }
   }
 }
