@@ -19,7 +19,7 @@ description: "使用 ai-terminal-cli 控制运行中的 AI Terminal：会话、�
 
 ## 按任务读取
 
-- 查询、创建、改名、配色、启动、恢复历史对话、切换、关闭：读 [会话命令](references/sessions.md)。
+- 查询、创建、改名、配色、换头像、启动、恢复历史对话、切换、关闭：读 [会话命令](references/sessions.md)。
 - 建组、改组、解散和排序：读 [分组命令](references/groups.md)。
 - 批量建队伍、引用当前主会话、预演及启动成员：读 [团队编排](references/teams.md)。
 - 语言／字体／缩放、窗口、侧栏与浮窗：读 [原生设置](references/settings.md)。

@@ -1,6 +1,6 @@
 use crate::{
     appearance, chrome,
-    model::{Agent, SessionColor, SessionGroup, session_group},
+    model::{Agent, SessionAvatar, SessionColor, SessionGroup, session_group},
     status::Activity,
 };
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -11,11 +11,14 @@ use std::{
     time::Duration,
 };
 
+mod companions;
+
 pub struct Entry<'a> {
     pub id: &'a str,
     pub name: &'a str,
     pub directory: &'a std::path::Path,
     pub agent: Agent,
+    pub avatar: SessionAvatar,
     pub color: Option<SessionColor>,
     pub activity: Activity,
     pub unread: bool,
@@ -30,6 +33,7 @@ pub struct Actions {
     pub toggle: bool,
     pub select: Option<String>,
     pub rename: Option<String>,
+    pub avatar: Option<(String, SessionAvatar)>,
     pub group: Option<GroupAction>,
     pub color: Option<(String, Option<SessionColor>)>,
     pub close: Option<String>,
@@ -66,6 +70,7 @@ fn drag_slot(slot: usize, source: usize, destination: usize) -> usize {
 
 #[derive(Clone)]
 pub struct Icons {
+    companions: companions::Portraits,
     codex: Arc<Mutex<IconRaster>>,
     claude: Arc<Mutex<IconRaster>>,
     qoder: Arc<Mutex<IconRaster>>,
@@ -79,6 +84,27 @@ struct IconRaster {
     sizes: VecDeque<(usize, egui::TextureHandle)>,
 }
 impl IconRaster {
+    fn load(name: &'static str, bytes: &[u8]) -> Self {
+        let mut decoder = png::Decoder::new(BufReader::new(Cursor::new(bytes)));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder.read_info().expect("embedded icon header");
+        let mut pixels = vec![0; reader.output_buffer_size().expect("small icon")];
+        let info = reader
+            .next_frame(&mut pixels)
+            .expect("embedded icon pixels");
+        let size = [info.width as usize, info.height as usize];
+        let pixels = &pixels[..info.buffer_size()];
+        let image = match info.color_type {
+            png::ColorType::Rgba => egui::ColorImage::from_rgba_unmultiplied(size, pixels),
+            png::ColorType::Rgb => egui::ColorImage::from_rgb(size, pixels),
+            _ => panic!("embedded icon must be RGB/RGBA"),
+        };
+        Self {
+            name,
+            source: image,
+            sizes: VecDeque::new(),
+        }
+    }
     fn texture(&mut self, ctx: &egui::Context, pixels: usize) -> egui::TextureId {
         if let Some((_, texture)) = self.sizes.iter().find(|(size, _)| *size == pixels) {
             return texture.id();
@@ -129,30 +155,10 @@ fn minify_icon(source: &egui::ColorImage, size: usize) -> egui::ColorImage {
 
 impl Icons {
     pub fn new(ctx: &egui::Context) -> Self {
-        fn load(name: &'static str, bytes: &[u8]) -> Arc<Mutex<IconRaster>> {
-            let mut decoder = png::Decoder::new(BufReader::new(Cursor::new(bytes)));
-            decoder
-                .set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-            let mut reader = decoder.read_info().expect("embedded icon header");
-            let mut pixels = vec![0; reader.output_buffer_size().expect("small icon")];
-            let info = reader
-                .next_frame(&mut pixels)
-                .expect("embedded icon pixels");
-            let size = [info.width as usize, info.height as usize];
-            let pixels = &pixels[..info.buffer_size()];
-            let image = match info.color_type {
-                png::ColorType::Rgba => egui::ColorImage::from_rgba_unmultiplied(size, pixels),
-                png::ColorType::Rgb => egui::ColorImage::from_rgb(size, pixels),
-                _ => panic!("embedded icon must be RGB/RGBA"),
-            };
-            Arc::new(Mutex::new(IconRaster {
-                name,
-                source: image,
-                sizes: VecDeque::new(),
-            }))
-        }
+        let load = |name, bytes: &[u8]| Arc::new(Mutex::new(IconRaster::load(name, bytes)));
         let _ = ctx;
         Self {
+            companions: Default::default(),
             codex: load("agent-codex", include_bytes!("../assets/icons/openai.png")),
             claude: load(
                 "agent-claude",
@@ -176,6 +182,20 @@ impl Icons {
             ),
         }
     }
+    pub fn paint_avatar(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        agent: Agent,
+        avatar: SessionAvatar,
+        id: egui::Id,
+        hovered: bool,
+    ) {
+        if !self.companions.paint(painter, rect, avatar, id, hovered) {
+            self.paint(painter, rect, agent);
+        }
+    }
+
     pub fn paint(&self, painter: &egui::Painter, rect: Rect, agent: Agent) {
         let snap_square = |center: Pos2, side: f32| {
             let ppp = painter.pixels_per_point();
@@ -364,7 +384,14 @@ fn paint_card(
         ),
         Vec2::splat(chrome::AVATAR),
     );
-    icons.paint(painter, avatar, entry.agent);
+    icons.paint_avatar(
+        painter,
+        avatar,
+        entry.agent,
+        entry.avatar,
+        egui::Id::new(("sidebar-companion", entry.id)),
+        style.hovered && !style.raised,
+    );
     paint_status_on(
         ui,
         painter,
@@ -705,6 +732,15 @@ pub fn show_with_groups(
                             actions.rename = Some(entry.id.into());
                             ui.close();
                         }
+                        ui.menu_button(
+                            crate::i18n::tr(ui.ctx(), "会话头像", "Session avatar"),
+                            |ui| {
+                                if let Some(avatar) = companions::picker(ui, icons, entry) {
+                                    actions.avatar = Some((entry.id.into(), avatar));
+                                    ui.close();
+                                }
+                            },
+                        );
                         ui.menu_button(
                             crate::i18n::tr(ui.ctx(), "会话颜色", "Session color"),
                             |ui| {

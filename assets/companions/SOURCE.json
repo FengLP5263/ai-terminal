@@ -1,0 +1,44 @@
+{
+    "schema_version":  1,
+    "generator":  "OpenAI ImageGen (built-in)",
+    "usage":  "Original AI Terminal session companions",
+    "prompt_template":  "Use case: stylized-concept. Asset type: a single original cartoon companion portrait for a desktop terminal app avatar. Friendly, expressive, modern consumer assistant mascot. Cohesive art direction: rounded chibi head with small shoulders, expressive black eyes and a readable smile, subtly dimensional blended matte color with soft studio light, simple bold silhouette. Front-facing with a very slight personality pose. One character only, symmetrical centered composition, head and shoulders occupy about 84% of a square canvas, face fills the middle. Deliberately designed to be recognizable at 24–48 px. True transparent background, isolate the silhouette cleanly, stay inside square safe area. No platform badge, no circular backing disc, no cast shadow outside the character, no letters, no brand or watermark. Avoid detailed scenery and tiny adornments.",
+    "asset_format":  {
+                         "width":  192,
+                         "height":  192,
+                         "channels":  "RGBA",
+                         "processing":  "Aspect-preserving Lanczos resize with transparent padding"
+                     },
+    "files":  {
+                  "sprout.png":  {
+                                     "character_prompt":  "Character: an upbeat young adult cartoon companion with dark brown soft bob, warm ivory skin, a simple mint-green hood shaped around the head, and one large leaf emerging at the top. Happy upturned eyes and gentle grin, with a little spring in the silhouette. Mint, deep evergreen, and cream.",
+                                     "bytes":  48406,
+                                     "sha256":  "5af08cde7e155f075d26b61f40c1b5775a560e450d931f176055156cf27620a9"
+                                 },
+                  "sunny.png":  {
+                                    "character_prompt":  "Character: an outgoing young adult cartoon companion with warm umber skin and short dark curly hair, a sunshine-yellow crewneck, and a slightly angled bright apricot knit cap with a simple rounded top. Radiant open smiling eyes and warm excited expression. Honey, burnt orange, cocoa, cream highlights.",
+                                    "bytes":  52814,
+                                    "sha256":  "1ca37a7a5b631554f0dbd374cf94cefda224bdf88dc934786f3ea3b7926c56ca"
+                                },
+                  "bubble.png":  {
+                                     "character_prompt":  "Character: a curious young adult cartoon companion with cool sky-blue rounded wavy hair, a distinctive single broad blue hair wave, soft pale peach skin, and cobalt turtleneck. Asymmetric playful wink and small smile. Airy cyan, clear blue, cobalt.",
+                                     "bytes":  53808,
+                                     "sha256":  "a9aad02df6f806454c35c4479c13880f313b81f616df3d17847261097fad2d4f"
+                                 },
+                  "mochi.png":  {
+                                    "character_prompt":  "Character: a kind lively young adult cartoon companion with deep chestnut straight bangs and a soft soft-coral chunky knit hood with two simple low rounded bear-like ears framing the face. Rich tan skin, rounded cheeks and cheerful smile. Oat cream, peach coral and warm sienna.",
+                                    "bytes":  68170,
+                                    "sha256":  "75686cd2dd5be959919896d7439745e252df00e07cd79c0c57a689f514dd5e80"
+                                },
+                  "star.png":  {
+                                   "character_prompt":  "Character: an imaginative young adult cartoon companion with short plum-colored swept bangs and one clearly readable yellow four-point star hair clip near the crown. Warm cream skin, lilac zip-up and a determined cheerful smile with one brow raised. Lavender, deep violet, gold yellow.",
+                                   "bytes":  57686,
+                                   "sha256":  "e8ce4f24964105611dbaf9483e41861e99de4447359118ee0d98b48f1da7332f"
+                               },
+                  "ember.png":  {
+                                    "character_prompt":  "Character: a confident sporty young adult cartoon companion with dark blue-black hair swept back into one simple broad tuft, a brick-red sports headband and navy jacket, medium warm skin and a cheeky friendly smirk. Crimson, dark indigo and soft rose.",
+                                    "bytes":  46932,
+                                    "sha256":  "113e1234c2265bbdd1174f0332aa47d87a9a5eb8be4fe925dbaafb742263de5e"
+                                }
+              }
+}

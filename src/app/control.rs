@@ -231,6 +231,7 @@ impl App {
                 let mut next = self.workspace_snapshot();
                 next.sessions.retain(|s| s.id != id);
                 next.session_panels.remove(&id);
+                next.session_avatars.remove(&id);
                 next.unnamed_sessions.remove(&id);
                 model::assign_group(&mut next.groups, &id, None);
                 if next.active.as_deref() == Some(&id) {
@@ -670,6 +671,8 @@ mod tests {
             .pty_id();
         let id = app.sessions[0].spec.id.clone();
         let second = app.sessions[1].spec.id.clone();
+        app.set_session_avatar(&id, model::SessionAvatar::Bubble, &ctx);
+        assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
         app.active = Some(second.clone());
         let mut r = request(Command::Apply {
             operations: vec![
@@ -698,6 +701,13 @@ mod tests {
         r.caller_session = Some(id.clone());
         app.control_command(&r, &ctx).unwrap();
         assert_eq!(app.sessions[1].spec.name, "协调 ❤️");
+        assert_eq!(app.sessions[1].avatar, model::SessionAvatar::Bubble);
+        assert_eq!(
+            model::load(&dir.path().join("sessions.json"))
+                .unwrap()
+                .session_avatars[&id],
+            model::SessionAvatar::Bubble
+        );
         assert_eq!(app.sessions[1].backend.as_ref().unwrap().pty_id(), pid);
         assert_eq!(app.active.as_deref(), Some(second.as_str()));
         assert_eq!(

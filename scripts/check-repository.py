@@ -85,6 +85,16 @@ def check():
         data=(ROOT/'assets/branding'/name).read_bytes()
         if len(data)!=expected['bytes'] or hashlib.sha256(data).hexdigest()!=expected['sha256']:errors.append('branding identity mismatch: '+name)
     if (ROOT/'assets/branding/ai-terminal.svg').read_bytes() != (ROOT/branding['origin']).read_bytes():errors.append('approved B artwork mismatch')
+    companions = ROOT / 'assets/companions'
+    portraits = json.loads((companions / 'SOURCE.json').read_text(encoding='utf-8'))['files']
+    if len(portraits) != 6 or set(portraits) != {path.name for path in companions.glob('*.png')}:
+        errors.append('unexpected companion portrait set')
+    for name, expected in portraits.items():
+        data = (companions / name).read_bytes()
+        if len(data) != expected['bytes'] or hashlib.sha256(data).hexdigest() != expected['sha256']:
+            errors.append('companion portrait identity mismatch: ' + name)
+        if data[:8] != b'\x89PNG\r\n\x1a\n' or data[16:26] != bytes((0, 0, 0, 192, 0, 0, 0, 192, 8, 6)):
+            errors.append('expected a 192x192 RGBA companion portrait: ' + name)
     native=json.loads((ROOT/'assets/windows/conpty/SOURCE.json').read_text(encoding='utf-8'))
     if set(native['files'])!={'x64/conpty.dll','x64/OpenConsole.exe','LICENSE.txt'}:errors.append('unexpected native console asset set')
     for name,expected in native['files'].items():

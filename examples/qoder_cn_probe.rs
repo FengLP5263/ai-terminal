@@ -203,6 +203,7 @@ impl eframe::App for Probe {
         }
         let ctx = ui.ctx().clone();
         let entries = [Entry {
+            avatar: Default::default(),
             id: "qoder",
             name: self.agent.label(),
             directory: std::path::Path::new("C:/Projects/example"),
@@ -243,6 +244,7 @@ impl eframe::App for Probe {
                 let snapshot = floating::Snapshot {
                     groups: Vec::new(),
                     items: vec![floating::Item {
+                        avatar: Default::default(),
                         id: "qoder".into(),
                         name: self.agent.label().into(),
                         agent: self.agent,

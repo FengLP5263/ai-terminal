@@ -19,7 +19,7 @@ current identifies the calling managed session, never the GUI selection. Externa
 
 ## Read for the task
 
-- Query, create, rename, color, start, resume a conversation, activate or close: [Session commands](references/sessions.en.md).
+- Query, create, rename, color, change an avatar, start, resume a conversation, activate or close: [Session commands](references/sessions.en.md).
 - Create, assign, rename, dissolve or order groups: [Group commands](references/groups.en.md).
 - Build a team around the caller, preview plans and launch members: [Team orchestration](references/teams.en.md).
 - Language/font/zoom, windows, sidebar and floating bar: [Native settings](references/settings.en.md).

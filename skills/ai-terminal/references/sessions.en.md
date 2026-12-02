@@ -39,6 +39,12 @@ Closing removes navigation metadata; Agent-owned conversation history remains. E
 
 Pagination follows the current global order. Check revision between pages and restart if it changes. Use paginated session lists when the full workspace would exceed 1 MiB.
 
+## Changing a session avatar
+
+Use `instance info` to verify the target manager. The avatar menu is available from AI Terminal 0.20.0. Right-click the target session in the sidebar, open **Session avatar**, and choose Sprout, Sunny, Bubble, Mochi, Star, or Ember. Select **Agent icon** to restore the default. Each session saves its own choice, and the sidebar and floating bar show the same portrait.
+
+Avatar selection is a desktop action. Use the session menu for avatar requests and verify the portrait displayed on that session.
+
 ## Starting versus resuming a conversation
 
 Manager session UUIDs and Agent conversation IDs identify different objects. To continue existing work, query the group's sessions once and keep members already in the correct conversation. Use an ID supplied by the user, explicitly recorded, or verified through the Agent's resume/agents picker. Match both name and original project directory; ask only if ambiguity remains. Do not guess with --last or depend on private database schemas.

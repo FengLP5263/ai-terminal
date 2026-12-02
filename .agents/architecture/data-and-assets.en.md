@@ -10,6 +10,8 @@ Unreleased: Preview bookmarks live only in session memory. They contain the path
 
 ## Data and recovery
 
+The optional session_avatars field records built-in avatar choices by session UUID. An absent field or unknown portrait uses the Agent icon. Closing a session removes its record.
+
 0.17.0 stores verified Windows x64 versions under `updates` within the workspace data directory. Entries are scoped to the original executable path. An atomic launch record holds the version and candidate directory name. File search keeps the current query and results in memory.
 
 The optional unnamed_sessions list tracks newly created UI sessions with a default label by UUID. Adopting an Agent conversation title or giving the session an explicit name in the UI or management CLI removes its entry. Older workspaces keep their stored names. Closing a session removes its entry.
@@ -21,6 +23,8 @@ The optional unnamed_sessions list tracks newly created UI sessions with a defau
 `runtime/` holds session-level hook configuration; bridge tokens travel only through process environments and short messages. Terminal history is in memory only, limited to 5,000 lines; prompts/transcripts are not persisted, and screen/process restoration is not promised. There is no database or migration framework. Future schemas require compatible defaults and fixture regressions; define backup/migration/rollback before incompatible changes, never clear user records as a shortcut.
 
 ## Assets and provenance
+
+Six original companion portraits are embedded as 192 × 192 RGBA PNGs. Governance verifies dimensions, format and SHA-256 for each portrait, and packages include the provenance manifest. [Generation prompts and asset hashes](../../assets/companions/SOURCE.json)
 
 - `assets/fonts/CascadiaMono-*.ttf`: optional Latin/digit family from official Microsoft v2407.24, four original static styles under SIL OFL 1.1. Archive/revision/file hashes and the original license are in `SOURCE.json` and `LICENSE-Cascadia.txt`.
 - `assets/fonts/Hack-*.ttf`: official v3.003, the optional 0.4.8 family; `SOURCE.json` records source, size, and SHA-256, with `LICENSE.md`.

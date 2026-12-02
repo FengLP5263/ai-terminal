@@ -33,6 +33,7 @@ fn session_tooltips_keep_multiline_unicode_and_use_native_color_emoji() {
             let _renderer = egui_term::TextRendererSession::new(&ctx);
             let icons = Icons::new(&ctx);
             let entries = [Entry {
+                avatar: Default::default(),
                 id: "a",
                 name: "大管家 ❤️ 👩🏽‍💻",
                 directory: std::path::Path::new("C:/项目/🚀"),
@@ -240,6 +241,7 @@ impl Harness {
         ]
         .into_iter()
         .map(|(id, name, agent)| Entry {
+            avatar: Default::default(),
             id,
             name,
             directory: std::path::Path::new("C:/项目"),
@@ -256,6 +258,7 @@ impl Harness {
         })
         .collect();
         entries.extend(self.extra.iter().map(|id| Entry {
+            avatar: Default::default(),
             id,
             name: id,
             directory: std::path::Path::new("C:/Projects"),

@@ -2,7 +2,7 @@
 use crate::{
     appearance, chrome,
     i18n::{self, Locale},
-    model::{Agent, SessionColor, SessionGroup, session_group},
+    model::{Agent, SessionAvatar, SessionColor, SessionGroup, session_group},
     sidebar::{self, Icons},
     status::Activity,
 };
@@ -26,6 +26,7 @@ pub struct Item {
     pub id: String,
     pub name: String,
     pub agent: Agent,
+    pub avatar: SessionAvatar,
     pub color: Option<SessionColor>,
     pub activity: Activity,
     pub unread: bool,
@@ -540,7 +541,14 @@ fn body_with_hint(
                                             rect.center(),
                                             Vec2::splat(chrome::AVATAR * scale),
                                         );
-                                        icons.paint(ui.painter(), avatar, item.agent);
+                                        icons.paint_avatar(
+                                            ui.painter(),
+                                            avatar,
+                                            item.agent,
+                                            item.avatar,
+                                            response.id,
+                                            response.hovered(),
+                                        );
                                         if selected {
                                             ui.painter().circle_stroke(
                                                 avatar.center(),
@@ -882,6 +890,7 @@ mod hint_tests {
             items: ["a", "b", "c"]
                 .into_iter()
                 .map(|id| Item {
+                    avatar: Default::default(),
                     id: id.into(),
                     name: id.into(),
                     agent: Agent::Shell,
@@ -1007,6 +1016,7 @@ mod hint_tests {
             let snapshot = Snapshot {
                 groups: Vec::new(),
                 items: vec![Item {
+                    avatar: Default::default(),
                     id: "one".into(),
                     name: "PowerShell：较长的会话名称 ✨".into(),
                     agent: Agent::ZCode,

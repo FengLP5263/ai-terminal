@@ -208,7 +208,14 @@ fn body(
                             Pos2::new(row.left() + 23.0 * ratio, row.center().y),
                             Vec2::splat(32.0 * ratio),
                         );
-                        icons.paint(ui.painter(), avatar, item.agent);
+                        icons.paint_avatar(
+                            ui.painter(),
+                            avatar,
+                            item.agent,
+                            item.avatar,
+                            response.id,
+                            response.hovered(),
+                        );
                         sidebar::paint_status_with_attention(
                             ui,
                             avatar,
@@ -302,6 +309,7 @@ mod tests {
                 .into_iter()
                 .enumerate()
                 .map(|(n, color)| Item {
+                    avatar: Default::default(),
                     id: n.to_string(),
                     name: format!("Member {n}"),
                     agent: Agent::Shell,

@@ -286,6 +286,31 @@ impl ProjectPanel {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionAvatar {
+    Sprout,
+    Sunny,
+    Bubble,
+    Mochi,
+    Star,
+    Ember,
+    #[default]
+    #[serde(other)]
+    Agent,
+}
+
+impl SessionAvatar {
+    pub const COMPANIONS: [Self; 6] = [
+        Self::Sprout,
+        Self::Sunny,
+        Self::Bubble,
+        Self::Mochi,
+        Self::Star,
+        Self::Ember,
+    ];
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Workspace {
     #[serde(default)]
@@ -294,6 +319,8 @@ pub struct Workspace {
     pub groups: Vec<SessionGroup>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub session_panels: std::collections::BTreeMap<String, ProjectPanel>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub session_avatars: std::collections::BTreeMap<String, SessionAvatar>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unnamed_sessions: std::collections::BTreeSet<String>,
     pub active: Option<String>,
@@ -331,6 +358,9 @@ pub fn load(path: &Path) -> Result<Workspace, String> {
     workspace
         .session_panels
         .retain(|id, _| workspace.sessions.iter().any(|s| &s.id == id));
+    workspace.session_avatars.retain(|id, avatar| {
+        *avatar != SessionAvatar::Agent && workspace.sessions.iter().any(|s| &s.id == id)
+    });
     workspace
         .unnamed_sessions
         .retain(|id| workspace.sessions.iter().any(|s| &s.id == id));
@@ -412,6 +442,22 @@ mod tests {
         assert_eq!(rows, ["d", "b", "c", "a"]);
         assert!(!reorder(&mut rows, 0, 1, false));
         assert!(!reorder(&mut rows, 99, 0, false));
+    }
+
+    #[test]
+    fn avatar_choices_roundtrip_and_unknown_choices_use_the_agent_icon() {
+        let mut old: Workspace = serde_json::from_str(r#"{"sessions":[]}"#).unwrap();
+        assert!(old.session_avatars.is_empty());
+        for (index, avatar) in SessionAvatar::COMPANIONS.into_iter().enumerate() {
+            old.session_avatars.insert(index.to_string(), avatar);
+        }
+        let json = serde_json::to_string(&old).unwrap();
+        let loaded: Workspace = serde_json::from_str(&json).unwrap();
+        assert_eq!(old.session_avatars, loaded.session_avatars);
+        assert_eq!(
+            serde_json::from_str::<SessionAvatar>(r#""future_avatar""#).unwrap(),
+            SessionAvatar::Agent
+        );
     }
 
     #[test]

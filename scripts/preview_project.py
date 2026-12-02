@@ -344,6 +344,10 @@ def create_workspace(stage, project):
             for name, begin, end in (("文件与媒体", 0, 3), ("Git 场景", 3, 6))
         ],
         "session_panels": {session["id"]: spec[2] for session, spec in zip(sessions, specs)},
+        "session_avatars": {
+            session["id"]: avatar
+            for session, avatar in zip(sessions, ("sprout", "sunny", "bubble", "mochi", "star", "ember"))
+        },
         "last_directory": str(project),
         "ui": {"language": "zh_cn", "floating_enabled": False},
     })

@@ -4,6 +4,16 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.20.0] - 2026-12-02
+
+### Added
+
+- Choose from six original cartoon companion avatars in the session context menu. The sidebar and floating bar show the same portrait, animate it briefly on hover, and restore the choice on restart. Existing sessions use their current Agent icon on first upgrade.
+
+### Improved
+
+- Bundle AI Terminal Skill 0.15.2 with bilingual guidance for selecting avatars, resetting the choice, and checking version requirements.
+
 ## [0.19.0] - 2026-12-02
 
 ### Added
