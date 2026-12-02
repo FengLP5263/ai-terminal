@@ -1,44 +1,60 @@
 {
-    "schema_version":  1,
-    "generator":  "OpenAI ImageGen (built-in)",
-    "usage":  "Original AI Terminal session companions",
-    "prompt_template":  "Use case: stylized-concept. Asset type: a single original cartoon companion portrait for a desktop terminal app avatar. Friendly, expressive, modern consumer assistant mascot. Cohesive art direction: rounded chibi head with small shoulders, expressive black eyes and a readable smile, subtly dimensional blended matte color with soft studio light, simple bold silhouette. Front-facing with a very slight personality pose. One character only, symmetrical centered composition, head and shoulders occupy about 84% of a square canvas, face fills the middle. Deliberately designed to be recognizable at 24–48 px. True transparent background, isolate the silhouette cleanly, stay inside square safe area. No platform badge, no circular backing disc, no cast shadow outside the character, no letters, no brand or watermark. Avoid detailed scenery and tiny adornments.",
-    "asset_format":  {
-                         "width":  192,
-                         "height":  192,
-                         "channels":  "RGBA",
-                         "processing":  "Aspect-preserving Lanczos resize with transparent padding"
-                     },
-    "files":  {
-                  "sprout.png":  {
-                                     "character_prompt":  "Character: an upbeat young adult cartoon companion with dark brown soft bob, warm ivory skin, a simple mint-green hood shaped around the head, and one large leaf emerging at the top. Happy upturned eyes and gentle grin, with a little spring in the silhouette. Mint, deep evergreen, and cream.",
-                                     "bytes":  48406,
-                                     "sha256":  "5af08cde7e155f075d26b61f40c1b5775a560e450d931f176055156cf27620a9"
-                                 },
-                  "sunny.png":  {
-                                    "character_prompt":  "Character: an outgoing young adult cartoon companion with warm umber skin and short dark curly hair, a sunshine-yellow crewneck, and a slightly angled bright apricot knit cap with a simple rounded top. Radiant open smiling eyes and warm excited expression. Honey, burnt orange, cocoa, cream highlights.",
-                                    "bytes":  52814,
-                                    "sha256":  "1ca37a7a5b631554f0dbd374cf94cefda224bdf88dc934786f3ea3b7926c56ca"
-                                },
-                  "bubble.png":  {
-                                     "character_prompt":  "Character: a curious young adult cartoon companion with cool sky-blue rounded wavy hair, a distinctive single broad blue hair wave, soft pale peach skin, and cobalt turtleneck. Asymmetric playful wink and small smile. Airy cyan, clear blue, cobalt.",
-                                     "bytes":  53808,
-                                     "sha256":  "a9aad02df6f806454c35c4479c13880f313b81f616df3d17847261097fad2d4f"
-                                 },
-                  "mochi.png":  {
-                                    "character_prompt":  "Character: a kind lively young adult cartoon companion with deep chestnut straight bangs and a soft soft-coral chunky knit hood with two simple low rounded bear-like ears framing the face. Rich tan skin, rounded cheeks and cheerful smile. Oat cream, peach coral and warm sienna.",
-                                    "bytes":  68170,
-                                    "sha256":  "75686cd2dd5be959919896d7439745e252df00e07cd79c0c57a689f514dd5e80"
-                                },
-                  "star.png":  {
-                                   "character_prompt":  "Character: an imaginative young adult cartoon companion with short plum-colored swept bangs and one clearly readable yellow four-point star hair clip near the crown. Warm cream skin, lilac zip-up and a determined cheerful smile with one brow raised. Lavender, deep violet, gold yellow.",
-                                   "bytes":  57686,
-                                   "sha256":  "e8ce4f24964105611dbaf9483e41861e99de4447359118ee0d98b48f1da7332f"
-                               },
-                  "ember.png":  {
-                                    "character_prompt":  "Character: a confident sporty young adult cartoon companion with dark blue-black hair swept back into one simple broad tuft, a brick-red sports headband and navy jacket, medium warm skin and a cheeky friendly smirk. Crimson, dark indigo and soft rose.",
-                                    "bytes":  46932,
-                                    "sha256":  "113e1234c2265bbdd1174f0332aa47d87a9a5eb8be4fe925dbaafb742263de5e"
-                                }
-              }
+  "schema_version": 1,
+  "generator": "OpenAI ImageGen (built-in)",
+  "usage": "Original AI Terminal session companions",
+  "motion_reference": "https://www.doubao.com/work/",
+  "prompts": {
+    "original_sprite_sheet": {
+      "template": "Use case: stylized-concept. Asset type: production-ready TWO-ELEMENT horizontal sprite sheet on true transparent alpha for a modern desktop app's circular 32–48 px companion avatar. LEFT HALF ONLY: an original East Asian young adult, chest-up, facing the viewer, centered, shoulders in simple casual streetwear and arms down, with a bright friendly open smile and one simple hairstyle silhouette. Clean soft 3D animated-character sculpt with bright warm peach-lit skin, white bounce light, round readable cheeks, clear dark eyes with a small highlight, restrained smooth hair, vibrant limited palette, expressive and upbeat. A modern high-key app mascot, simplified enough to be legible tiny. RIGHT HALF ONLY: an ISOLATED single waving left hand and forearm for the SAME character, open palm facing forward as seen by the viewer, upright with middle fingertip near top, natural fingers kept close together, gently outspread thumb on the viewer's left, a slight bend at the wrist, simple matching fabric sleeve down to mid-forearm. The separate arm is posed to be inserted beside the viewer-right cheek. The sleeve is vertical, with a softly rounded cut at the lower edge centered below the wrist. Match the face's exact skin color and top-left soft lighting plus the outfit and visible sleeve color. This is deliberately an arm sprite ONLY, no second head or body. Exactly two separated artworks with at least 10% transparent gutter between them. Use a wide 2:1 composition, both objects fit their own half without touching. No baked background or circle, no text or logo, no frame, no heavy shadows, no realistic pores, no fine decorative detail, no stock mascot or recognizable existing character.",
+      "character_instruction": "Append files[portrait filename].character_prompt to the template. The left panel supplied the portrait used in the application."
+    },
+    "portrait_regeneration": {
+      "template": "Create one original stylized 3D companion portrait for a 32–48 px circular desktop avatar. Use a square canvas with a truly transparent background. Show a centered, front-facing East Asian young adult from the collarbone up. Keep the head and hair fully inside an imaginary circle with breathing room, and show only a little of the shoulders and neckline. Use soft high-key lighting, a luminous warm complexion, gently rounded cheeks, lively slightly larger eyes with clear catchlights, a friendly smile, and simple contemporary streetwear. Keep the outline clean, with one signature detail and a bright limited palette. The eye, eyebrows, mouth corners and neckline should be clearly separated so the native app can animate them. No hands, arms raised into frame, stage props, text, borders, or logos.",
+      "character_instruction": "Append the character_prompt for the requested portrait. Use its hair, palette, outfit, and expression cues. Use the portrait-only framing above for all six."
+    }
+  },
+  "asset_format": {
+    "width": 192,
+    "height": 192,
+    "channels": "RGBA",
+    "processing": "The portrait half of each original sprite sheet was sliced, clipped to a circle, and downsampled with alpha. The app frames the face more closely and animates head motion and expressions using its original texture."
+  },
+  "files": {
+    "sprout.png": {
+      "character_prompt": "Sunny East Asian young woman with a smooth dark bob and mint-green cropped zip hoodie. A small stylized mint leaf applique close to the hair. Warm fair luminous skin, seafoam jersey sleeves, confident small smile.",
+      "layer": "portrait",
+      "bytes": 47216,
+      "sha256": "cd679158413221058ccb26c664185f2cdb3887cb2fd67bd5cda4d572e5933f4a"
+    },
+    "sunny.png": {
+      "character_prompt": "Upbeat East Asian young man with warm golden peach skin in soft bright light, dark hair under a simple mango beanie, light buttery orange sweatshirt and sleeve. Smile with one clear curve, fresh casual streetwear.",
+      "layer": "portrait",
+      "bytes": 43240,
+      "sha256": "2298ad6cabf27b35f8d1baba570239fea85d24dc1e8c3845f91f6a74e9b8e71c"
+    },
+    "bubble.png": {
+      "character_prompt": "Playful East Asian young adult with an expressive single ice-blue swoop on short hair, warm fair luminous skin, clear light blue zip jacket with a sky-blue sleeve. Open smiling eyes, a slight playful eyebrow.",
+      "layer": "portrait",
+      "bytes": 50273,
+      "sha256": "85bf258d1a9e05b32c822f236c20722317178be8870cbe4da3d0af8cef3adddb"
+    },
+    "mochi.png": {
+      "character_prompt": "Friendly East Asian young woman with dark chestnut bangs, strawberry coral hoodie with two very small rounded ears integrated in the hood outline, bright warm peach skin, coral sleeves. Rounded cheeks and a cheerful smile.",
+      "layer": "portrait",
+      "bytes": 50759,
+      "sha256": "4139a73037dfcbe6625007f95ddba3cc3313c124aecbed44fbb9b6f4eb952c52"
+    },
+    "star.png": {
+      "character_prompt": "Creative East Asian young woman with a smooth short lilac-colored side-part, one very small cream star hair clip, luminous ivory peach skin, bright periwinkle sweatshirt and sleeve. Gentle bright smile.",
+      "layer": "portrait",
+      "bytes": 52151,
+      "sha256": "30b106e6ec151e16c760b895f09b284520937febd07c43f6d3f99273106ef799"
+    },
+    "ember.png": {
+      "character_prompt": "Energetic East Asian young man with a clean ink-brown short quiff and a slim vermilion headband, luminous warm fair skin, vivid brick-red checked-free modern varsity top with a solid red sleeve. Relaxed grin and candid bright eyes.",
+      "layer": "portrait",
+      "bytes": 42936,
+      "sha256": "1f06c57fe2a8bdea1f5b21f617303d5b7e9b9dab198c01ecf7309ec373d83207"
+    }
+  }
 }

@@ -1,6 +1,6 @@
 # Runtime, configuration, and operations
 
-Choose a companion avatar in the session context menu. The sidebar, floating bar, and floating group menu use the same session choice. A brief animation plays once on hover in the corresponding viewport. Resting avatars do not request repaints.
+Choose a companion avatar in the session context menu. The sidebar, floating bar, and floating group menu use the same session choice. On hover, each companion uses its own timing for blinking, glancing, smiling, and moving its head. The portrait scales slightly within the fixed circular frame. Each viewport plays one reaction at a time and stops requesting repaints at rest.
 
 Markdown tables measure rendered text and images with the native inline layout. Cell contents are vertically centered using their measured heights. Compact tables use their content width, long cells wrap to the available preview width, and wide tables scroll within their own bounds. The existing background worker builds a bounded path index in batches and gives queued preview and directory requests priority. Query tickets filter stale results and subsequent queries reuse the index for a short period. Regaining window focus or refreshing invalidates the index. Search matches files and folders and retains path names as stored on disk. Choosing a folder result loads and expands it in the file tree on demand.
 

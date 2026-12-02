@@ -258,22 +258,22 @@
       "synthetic_git": true
     },
     "companion-avatars.png": {
-      "sha256": "56c59fa4cf08a78495f6ddfe6134b8ac3863ea7a06332193cd524d9e39cfe8f9",
-      "bytes": 139142,
+      "sha256": "d97e978573f5b8888704ee0e9c3d2aa7b447ef8628861f54efdcbc357159007c",
+      "bytes": 138013,
       "width": 1170,
       "height": 690,
       "source": "examples/session_group_menu_probe.rs avatars, 100% zh capture",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "language": "zh-CN",
       "unmodified_native_capture": true
     },
     "companion-avatars.en.png": {
-      "sha256": "0493944a755dcd3c35a9fbe4044c6f80ba5275c8f868abba6711bb91e9435ca9",
-      "bytes": 138315,
+      "sha256": "5b083824bc2bb8296d058657293c830377d5184c68b315d62416086a62176a9d",
+      "bytes": 137341,
       "width": 1170,
       "height": 690,
       "source": "examples/session_group_menu_probe.rs avatars, 100% en capture",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "language": "en",
       "unmodified_native_capture": true
     }

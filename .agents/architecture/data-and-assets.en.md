@@ -24,7 +24,7 @@ The optional unnamed_sessions list tracks newly created UI sessions with a defau
 
 ## Assets and provenance
 
-Six original companion portraits are embedded as 192 × 192 RGBA PNGs. Governance verifies dimensions, format and SHA-256 for each portrait, and packages include the provenance manifest. [Generation prompts and asset hashes](../../assets/companions/SOURCE.json)
+Each of the six original companions uses a 192 × 192 RGBA PNG. Rendering uses eye and mouth landmarks for expressions and a cached close-up at rest. Governance verifies dimensions, format, and SHA-256 for the six portraits. Packages include the provenance manifest. [Generation prompts and asset hashes](../../assets/companions/SOURCE.json)
 
 - `assets/fonts/CascadiaMono-*.ttf`: optional Latin/digit family from official Microsoft v2407.24, four original static styles under SIL OFL 1.1. Archive/revision/file hashes and the original license are in `SOURCE.json` and `LICENSE-Cascadia.txt`.
 - `assets/fonts/Hack-*.ttf`: official v3.003, the optional 0.4.8 family; `SOURCE.json` records source, size, and SHA-256, with `LICENSE.md`.

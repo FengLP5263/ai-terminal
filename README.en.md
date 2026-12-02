@@ -56,7 +56,7 @@ Enable the floating bar to see session avatars and status above other windows. C
 
 In 0.20.0 or later, right-click a session in the sidebar and open **Session avatar**. Choose Sprout, Sunny, Bubble, Mochi, Star, or Ember. Select **Agent icon** to restore the default.
 
-Each session remembers its choice across restarts. The sidebar and floating bar show the same portrait, with a brief animation on hover.
+Each session remembers its choice across restarts. The sidebar and floating bar show the same portrait. From 0.20.1, each companion has a distinct hover expression and head movement. [Original prompts, character descriptions, and regeneration template](assets/companions/SOURCE.json)
 
 ![AI Terminal's session avatar menu with six cartoon companions](assets/readme/companion-avatars.en.png)
 

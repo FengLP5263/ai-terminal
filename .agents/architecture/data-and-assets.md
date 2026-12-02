@@ -30,7 +30,7 @@ runtime/ 保存会话级 hook 配置；桥 token 只在进程环境和短消息�
 
 ## 资产与来源
 
-六张原创伙伴头像作为 192 × 192 RGBA PNG 嵌入程序。治理校验逐一核对尺寸、格式和 SHA-256，制品归档来源清单。[生成提示和资产摘要](../../assets/companions/SOURCE.json)
+六款原创伙伴各有一张 192 × 192 RGBA PNG 原始头像。渲染时根据人物的眼睛、嘴部位置调整表情，静止时使用缓存的近景头像。治理校验逐一核对六张图的尺寸、格式和 SHA-256，制品归档来源清单。[生成提示和资产摘要](../../assets/companions/SOURCE.json)
 
 - assets/fonts/CascadiaMono-*.ttf：可选英文／数字字体，微软官方 v2407.24 的四种原始静态字形，SIL OFL 1.1；归档、固定提交、逐文件哈希与原始许可见 SOURCE.json、LICENSE-Cascadia.txt。
 - assets/fonts/Hack-*.ttf：官方 v3.003，可选 0.4.8 字体；来源、大小和 SHA-256 在 SOURCE.json，原许可证 LICENSE.md。

@@ -4,6 +4,17 @@
 
 每次发版在这里记录用户可见的新增、改进、修复和兼容性变化；不适用的分类可省略。中英文同步审阅，GitHub Release 使用同一版本条目，ZIP 随附两份日志。历史条目依据已有 GitHub 发行说明整理，日期采用 UTC；未单独发行的开发版本不编造发布日期。
 
+## [0.20.1] - 2026-12-02
+
+### 改进
+
+- 更新六款伙伴头像的配色与面部构图。悬停时，各自会歪头、眨眼、笑起来或轻轻点头，带一点自然的放大。
+- 在素材清单中维护原始生成提示、角色描述和近景头像重绘模板。
+
+### 升级
+
+- 已保存的头像选择会自动使用新版形象。
+
 ## [0.20.0] - 2026-12-02
 
 ### 新增
@@ -1163,6 +1174,7 @@
 - 首个公开预览：多 Agent 会话、状态提示、拖动排序、重命名、可收起侧栏与全窗口缩放。
 - Windows 原生文字、中文和彩色表情，以及会话元数据和界面偏好保存。
 
+[0.20.1]: https://github.com/FengLP5263/ai-terminal/releases/tag/app-v0.20.1
 [0.4.3]: https://github.com/FengLP5263/ai-terminal/releases/tag/app-v0.4.3
 [0.4.2]: https://github.com/FengLP5263/ai-terminal/releases/tag/app-v0.4.2
 [0.4.1]: https://github.com/FengLP5263/ai-terminal/releases/tag/app-v0.4.1

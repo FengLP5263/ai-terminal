@@ -8,7 +8,7 @@ use ai_terminal::{
 };
 use egui::{Event, Pos2, Rect};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -77,24 +77,7 @@ impl eframe::App for Probe {
                     (self.scale() * 100.0).round() as u32,
                     if self.english() { "en" } else { "zh" }
                 );
-                let mut encoder = png::Encoder::new(
-                    std::fs::File::create(self.output.join(name)).unwrap(),
-                    image.width() as u32,
-                    image.height() as u32,
-                );
-                encoder.set_color(png::ColorType::Rgba);
-                encoder.set_depth(png::BitDepth::Eight);
-                encoder
-                    .write_header()
-                    .unwrap()
-                    .write_image_data(
-                        &image
-                            .pixels
-                            .iter()
-                            .flat_map(|p| p.to_array())
-                            .collect::<Vec<_>>(),
-                    )
-                    .unwrap();
+                write_capture(&self.output.join(name), image);
                 self.done = true;
             }
         }
@@ -322,6 +305,132 @@ impl eframe::App for Probe {
         }
     }
 }
+fn write_capture(path: &Path, image: &egui::ColorImage) {
+    let mut encoder = png::Encoder::new(
+        std::fs::File::create(path).unwrap(),
+        image.width() as u32,
+        image.height() as u32,
+    );
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(
+            &image
+                .pixels
+                .iter()
+                .flat_map(|pixel| pixel.to_array())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+}
+
+const REACTION_CAPTURE_FRAMES: usize = 46;
+
+struct ReactionProbe {
+    icons: Icons,
+    output: PathBuf,
+    frame: usize,
+    pending: bool,
+    began: Instant,
+}
+
+impl eframe::App for ReactionProbe {
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        if self.pending {
+            for event in &input.events {
+                if let Event::Screenshot { image, .. } = event {
+                    let file = self.output.join(format!("reaction-{:03}.png", self.frame));
+                    write_capture(&file, image);
+                    self.frame += 1;
+                    self.pending = false;
+                    break;
+                }
+            }
+        }
+        // Advance by one sample only when the previous frame's actual GPU image arrived.
+        input.time = Some(0.1 + self.frame as f64 / 24.0);
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        assert!(self.began.elapsed() < Duration::from_secs(35));
+        ctx.request_repaint_after(Duration::from_millis(30));
+        if self.frame == REACTION_CAPTURE_FRAMES {
+            std::fs::write(
+                self.output.join("result.json"),
+                serde_json::to_vec_pretty(&serde_json::json!({
+                    "ok": true,
+                    "fps": 24,
+                    "frames": REACTION_CAPTURE_FRAMES,
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "synthetic_events": true,
+                    "model_requests": false,
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(20, 22, 26)))
+            .show(ui, |ui| {
+                for (index, choice) in SessionAvatar::COMPANIONS.into_iter().enumerate() {
+                    let center = ui.max_rect().center()
+                        + egui::vec2(
+                            (index as f32 % 3.0 - 1.0) * 118.0,
+                            (index / 3) as f32 * 118.0 - 59.0,
+                        );
+                    let avatar = Rect::from_center_size(center, egui::Vec2::splat(102.0));
+                    self.icons.paint_avatar(
+                        ui.painter(),
+                        avatar,
+                        Agent::Shell,
+                        choice,
+                        egui::Id::new("companion-reactions-timeline"),
+                        true,
+                    );
+                }
+            });
+        if !self.pending && self.frame < REACTION_CAPTURE_FRAMES {
+            self.pending = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        }
+    }
+}
+
+fn capture_reactions(output: PathBuf) -> eframe::Result {
+    let report = output.join("result.json");
+    eframe::run_native(
+        "AI Terminal companion expressions",
+        eframe::NativeOptions {
+            renderer: eframe::Renderer::Glow,
+            viewport: egui::ViewportBuilder::default()
+                .with_icon(appearance::window_icon())
+                .with_active(false)
+                .with_inner_size([370.0, 258.0]),
+            ..Default::default()
+        },
+        Box::new(move |cc| {
+            appearance::setup(&cc.egui_ctx);
+            ai_terminal::window_frame::apply_dark(cc);
+            Ok(Box::new(ReactionProbe {
+                icons: Icons::new(&cc.egui_ctx),
+                output,
+                frame: 0,
+                pending: false,
+                began: Instant::now(),
+            }))
+        }),
+    )?;
+    assert!(report.is_file(), "native expressions capture result");
+    Ok(())
+}
+
 fn main() -> eframe::Result {
     if !cfg!(windows) {
         eprintln!("session_group_menu_probe requires Windows");
@@ -330,7 +439,11 @@ fn main() -> eframe::Result {
     ai_terminal::launch::prepare_gui_environment();
     let output = PathBuf::from(std::env::args().nth(1).expect("fresh output directory"));
     std::fs::create_dir_all(&output).unwrap();
-    let avatars = std::env::args().nth(2).as_deref() == Some("avatars");
+    let mode = std::env::args().nth(2);
+    if mode.as_deref() == Some("avatar-reactions") {
+        return capture_reactions(output);
+    }
+    let avatars = mode.as_deref() == Some("avatars");
     let verify = output.clone();
     eframe::run_native(
         if avatars {
