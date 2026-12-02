@@ -147,6 +147,7 @@ impl eframe::App for Probe {
             return;
         }
         let entries = [Entry {
+            avatar: Default::default(),
             id: "leader",
             name: "大管家 ❤️ 👩🏽‍💻",
             directory: Path::new(

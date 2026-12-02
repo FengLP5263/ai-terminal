@@ -183,6 +183,7 @@ impl eframe::App for Probe {
                     .into_iter()
                     .enumerate()
                     .map(|(n, agent)| Item {
+                        avatar: Default::default(),
                         id: n.to_string(),
                         name: format!("Session {n} ✨"),
                         agent,

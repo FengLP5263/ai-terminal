@@ -187,6 +187,7 @@ fn main() -> eframe::Result {
                 groups: Vec::new(),
                 items: (0..12)
                     .map(|i| Item {
+                        avatar: Default::default(),
                         id: format!("s{i}"),
                         name: format!("Session {i}"),
                         agent: Agent::Shell,

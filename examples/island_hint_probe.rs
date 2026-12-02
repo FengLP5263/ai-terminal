@@ -296,6 +296,7 @@ mod windows {
                         groups: Vec::new(),
                         items: vec![
                             Item {
+                                avatar: Default::default(),
                                 id: "kimi".into(),
                                 name: "Kimi".into(),
                                 agent: Agent::Kimi,
@@ -305,6 +306,7 @@ mod windows {
                                 question_unread: false,
                             },
                             Item {
+                                avatar: Default::default(),
                                 id: "zcode".into(),
                                 name: "AI终端❤️ 💕 🧑‍💻".into(),
                                 agent: Agent::ZCode,

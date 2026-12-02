@@ -117,6 +117,7 @@ impl eframe::App for Probe {
                     _ => ("PowerShell", Agent::Shell, Activity::Waiting, false),
                 };
                 Entry {
+                    avatar: Default::default(),
                     id,
                     name,
                     directory: std::path::Path::new("C:/Projects/ai-terminal"),

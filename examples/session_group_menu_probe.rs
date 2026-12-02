@@ -2,7 +2,7 @@
 use ai_terminal::{
     appearance,
     i18n::{self, Language},
-    model::{Agent, SessionGroup},
+    model::{Agent, SessionAvatar, SessionGroup},
     sidebar::{self, Entry, Icons},
     status::Activity,
 };
@@ -45,6 +45,7 @@ struct Probe {
     pending: bool,
     done: bool,
     checks: Vec<serde_json::Value>,
+    avatars: bool,
 }
 impl Probe {
     fn scale(&self) -> f32 {
@@ -71,7 +72,8 @@ impl eframe::App for Probe {
         for event in &input.events {
             if let Event::Screenshot { image, .. } = event {
                 let name = format!(
-                    "menu-{}-{}.png",
+                    "{}-{}-{}.png",
+                    if self.avatars { "avatars" } else { "menu" },
                     (self.scale() * 100.0).round() as u32,
                     if self.english() { "en" } else { "zh" }
                 );
@@ -112,7 +114,7 @@ impl eframe::App for Probe {
         };
         if let Some(pos) = pos {
             input.events.push(Event::PointerMoved(pos));
-            if matches!(self.phase, 1 | 2 | 4 | 5) {
+            if matches!(self.phase, 1 | 2 | 4 | 5 | 7 | 8) {
                 input.events.push(Event::PointerButton {
                     pos,
                     button: if self.phase < 3 {
@@ -120,7 +122,7 @@ impl eframe::App for Probe {
                     } else {
                         egui::PointerButton::Primary
                     },
-                    pressed: matches!(self.phase, 1 | 4),
+                    pressed: matches!(self.phase, 1 | 4 | 7),
                     modifiers: egui::Modifiers::NONE,
                 });
             }
@@ -134,7 +136,7 @@ impl eframe::App for Probe {
             self.phase
         );
         ctx.request_repaint_after(Duration::from_millis(60));
-        if self.done {
+        if self.done && (!self.avatars || self.phase == 9) {
             if self.case == 5 {
                 std::fs::write(self.output.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"version":env!("CARGO_PKG_VERSION"),"checks":self.checks,"synthetic_events":true,"model_requests":false})).unwrap()).unwrap();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -167,7 +169,8 @@ impl eframe::App for Probe {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(780.0, 460.0)));
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(20.0, 20.0)));
         }
-        let entries = [Entry {
+        let mut entries = vec![Entry {
+            avatar: Default::default(),
             id: "one",
             name: "聚合管家 📣",
             directory: std::path::Path::new("sample-project"),
@@ -178,6 +181,30 @@ impl eframe::App for Probe {
             question_unread: false,
             hint: String::new(),
         }];
+        if self.avatars {
+            let labels = [
+                ("sprout", "芽芽 · 文件与资料"),
+                ("sunny", "小晴 · 音频"),
+                ("bubble", "泡泡 · 视频"),
+                ("mochi", "团团 · Git"),
+                ("star", "星星 · 文档"),
+                ("ember", "小炭 · 终端"),
+            ];
+            entries.extend(labels.into_iter().zip(SessionAvatar::COMPANIONS).map(
+                |((id, name), avatar)| Entry {
+                    id,
+                    name,
+                    avatar,
+                    directory: std::path::Path::new("sample-project"),
+                    agent: Agent::Shell,
+                    color: None,
+                    activity: Activity::Idle,
+                    unread: false,
+                    question_unread: false,
+                    hint: String::new(),
+                },
+            ));
+        }
         let groups = [
             SessionGroup {
                 id: "team".into(),
@@ -190,7 +217,7 @@ impl eframe::App for Probe {
                 members: vec!["other".into()],
             },
         ];
-        sidebar::show_with_groups(
+        let actions = sidebar::show_with_groups(
             ui,
             &entries,
             Some("one"),
@@ -206,13 +233,66 @@ impl eframe::App for Probe {
             0 if self.since.elapsed() > Duration::from_millis(350) => self.advance(),
             1 | 2 | 4 | 5 if self.input_phase == Some((self.case, self.phase)) => self.advance(),
             3 => {
-                if let Some((rect, _)) = text(&ctx, if self.english() { "Group" } else { "分组" })
-                {
+                let label = match (self.avatars, self.english()) {
+                    (true, true) => "Session avatar",
+                    (true, false) => "会话头像",
+                    (false, true) => "Group",
+                    (false, false) => "分组",
+                };
+                if let Some((rect, _)) = text(&ctx, label) {
                     self.target = Some(rect.center());
                     self.advance();
                 }
             }
+            6 if self.avatars && self.done => {
+                let name = if self.english() { "Bubble" } else { "泡泡" };
+                self.target = Some(text(&ctx, name).expect("avatar choice").0.center());
+                self.advance();
+            }
+            7 if self.input_phase == Some((self.case, self.phase)) => self.advance(),
+            8 if self.input_phase == Some((self.case, self.phase)) => {
+                assert_eq!(actions.avatar, Some(("one".into(), SessionAvatar::Bubble)));
+                self.advance();
+            }
             6 if self.since.elapsed() > Duration::from_millis(400) && !self.pending => {
+                if self.avatars {
+                    let labels = if self.english() {
+                        [
+                            "Agent icon",
+                            "Sprout",
+                            "Sunny",
+                            "Bubble",
+                            "Mochi",
+                            "Star",
+                            "Ember",
+                        ]
+                    } else {
+                        [
+                            "随 Agent 显示",
+                            "芽芽",
+                            "小晴",
+                            "泡泡",
+                            "团团",
+                            "星星",
+                            "小炭",
+                        ]
+                    };
+                    for label in labels {
+                        let (rect, rows) =
+                            text(&ctx, label).unwrap_or_else(|| panic!("missing {label}"));
+                        assert_eq!(rows, 1);
+                        assert!(
+                            ctx.content_rect().contains_rect(rect),
+                            "clipped avatar choice"
+                        );
+                    }
+                    self.checks.push(serde_json::json!({"scale":self.scale(),"language":if self.english(){"en"}else{"zh"},"companion_count":6}));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                        egui::UserData::default(),
+                    ));
+                    self.pending = true;
+                    return;
+                }
                 let labels = if self.english() {
                     [
                         "New group…",
@@ -250,9 +330,14 @@ fn main() -> eframe::Result {
     ai_terminal::launch::prepare_gui_environment();
     let output = PathBuf::from(std::env::args().nth(1).expect("fresh output directory"));
     std::fs::create_dir_all(&output).unwrap();
+    let avatars = std::env::args().nth(2).as_deref() == Some("avatars");
     let verify = output.clone();
     eframe::run_native(
-        "ai-terminal group menu acceptance",
+        if avatars {
+            "ai-terminal avatar menu acceptance"
+        } else {
+            "ai-terminal group menu acceptance"
+        },
         eframe::NativeOptions {
             renderer: eframe::Renderer::Glow,
             viewport: egui::ViewportBuilder::default()
@@ -277,6 +362,7 @@ fn main() -> eframe::Result {
                 pending: false,
                 done: false,
                 checks: vec![],
+                avatars,
             }))
         }),
     )?;

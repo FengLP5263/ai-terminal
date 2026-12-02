@@ -63,6 +63,7 @@ def source_identity(root=ROOT):
     inputs += [root/name for name in ['docs/cli.md','docs/cli.en.md','docs/skills.md','docs/skills.en.md']]
     inputs += [p for p in (root/'assets/syntaxes').rglob('*') if p.is_file()]
     inputs += [p for p in (root/'assets/file-icons').rglob('*') if p.is_file()]
+    inputs += [p for p in (root/'assets/companions').glob('*') if p.is_file()]
     for crate in ['alacritty_terminal', 'vte']:
         inputs += [root/f'vendor/{crate}/Cargo.toml']
         inputs += list((root/f'vendor/{crate}/src').rglob('*.rs'))
@@ -277,6 +278,7 @@ def build(allow_dirty=False):
     for name in CHANGELOGS:shutil.copy2(ROOT/name,folder/name)
     native=native_console_assets(folder)
     icon_notices(folder)
+    shutil.copy2(ROOT/'assets/companions/SOURCE.json', folder/'COMPANION-AVATARS-SOURCE.json')
     fonts=font_notices(folder)
     syntaxes=syntax_notices(folder)
     for source,destination in [('LICENSE','LICENSE.txt'),('vendor/egui_term/LICENSE','egui-term-LICENSE.txt'),('assets/fonts/LICENSE.md','Hack-LICENSE.txt'),('assets/icons/LICENSE-lobe-icons','Lobe-Icons-LICENSE.txt'),('THIRD_PARTY_NOTICES.md','THIRD_PARTY_NOTICES.md')]:shutil.copy2(ROOT/source,folder/destination)
@@ -286,7 +288,7 @@ def build(allow_dirty=False):
         guide.write('\n原生管理 CLI / Native management CLI: ai-terminal-cli.exe --help\nAgent Skill: skills/ai-terminal/SKILL.md; CLI: docs/cli.md / docs/cli.en.md; docs/skills.md / docs/skills.en.md.\n')
     dependencies(cargo,folder)
     head=command(['git','rev-parse','--verify','HEAD'],check=False)
-    manifest={'format_version':2,'version':version,'platform':'windows-x64','git_commit':head.stdout.strip() if head.returncode==0 else None,'dirty':dirty,'rustc':command(['rustc','-V']).stdout.strip(),'source_sha256':source_identity(),'source_scope':'Cargo manifests/lock, build.rs, production Rust, local egui_glow sources/shaders, winit build sources/assets, alacritty_terminal/vte manifests/sources, font/icon/branding/native-console assets','native_console':native,'build':'cargo build --locked --release','published':False,'files':{}}
+    manifest={'format_version':2,'version':version,'platform':'windows-x64','git_commit':head.stdout.strip() if head.returncode==0 else None,'dirty':dirty,'rustc':command(['rustc','-V']).stdout.strip(),'source_sha256':source_identity(),'source_scope':'Cargo manifests/lock, build.rs, production Rust, local egui_glow sources/shaders, winit build sources/assets, alacritty_terminal/vte manifests/sources, font/icon/branding/companion/native-console assets','native_console':native,'build':'cargo build --locked --release','published':False,'files':{}}
     manifest['source_scope']+=', bilingual changelog, public management skill and CLI documentation'
     skill = skill_bundle.metadata((ROOT/'skills/ai-terminal/version.json').read_bytes())
     manifest['management_cli']={'schema_version':1,'executable':'ai-terminal-cli.exe','skill':'skills/ai-terminal/SKILL.md',

@@ -211,6 +211,8 @@ Windows 原生设置入口：`ai-terminal.exe --settings`；可组合 `--data-di
 
 会话分组原生核查：`cargo build --offline --locked --release --example session_groups_probe`，然后运行 `target/release/examples/session_groups_probe.exe output/<unique-session-groups>`。探针只使用自身样例元数据和 egui 合成输入，在 100%／142%／200% 核对宽／窄及收起侧栏工牌、首位中性分隔线、浮窗代表头像与数量、跨窗口悬停、成员点击、非激活／可点击窗口属性及移出关闭，输出十二张原生 PNG 和 result.json；不注入系统输入、不启动 Agent／模型。真实 ConPTY 身份和逐成员未读另由 App 回归覆盖。此探针仅支持 Windows，POSIX 原生动作明确失败。
 
+头像菜单核查沿用同一探针。在输出目录后追加 `avatars`，生成六张不同缩放和语言的头像菜单截图，并检查选中头像是否发出会话操作。
+
 分组菜单原生核查：`cargo build --offline --locked --release --example session_group_menu_probe` 后运行 `target/release/examples/session_group_menu_probe.exe output/<unique-group-menus>`，以正式侧栏右键菜单生成 100%／133%／200% 中英文六张侧栏及两张顶部提示原生 PNG。检查主菜单及子菜单命令单行、统一宽度和长组名省略；仅自身样例和 egui 合成输入，不启动 PTY／Agent，不注入系统输入；仅支持 Windows。
 
 工牌／边框沿用 session_groups_probe 命令，输出十二张图，包含两组工牌、首位中性分隔、190 点与收起侧栏及边框开／关。边框原生像素比较只允许边缘改变，同时核对同一 HWND、位置及尺寸。floating_opacity_probe 关闭边框以独立检查透明度、圆角及桌面合成。

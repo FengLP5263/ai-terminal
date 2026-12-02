@@ -84,6 +84,7 @@ fn floating_geometry_and_scaled_clicks_are_independent_of_main_zoom() {
     let snapshot = Snapshot {
         groups: Vec::new(),
         items: vec![Item {
+            avatar: Default::default(),
             id: "scaled".into(),
             name: "Scaled".into(),
             agent: Agent::Codex,
@@ -167,6 +168,7 @@ fn floating_icons_are_rasterized_at_their_final_physical_size() {
                     .into_iter()
                     .enumerate()
                     .map(|(i, agent)| Item {
+                        avatar: Default::default(),
                         id: i.to_string(),
                         name: "Crisp".into(),
                         agent,
@@ -438,6 +440,7 @@ fn island_clicks_identify_sessions_and_keep_failure_question_and_completion_dist
         .into_iter()
         .enumerate()
         .map(|(i, activity)| Item {
+            avatar: Default::default(),
             id: i.to_string(),
             name: format!("Session {i} 👩🏽‍💻"),
             agent: Agent::Codex,
@@ -510,6 +513,7 @@ fn a_single_session_stays_clickable_after_a_long_hover() {
     let snapshot = Snapshot {
         groups: Vec::new(),
         items: vec![Item {
+            avatar: Default::default(),
             id: "one".into(),
             name: "A long session name for tooltip".into(),
             agent: Agent::Codex,
@@ -626,6 +630,7 @@ fn many_sessions_stay_still_and_only_drag_scrolls_without_opening_a_session() {
         groups: Vec::new(),
         items: (0..40)
             .map(|i| Item {
+                avatar: Default::default(),
                 id: i.to_string(),
                 name: format!("Session {i}"),
                 agent: Agent::Codex,
@@ -751,6 +756,7 @@ fn floating_result_dot_disappears_when_the_session_is_read() {
         let mut snapshot = Snapshot {
             groups: Vec::new(),
             items: vec![Item {
+                avatar: Default::default(),
                 id: "one".into(),
                 name: "Session".into(),
                 agent: Agent::Codex,
@@ -842,6 +848,7 @@ fn live_floating_opacity_updates_background_preserves_avatars_and_click_targets(
         Snapshot {
             groups: Vec::new(),
             items: vec![Item {
+                avatar: Default::default(),
                 id: "opacity".into(),
                 name: "Status".into(),
                 agent: Agent::Codex,

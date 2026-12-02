@@ -319,6 +319,7 @@ mod native {
                                 let id = format!("member-{n}");
                                 self.snapshot.groups[0].members.push(id.clone());
                                 self.snapshot.items.push(Item {
+                                    avatar: Default::default(),
                                     id,
                                     name: format!("Team member {n}"),
                                     agent: Agent::Shell,
@@ -388,6 +389,7 @@ mod native {
                 .items
                 .iter()
                 .map(|item| sidebar::Entry {
+                    avatar: Default::default(),
                     id: &item.id,
                     name: &item.name,
                     directory: std::path::Path::new("sample-project"),
@@ -466,6 +468,7 @@ mod native {
                         ]
                         .into_iter()
                         .map(|(id, name, agent, activity)| Item {
+                            avatar: Default::default(),
                             id: id.into(),
                             name: if english {
                                 match id {

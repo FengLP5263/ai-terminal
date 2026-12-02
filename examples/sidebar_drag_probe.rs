@@ -145,6 +145,7 @@ impl eframe::App for Probe {
                     ),
                 };
                 Entry {
+                    avatar: Default::default(),
                     id,
                     name,
                     agent,
@@ -174,6 +175,7 @@ impl eframe::App for Probe {
             items: entries
                 .iter()
                 .map(|e| floating::Item {
+                    avatar: Default::default(),
                     id: e.id.into(),
                     name: e.name.into(),
                     agent: e.agent,

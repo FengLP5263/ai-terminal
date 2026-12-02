@@ -139,6 +139,7 @@ impl eframe::App for Capture {
             .iter()
             .zip(&paths)
             .map(|(item, directory)| Entry {
+                avatar: Default::default(),
                 id: &item.id,
                 name: &item.name,
                 directory,
@@ -560,6 +561,7 @@ fn main() -> eframe::Result {
                 .into_iter()
                 .enumerate()
                 .map(|(i, (name, agent, activity, color))| Item {
+                    avatar: Default::default(),
                     id: format!("readme-{i}"),
                     name: name.into(),
                     agent,

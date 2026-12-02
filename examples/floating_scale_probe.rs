@@ -155,6 +155,7 @@ impl eframe::App for Probe {
             .into_iter()
             .enumerate()
             .map(|(i, agent)| Item {
+                avatar: Default::default(),
                 id: i.to_string(),
                 name: "Floating 👩🏽‍💻 ❤️".into(),
                 agent,

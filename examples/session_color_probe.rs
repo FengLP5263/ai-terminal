@@ -80,6 +80,7 @@ impl eframe::App for Probe {
         let entries: Vec<_> = colors
             .iter()
             .map(|(id, name, color)| Entry {
+                avatar: Default::default(),
                 id,
                 name,
                 color: *color,

@@ -10,6 +10,8 @@
 
 ## 数据与恢复
 
+可选的 session_avatars 按会话 UUID 记录所选的内置头像。缺少字段或遇到未知头像时使用 Agent 图标，关闭会话时清理对应记录。
+
 0.17.0 在会话数据目录的 `updates` 下存放已校验的 Windows x64 版本。按原启动程序路径分隔，启动记录仅含版本号和候选目录名，随更新原子替换。文件搜索只在内存中保留当前查询和结果。
 
 新建的界面会话以可选的 unnamed_sessions 列表标记默认名称，键为会话 UUID。首次采用 Agent 对话标题或在界面／管理 CLI 中显式命名时移除标记。缺少该字段的旧工作区保留已存名称；关闭会话同时清理标记。
@@ -27,6 +29,8 @@ runtime/ 保存会话级 hook 配置；桥 token 只在进程环境和短消息�
 出现不兼容变化必须先定义备份／迁移／回退，不允许清空用户记录解决问题。
 
 ## 资产与来源
+
+六张原创伙伴头像作为 192 × 192 RGBA PNG 嵌入程序。治理校验逐一核对尺寸、格式和 SHA-256，制品归档来源清单。[生成提示和资产摘要](../../assets/companions/SOURCE.json)
 
 - assets/fonts/CascadiaMono-*.ttf：可选英文／数字字体，微软官方 v2407.24 的四种原始静态字形，SIL OFL 1.1；归档、固定提交、逐文件哈希与原始许可见 SOURCE.json、LICENSE-Cascadia.txt。
 - assets/fonts/Hack-*.ttf：官方 v3.003，可选 0.4.8 字体；来源、大小和 SHA-256 在 SOURCE.json，原许可证 LICENSE.md。

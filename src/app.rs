@@ -88,6 +88,7 @@ struct Session {
     spec: SessionSpec,
     unnamed: bool,
     project_panel: model::ProjectPanel,
+    avatar: model::SessionAvatar,
     document_tabs: Option<ai_terminal::project_ui::DocumentTabs>,
     status: Status,
     backend: Option<TerminalBackend>,
@@ -115,6 +116,7 @@ impl Session {
             spec,
             unnamed: false,
             project_panel: Default::default(),
+            avatar: Default::default(),
             document_tabs: None,
             status: Status::default(),
             backend: None,
@@ -627,7 +629,13 @@ impl App {
                         .get(&spec.id)
                         .copied()
                         .unwrap_or_default();
+                    let avatar = workspace
+                        .session_avatars
+                        .get(&spec.id)
+                        .copied()
+                        .unwrap_or_default();
                     let mut session = Session::new(spec);
+                    session.avatar = avatar;
                     session.unnamed = unnamed;
                     session.project_panel = panel;
                     session
@@ -703,6 +711,12 @@ impl App {
             sessions: self.sessions.iter().map(|s| s.spec.clone()).collect(),
             groups: self.groups.clone(),
             session_panels: self.session_panel_states(),
+            session_avatars: self
+                .sessions
+                .iter()
+                .filter(|s| s.avatar != model::SessionAvatar::Agent)
+                .map(|s| (s.spec.id.clone(), s.avatar))
+                .collect(),
             unnamed_sessions: self
                 .sessions
                 .iter()
@@ -1173,6 +1187,7 @@ impl App {
                     id: s.spec.id.clone(),
                     name: s.spec.name.clone(),
                     agent: s.display_agent(),
+                    avatar: s.avatar,
                     color: s.spec.color,
                     activity: s.status.activity,
                     unread: s.status.unread,
@@ -1404,6 +1419,7 @@ impl App {
                 name: &s.spec.name,
                 directory: &s.spec.directory,
                 agent: s.display_agent(),
+                avatar: s.avatar,
                 color: s.spec.color,
                 activity: s.status.activity,
                 unread: s.status.unread,
@@ -1465,6 +1481,9 @@ impl App {
         if let Some(action) = actions.group {
             self.group_action(action, ctx);
         }
+        if let Some((id, avatar)) = actions.avatar {
+            self.set_session_avatar(&id, avatar, ctx);
+        }
         if let Some((id, color)) = actions.color {
             self.set_session_color(&id, color);
         }
@@ -1484,6 +1503,15 @@ impl App {
             && model::reorder(&mut self.sessions, source, target, after)
         {
             self.dirty = true;
+        }
+    }
+    fn set_session_avatar(&mut self, id: &str, avatar: model::SessionAvatar, ctx: &egui::Context) {
+        if let Some(session) = self.sessions.iter_mut().find(|s| s.spec.id == id)
+            && session.avatar != avatar
+        {
+            session.avatar = avatar;
+            self.dirty = true;
+            ctx.request_repaint();
         }
     }
     fn set_session_color(&mut self, id: &str, color: Option<model::SessionColor>) {

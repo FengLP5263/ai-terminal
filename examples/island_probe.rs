@@ -257,6 +257,7 @@ fn main() -> eframe::Result {
                 .into_iter()
                 .enumerate()
                 .map(|(i, (name, activity))| Item {
+                    avatar: Default::default(),
                     id: format!("session-{i}"),
                     name: name.into(),
                     agent: [
@@ -273,6 +274,7 @@ fn main() -> eframe::Result {
                     question_unread: i == 0,
                 })
                 .chain((6..12).map(|i| Item {
+                    avatar: Default::default(),
                     id: format!("session-{i}"),
                     name: format!("Session {i}"),
                     agent: ai_terminal::model::Agent::Shell,
