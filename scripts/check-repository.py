@@ -86,10 +86,18 @@ def check():
         if len(data)!=expected['bytes'] or hashlib.sha256(data).hexdigest()!=expected['sha256']:errors.append('branding identity mismatch: '+name)
     if (ROOT/'assets/branding/ai-terminal.svg').read_bytes() != (ROOT/branding['origin']).read_bytes():errors.append('approved B artwork mismatch')
     companions = ROOT / 'assets/companions'
-    portraits = json.loads((companions / 'SOURCE.json').read_text(encoding='utf-8'))['files']
-    if len(portraits) != 6 or set(portraits) != {path.name for path in companions.glob('*.png')}:
+    companion_source = json.loads((companions / 'SOURCE.json').read_text(encoding='utf-8'))
+    portraits = companion_source['files']
+    prompts = companion_source.get('prompts', {})
+    for use in ('original_sprite_sheet', 'portrait_regeneration'):
+        if not all(prompts.get(use, {}).get(field, '').strip()
+                   for field in ('template', 'character_instruction')):
+            errors.append('missing companion prompt instructions: ' + use)
+    if set(portraits) != {name + '.png' for name in ('sprout', 'sunny', 'bubble', 'mochi', 'star', 'ember')} or set(portraits) != {path.name for path in companions.glob('*.png')}:
         errors.append('unexpected companion portrait set')
     for name, expected in portraits.items():
+        if not expected.get('character_prompt', '').strip():
+            errors.append('missing companion character prompt: ' + name)
         data = (companions / name).read_bytes()
         if len(data) != expected['bytes'] or hashlib.sha256(data).hexdigest() != expected['sha256']:
             errors.append('companion portrait identity mismatch: ' + name)

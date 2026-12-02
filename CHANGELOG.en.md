@@ -4,6 +4,17 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.20.1] - 2026-12-02
+
+### Changed
+
+- The six companion avatars use brighter colors and closer face framing. Each has a distinct hover reaction, with a subtle zoom and its own head movement and expression.
+- The asset manifest records the original generation prompt, character descriptions, and a template for regenerating close-up portraits.
+
+### Upgrade
+
+- Saved avatar choices automatically use the refreshed portraits.
+
 ## [0.20.0] - 2026-12-02
 
 ### Added
@@ -1163,6 +1174,7 @@ Local preview, not a stable release; the date identifies this preview build.
 - First public preview: multiple Agent sessions, status indicators, reordering, renaming, collapsible sidebar, and whole-window zoom.
 - Windows-native text, Chinese/color emoji, and saved session metadata and UI preferences.
 
+[0.20.1]: https://github.com/FengLP5263/ai-terminal/releases/tag/app-v0.20.1
 [0.4.3]: https://github.com/FengLP5263/ai-terminal/releases/tag/app-v0.4.3
 [0.4.2]: https://github.com/FengLP5263/ai-terminal/releases/tag/app-v0.4.2
 [0.4.1]: https://github.com/FengLP5263/ai-terminal/releases/tag/app-v0.4.1
