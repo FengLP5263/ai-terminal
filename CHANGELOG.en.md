@@ -4,6 +4,16 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.21.1] - 2026-12-03
+
+### Fixed
+
+- Allow up to 20 minutes for in-app ZIP downloads and automatically try to resume after a temporary connection failure.
+
+### Upgrade
+
+- If an in-app update from 0.21.0 or earlier still times out, download the Windows x64 ZIP from the release page to update manually.
+
 ## [0.21.0] - 2026-12-03
 
 ### Added
