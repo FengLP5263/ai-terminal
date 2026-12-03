@@ -1,4 +1,4 @@
-use super::{http, package};
+use super::{http, http::ResponseLimits, package};
 use semver::Version;
 use serde::Deserialize;
 use std::io;
@@ -35,7 +35,7 @@ struct Manifest {
 
 pub(super) fn check(current: &Version) -> io::Result<Option<Release>> {
     let path = format!("/{REPOSITORY}/releases/latest/download/{UPDATE_MANIFEST}");
-    let metadata = http::get(&path, RELEASE_LIMIT, |_| {})?;
+    let metadata = http::get(&path, ResponseLimits::manifest(RELEASE_LIMIT), |_| {})?;
     select(&metadata, current)
 }
 
@@ -45,7 +45,7 @@ impl Release {
             "/{REPOSITORY}/releases/download/app-v{}/{}",
             self.version, self.name
         );
-        let bytes = http::get(&path, self.size, |received| {
+        let bytes = http::get(&path, ResponseLimits::archive(self.size), |received| {
             report(received as f32 / self.size as f32);
         })?;
         if bytes.len() != self.size || package::digest(&bytes)? != self.sha256 {
@@ -139,6 +139,8 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(100));
         };
+        println!("Discovered published Windows package {}", release.version);
+        let began = Instant::now();
         let mut progress = 0.0;
         let bytes = release
             .download(|value| progress = value)
@@ -147,7 +149,11 @@ mod tests {
         let stage = tempfile::tempdir().unwrap();
         package::extract(bytes, &release.version, stage.path(), false).unwrap();
         package::verify_runtime(stage.path(), &release.version, false).unwrap();
-        println!("Verified published Windows package {}", release.version);
+        println!(
+            "Verified published Windows package {} in {:.1}s",
+            release.version,
+            began.elapsed().as_secs_f32()
+        );
     }
 
     #[test]
