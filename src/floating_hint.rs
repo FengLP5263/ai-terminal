@@ -62,6 +62,83 @@ pub(crate) fn window(ctx: &egui::Context, title: &str, key: &str) -> Option<HWND
     }
     find.result
 }
+fn popup_window(ctx: &egui::Context, grouped: bool) -> Option<HWND> {
+    if grouped {
+        window(ctx, "ai-terminal group", "floating-group-hwnd")
+    } else {
+        window(ctx, "ai-terminal hint", "floating-hint-hwnd")
+    }
+}
+
+pub(super) fn popup_builder(grouped: bool) -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title(if grouped {
+            "ai-terminal group"
+        } else {
+            "ai-terminal hint"
+        })
+        .with_icon(crate::appearance::window_icon())
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_active(false)
+        .with_mouse_passthrough(!grouped)
+        .with_always_on_top()
+        // Show the ready HWND explicitly without activating it.
+        .with_visible(false)
+}
+
+pub(super) fn keep_hidden(ctx: &egui::Context, grouped: bool) {
+    let id = if grouped {
+        crate::floating::group_viewport_id()
+    } else {
+        hint_viewport_id()
+    };
+    let mut builder = popup_builder(grouped);
+    if !ctx.input(|i| i.raw.viewports.contains_key(&id)) {
+        builder = builder.with_inner_size([16.0, 16.0]);
+    }
+    ctx.show_viewport_deferred(id, builder, |_, _| {});
+}
+
+pub(super) fn hide_popup(ctx: &egui::Context, grouped: bool) {
+    if let Some(hwnd) = popup_window(ctx, grouped) {
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+pub(super) fn wake_popup(ctx: &egui::Context, grouped: bool) {
+    let id = if grouped {
+        crate::floating::group_viewport_id()
+    } else {
+        hint_viewport_id()
+    };
+    if let Some(hwnd) = popup_window(ctx, grouped) {
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(
+                    hwnd,
+                    GWL_EXSTYLE,
+                    style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize,
+                );
+                // winit uses a layered HWND for mouse passthrough. DWM needs
+                // its opacity before it will present the rendered session text.
+                if !grouped {
+                    SetLayeredWindowAttributes(hwnd, 0, u8::MAX, LWA_ALPHA);
+                }
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            // Windows can defer an invalidated tool window while its owner animates.
+            PostMessageW(hwnd, WM_PAINT, 0, 0);
+        }
+    }
+    ctx.request_repaint_of(id);
+}
+
 pub(crate) fn anchor(owner: HWND, zoom: f32) -> Option<([i32; 4], [i32; 4], f32)> {
     let mut bar = RECT::default();
     let mut work = MONITORINFO {
@@ -90,10 +167,7 @@ pub(crate) fn anchor(owner: HWND, zoom: f32) -> Option<([i32; 4], [i32; 4], f32)
         ))
     }
 }
-pub fn show(ctx: &egui::Context, hint: Option<HoverHint>, zoom: f32) {
-    let Some(hint) = hint else {
-        return;
-    };
+pub fn show(ctx: &egui::Context, hint: HoverHint, zoom: f32) {
     let Some(owner) = window(ctx, "ai-terminal status", "floating-native-hwnd") else {
         return;
     };
@@ -130,24 +204,12 @@ pub fn show(ctx: &egui::Context, hint: Option<HoverHint>, zoom: f32) {
         work,
         (6.0 * scale).round() as i32,
     );
-    let exists = ctx.input(|i| i.raw.viewports.contains_key(&hint_viewport_id()));
-    let mut builder = egui::ViewportBuilder::default()
-        .with_title("ai-terminal hint")
-        .with_icon(crate::appearance::window_icon())
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_resizable(false)
+    let builder = popup_builder(false)
         .with_inner_size(initial)
-        .with_taskbar(false)
-        .with_active(false)
-        .with_mouse_passthrough(true)
-        .with_always_on_top();
-    if !exists {
-        builder = builder.with_inner_size(initial).with_position([
+        .with_position([
             physical[0] as f32 / (scale / ratio),
             physical[1] as f32 / (scale / ratio),
         ]);
-    }
     let owner = owner as usize;
     ctx.show_viewport_deferred(hint_viewport_id(), builder, move |ui, _| {
         let owner = owner as HWND;

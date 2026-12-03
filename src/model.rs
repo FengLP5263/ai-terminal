@@ -287,7 +287,7 @@ impl ProjectPanel {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(from = "String", into = "String")]
 pub enum SessionAvatar {
     Sprout,
     Sunny,
@@ -295,9 +295,42 @@ pub enum SessionAvatar {
     Mochi,
     Star,
     Ember,
+    Custom(uuid::Uuid),
     #[default]
-    #[serde(other)]
     Agent,
+}
+
+impl From<String> for SessionAvatar {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "sprout" => Self::Sprout,
+            "sunny" => Self::Sunny,
+            "bubble" => Self::Bubble,
+            "mochi" => Self::Mochi,
+            "star" => Self::Star,
+            "ember" => Self::Ember,
+            other => other
+                .strip_prefix("custom:")
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .map_or(Self::Agent, Self::Custom),
+        }
+    }
+}
+
+impl From<SessionAvatar> for String {
+    fn from(avatar: SessionAvatar) -> Self {
+        match avatar {
+            SessionAvatar::Sprout => "sprout",
+            SessionAvatar::Sunny => "sunny",
+            SessionAvatar::Bubble => "bubble",
+            SessionAvatar::Mochi => "mochi",
+            SessionAvatar::Star => "star",
+            SessionAvatar::Ember => "ember",
+            SessionAvatar::Agent => "agent",
+            SessionAvatar::Custom(id) => return format!("custom:{id}"),
+        }
+        .into()
+    }
 }
 
 impl SessionAvatar {
@@ -359,7 +392,14 @@ pub fn load(path: &Path) -> Result<Workspace, String> {
         .session_panels
         .retain(|id, _| workspace.sessions.iter().any(|s| &s.id == id));
     workspace.session_avatars.retain(|id, avatar| {
-        *avatar != SessionAvatar::Agent && workspace.sessions.iter().any(|s| &s.id == id)
+        workspace.sessions.iter().any(|s| &s.id == id)
+            && match avatar {
+                SessionAvatar::Agent => false,
+                SessionAvatar::Custom(key) => {
+                    !crate::custom_avatar::missing(path.parent().unwrap_or(Path::new(".")), *key)
+                }
+                _ => true,
+            }
     });
     workspace
         .unnamed_sessions

@@ -405,7 +405,12 @@ impl Portraits {
     }
 }
 
-pub(super) fn picker(ui: &mut egui::Ui, icons: &Icons, entry: &Entry<'_>) -> Option<SessionAvatar> {
+pub(super) fn picker(
+    ui: &mut egui::Ui,
+    icons: &Icons,
+    entry: &Entry<'_>,
+    actions: &mut super::Actions,
+) {
     let locale = i18n::locale(ui.ctx());
     let mut selected = ui
         .selectable_label(
@@ -465,7 +470,119 @@ pub(super) fn picker(ui: &mut egui::Ui, icons: &Icons, entry: &Entry<'_>) -> Opt
             }
         });
     }
-    selected
+    ui.separator();
+    let library = icons.custom_avatar_ids();
+    let manage_id = ui.make_persistent_id(("manage-custom-avatars", entry.id));
+    let frame = ui.ctx().cumulative_frame_nr();
+    // A reopened menu always starts in selection mode.
+    let mut managing = !library.is_empty()
+        && ui.data(|d| {
+            d.get_temp::<u64>(manage_id)
+                .is_some_and(|last| frame.saturating_sub(last) <= 1)
+        });
+    ui.horizontal(|ui| {
+        ui.weak(locale.text("自定义头像", "Custom avatars"));
+        if !library.is_empty()
+            && ui
+                .small_button(if managing {
+                    locale.text("完成", "Done")
+                } else {
+                    locale.text("管理", "Manage")
+                })
+                .clicked()
+        {
+            managing = !managing;
+        }
+    });
+    ui.data_mut(|d| {
+        if managing {
+            d.insert_temp(manage_id, frame);
+        } else {
+            d.remove::<u64>(manage_id);
+        }
+    });
+    if !library.is_empty() {
+        egui::ScrollArea::vertical()
+            .id_salt(("avatar-library", entry.id))
+            .max_height(120.0)
+            .show_rows(ui, 48.0, library.len().div_ceil(3), |ui, rows| {
+                for row in rows {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for &key in library.iter().skip(row * 3).take(3) {
+                            let avatar = SessionAvatar::Custom(key);
+                            let active = entry.avatar == avatar;
+                            let (tile, response) = ui
+                                .allocate_exact_size(egui::vec2(55.0, 48.0), egui::Sense::click());
+                            let name = if managing {
+                                locale.text("删除头像", "Delete avatar")
+                            } else {
+                                locale.text("使用头像", "Use avatar")
+                            };
+                            response.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::Button,
+                                    true,
+                                    active,
+                                    name,
+                                )
+                            });
+                            if active || response.hovered() {
+                                ui.painter().rect_filled(
+                                    tile,
+                                    chrome::PANEL_RADIUS,
+                                    if active {
+                                        chrome::SELECTED
+                                    } else {
+                                        chrome::HOVER
+                                    },
+                                );
+                            }
+                            let portrait = Rect::from_center_size(tile.center(), Vec2::splat(40.0));
+                            icons.paint_avatar(
+                                ui.painter(),
+                                portrait,
+                                entry.agent,
+                                avatar,
+                                response.id,
+                                false,
+                            );
+                            if managing {
+                                let center = tile.right_top() + egui::vec2(-8.0, 8.0);
+                                ui.painter()
+                                    .circle_filled(center, 7.0, Color32::from_gray(50));
+                                ui.painter().text(
+                                    center,
+                                    egui::Align2::CENTER_CENTER,
+                                    "×",
+                                    egui::FontId::proportional(13.0),
+                                    chrome::TEXT,
+                                );
+                            }
+                            if response.on_hover_text(name).clicked() {
+                                if managing {
+                                    actions.delete_avatar = Some(key);
+                                    ui.close();
+                                } else {
+                                    selected = Some(avatar);
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+    }
+    if ui
+        .button(locale.text("上传自定义头像…", "Upload custom avatar…"))
+        .clicked()
+    {
+        actions.upload_avatar = Some(entry.id.into());
+        ui.close();
+    }
+    if let Some(avatar) = selected {
+        actions.avatar = Some((entry.id.into(), avatar));
+        ui.close();
+    }
 }
 
 #[cfg(test)]

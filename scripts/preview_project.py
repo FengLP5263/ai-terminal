@@ -152,6 +152,7 @@ def create_text(project, cases):
 def create_media(project, ffmpeg):
     images = project / "images"
     images.mkdir()
+    shutil.copyfile(FIXTURES / "custom-avatar.png", images / "风景头像.png")
     png = images / "透明图.png"
     width, height = 320, 140
     colors = [(61, 170, 241), (164, 111, 236), (244, 171, 98), (56, 205, 172)]
@@ -323,19 +324,24 @@ def create_git_cases(stage, project, executable):
 
 def create_workspace(stage, project):
     specs = [
-        ("Markdown 与文件 🧪", project, "files", "blue"),
-        ("音频 🎧", project, "files", "green"),
-        ("视频 🎬", project, "files", "purple"),
-        ("Git 更改与历史", project, "git", "amber"),
-        ("Git 合并冲突", stage / "git-cases/conflict", "git", "red"),
-        ("Git 初始仓库", stage / "git-cases/unborn", "git", "pink"),
-        ("非 Git 目录", stage / "git-cases/plain", "files", None),
-        ("终端与输入", project, "closed", None),
+        ("Markdown 与文件 🧪", project, "files", "blue", "Cmd"),
+        ("音频 🎧", project, "files", "green", "Cmd"),
+        ("视频 🎬", project, "files", "purple", "Cmd"),
+        ("Git 更改与历史", project, "git", "amber", "Cmd"),
+        ("Git 合并冲突", stage / "git-cases/conflict", "git", "red", "Cmd"),
+        ("Git 初始仓库", stage / "git-cases/unborn", "git", "pink", "Cmd"),
+        ("非 Git 目录", stage / "git-cases/plain", "files", None, "Cmd"),
+        ("终端与输入", project, "closed", None, "Cmd"),
+        ("脚本检查", project / "src", "closed", None, "Shell"),
+        ("文档校对", project / "docs", "files", None, "Shell"),
     ]
     sessions = [
-        dict(id=str(uuid.uuid4()), name=name, directory=str(directory), agent="Cmd", color=color)
-        for name, directory, _, color in specs
+        dict(id=str(uuid.uuid4()), name=name, directory=str(directory), agent=agent, color=color)
+        for name, directory, _, color, agent in specs
     ]
+    avatar_dir = stage / "data/avatars"
+    avatar_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(FIXTURES / "custom-avatar.png", avatar_dir / "215dba18-2ac3-451d-85dd-cd8c6dfd87cb.png")
     record(stage / "data/sessions.json", {
         "sessions": sessions,
         "active": sessions[0]["id"],

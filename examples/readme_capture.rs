@@ -139,7 +139,7 @@ impl eframe::App for Capture {
             .iter()
             .zip(&paths)
             .map(|(item, directory)| Entry {
-                avatar: Default::default(),
+                avatar: item.avatar,
                 id: &item.id,
                 name: &item.name,
                 directory,
@@ -561,7 +561,12 @@ fn main() -> eframe::Result {
                 .into_iter()
                 .enumerate()
                 .map(|(i, (name, agent, activity, color))| Item {
-                    avatar: Default::default(),
+                    avatar: match i {
+                        0 => ai_terminal::model::SessionAvatar::Sprout,
+                        2 => ai_terminal::model::SessionAvatar::Bubble,
+                        4 => ai_terminal::model::SessionAvatar::Ember,
+                        _ => ai_terminal::model::SessionAvatar::Agent,
+                    },
                     id: format!("readme-{i}"),
                     name: name.into(),
                     agent,

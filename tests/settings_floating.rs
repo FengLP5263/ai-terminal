@@ -554,38 +554,67 @@ fn a_single_session_stays_clickable_after_a_long_hover() {
 }
 
 #[test]
-fn floating_window_moves_from_its_unmarked_edge() {
+fn floating_blank_space_drags_and_avatar_hold_does_not_activate() {
     let ctx = egui::Context::default();
     appearance::setup(&ctx);
     let icons = Icons::new(&ctx);
-    let snapshot = Snapshot::default();
-    let mut tick = 0;
-    let mut frame = |events| {
-        tick += 1;
-        ctx.run_ui(
+    let snapshot = Snapshot {
+        items: vec![Item {
+            avatar: Default::default(),
+            id: "one".into(),
+            name: "Demo session".into(),
+            agent: Agent::Codex,
+            color: None,
+            activity: Activity::Idle,
+            unread: false,
+            question_unread: false,
+        }],
+        ..Default::default()
+    };
+    let frame = |time, events| {
+        let mut action = None;
+        let out = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(250.0, 48.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(96.0, 48.0))),
                 events,
-                time: Some(tick as f64 * 0.1),
+                time: Some(time),
                 ..Default::default()
             },
             |ui| {
-                floating::body(ui, &snapshot, &icons);
+                action = floating::body(ui, &snapshot, &icons);
             },
-        )
-    };
-    frame(vec![]);
-    let pressed = frame(pointer(egui::pos2(100.0, 2.0), true));
-    frame(vec![Event::PointerMoved(egui::pos2(120.0, 2.0))]);
-    assert!(
-        pressed
+        );
+        let move_started = out
             .viewport_output
             .values()
-            .flat_map(|v| &v.commands)
-            .any(|command| matches!(command, egui::ViewportCommand::StartDrag)),
-        "dragging blank edge starts the native window drag; response={:?}",
-        ctx.read_response(egui::Id::new(("floating-window-edge", 0usize)))
+            .flat_map(|viewport| &viewport.commands)
+            .any(|command| matches!(command, egui::ViewportCommand::StartDrag));
+        (move_started, action)
+    };
+
+    frame(0.0, vec![]);
+    let avatar = egui::pos2(28.0, 24.0);
+    assert_eq!(frame(0.1, vec![Event::PointerMoved(avatar)]), (false, None));
+    assert_eq!(frame(0.5, vec![]), (false, None), "hover is passive");
+    assert_eq!(frame(0.6, pointer(avatar, true)), (false, None));
+    assert_eq!(
+        frame(0.7, pointer(avatar, false)),
+        (false, Some(Action::Activate("one".into()))),
     );
+    assert_eq!(frame(1.0, pointer(avatar, true)), (false, None));
+    assert_eq!(frame(1.2, vec![]), (false, None));
+    assert_eq!(frame(1.26, vec![]), (true, None));
+    assert_eq!(frame(1.35, vec![]), (false, None), "starts once per press");
+    assert_eq!(frame(1.4, pointer(avatar, false)), (false, None));
+
+    for (index, blank) in [egui::pos2(75.0, 24.0), egui::pos2(30.0, 46.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let time = 2.0 + index as f64;
+        assert_eq!(frame(time, pointer(blank, true)), (true, None));
+        assert_eq!(frame(time + 0.1, pointer(blank, false)), (false, None));
+    }
 }
 
 fn session_rects(output: &egui::FullOutput) -> Vec<Rect> {

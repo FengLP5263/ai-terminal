@@ -1,5 +1,6 @@
 """Keep the manual preview mapped to current suites and check its text samples."""
 import importlib.util
+import json
 from pathlib import Path
 import shutil
 import tempfile
@@ -58,7 +59,11 @@ class PreviewProjectTests(unittest.TestCase):
             self.assertTrue((project / "docs/中文 空格/链接目标.md").is_file())
             self.assertEqual([], list((project / "docs/空目录").iterdir()))
             self.assertTrue((project / "large/分页示例.txt").stat().st_size > 2 * 1024 * 1024)
-            self.assertTrue((root / "data/sessions.json").is_file())
+            workspace = json.loads((root / "data/sessions.json").read_text(encoding="utf-8"))
+            grouped = {member for group in workspace["groups"] for member in group["members"]}
+            plain_shells = {s["agent"] for s in workspace["sessions"]
+                            if s["id"] not in grouped and s["id"] not in workspace["session_avatars"]}
+            self.assertTrue({"Cmd", "Shell"}.issubset(plain_shells))
             self.assertIn("examples/project_files_probe.rs", (project / "覆盖清单.md").read_text(encoding="utf-8"))
             self.assertIn("search_returns_folders_including_empty_and_ignored_directories",
                           (project / "回归测试索引.md").read_text(encoding="utf-8"))

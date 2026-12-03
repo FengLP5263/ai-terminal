@@ -10,7 +10,7 @@ Unreleased: Preview bookmarks live only in session memory. They contain the path
 
 ## Data and recovery
 
-The optional session_avatars field records built-in avatar choices by session UUID. An absent field or unknown portrait uses the Agent icon. Closing a session removes its record.
+The optional session_avatars field records each session’s choice by session UUID. Each import creates a 192 × 192 circular PNG with a UUID filename in the data directory’s avatars subdirectory. Startup lists these files by modification time, including existing imports. Thumbnails load on demand. Switching portraits and closing sessions retain the saved images. Confirming deletion under Manage restores the agent icon in all sessions using that image. Startup also clears references to missing images.
 
 0.17.0 stores verified Windows x64 versions under `updates` within the workspace data directory. Entries are scoped to the original executable path. An atomic launch record holds the version and candidate directory name. File search keeps the current query and results in memory.
 

@@ -4,6 +4,21 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.21.0] - 2026-12-03
+
+### Added
+
+- Upload a PNG, JPEG, or WebP from the session avatar menu to save a circular portrait under **Custom avatars** for use in any session. Deleting a saved portrait restores the agent icon in sessions that used it.
+
+### Changed
+
+- Move the floating bar by dragging blank space or briefly holding an avatar before dragging. A short click switches sessions and a quick horizontal swipe browses avatars.
+- Re-capture the English and Chinese README screenshots using fictional sessions and sample projects.
+
+### Fixed
+
+- Floating bar hints appear as the avatar reaction starts. Moving directly to another avatar switches to its session details or group member list. Standalone CMD and PowerShell icons show the session name, shell and status.
+
 ## [0.20.1] - 2026-12-02
 
 ### Changed
