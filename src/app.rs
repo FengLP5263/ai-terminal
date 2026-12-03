@@ -21,6 +21,8 @@ use std::{
 };
 
 const BG: Color32 = ai_terminal::appearance::TERMINAL_BG;
+#[path = "app/avatar.rs"]
+mod avatar;
 #[path = "app/control.rs"]
 mod control;
 #[path = "app/session_titles.rs"]
@@ -488,6 +490,8 @@ pub struct App {
     pty_receiver: Receiver<(u64, PtyEvent)>,
     directory: PathBuf,
     save_error: Option<String>,
+    avatar_picker: avatar::Picker,
+    delete_avatar: Option<uuid::Uuid>,
     load_failed: bool,
     dirty: bool,
     rename: Option<String>,
@@ -575,7 +579,8 @@ impl App {
         );
         ai_terminal::zoom::initialize(&cc.egui_ctx, preferences.ui_scale);
         i18n::apply(&cc.egui_ctx, preferences.language);
-        let icons = ai_terminal::sidebar::Icons::new(&cc.egui_ctx);
+        let icons =
+            ai_terminal::sidebar::Icons::new(&cc.egui_ctx).with_custom_avatars(directory.clone());
         let floating = ai_terminal::floating::FloatingBar::new(icons.clone());
         let context = cc.egui_ctx.clone();
         let bridge = match Bridge::start(Arc::new(move || {
@@ -662,6 +667,8 @@ impl App {
             pty_receiver,
             directory,
             save_error: error,
+            avatar_picker: Default::default(),
+            delete_avatar: None,
             load_failed,
             dirty: migrated || shortcut_attempted,
             rename: None,
@@ -1087,6 +1094,23 @@ impl App {
                 self.new_shell(Agent::Shell, ctx);
             }
         }
+        if let Some((id, image)) = self.avatar_picker.poll(ctx)
+            && !self.load_failed
+        {
+            match self.icons.import_custom_avatar(image) {
+                Ok(key) => self.set_session_avatar(&id, model::SessionAvatar::Custom(key), ctx),
+                Err(_) => {
+                    self.avatar_picker.error = Some(
+                        tr(
+                            ctx,
+                            "无法保存自定义头像。",
+                            "Could not save the custom avatar.",
+                        )
+                        .into(),
+                    );
+                }
+            }
+        }
         self.receive_events(ctx);
         self.poll_control(ctx);
         let active_directory = self
@@ -1484,6 +1508,16 @@ impl App {
         if let Some((id, avatar)) = actions.avatar {
             self.set_session_avatar(&id, avatar, ctx);
         }
+        if let Some(id) = actions.upload_avatar
+            && !self.load_failed
+        {
+            self.avatar_picker.open(id, ctx);
+        }
+        if !self.load_failed
+            && let Some(key) = actions.delete_avatar
+        {
+            self.delete_avatar = Some(key);
+        }
         if let Some((id, color)) = actions.color {
             self.set_session_color(&id, color);
         }
@@ -1513,6 +1547,27 @@ impl App {
             self.dirty = true;
             ctx.request_repaint();
         }
+    }
+    fn remove_custom_avatar(&mut self, key: uuid::Uuid, ctx: &egui::Context) {
+        if self.icons.remove_custom_avatar(key).is_err() {
+            self.avatar_picker.error = Some(
+                tr(
+                    ctx,
+                    "无法删除自定义头像。",
+                    "Could not delete the custom avatar.",
+                )
+                .into(),
+            );
+            return;
+        }
+        for session in &mut self.sessions {
+            if session.avatar == model::SessionAvatar::Custom(key) {
+                session.avatar = model::SessionAvatar::Agent;
+                self.dirty = true;
+            }
+        }
+        self.persist();
+        ctx.request_repaint();
     }
     fn set_session_color(&mut self, id: &str, color: Option<model::SessionColor>) {
         if let Some(session) = self.sessions.iter_mut().find(|s| s.spec.id == id)
@@ -1571,6 +1626,7 @@ impl App {
                 let editor_focus = self.rename.is_none()
                     && self.group_edit.is_none()
                     && self.close_session.is_none()
+                    && self.delete_avatar.is_none()
                     && !self.confirm_exit
                     && !self.settings_open
                     && !ai_terminal::project_ui::search_has_focus(&ctx)
@@ -1756,6 +1812,25 @@ impl App {
             if !open {
                 self.rename = None;
                 self.terminal_focus_pending = true;
+            }
+        }
+        if let Some(key) = self.delete_avatar {
+            let choice = ai_terminal::dialogs::confirm(
+                ctx,
+                "delete-custom-avatar",
+                tr(ctx, "删除自定义头像？", "Delete custom avatar?"),
+                tr(
+                    ctx,
+                    "使用此头像的会话将恢复为 Agent 图标。",
+                    "Sessions using this avatar will return to their agent icon.",
+                ),
+                tr(ctx, "删除", "Delete"),
+            );
+            if let Some(confirmed) = choice {
+                self.delete_avatar = None;
+                if confirmed {
+                    self.remove_custom_avatar(key, ctx);
+                }
             }
         }
         if let Some(id) = self.close_session.clone() {
@@ -2104,6 +2179,18 @@ impl eframe::App for App {
             i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
         }) {
             self.new_shell(Agent::Shell, &ctx);
+        }
+        if let Some(error) = self.avatar_picker.error.as_deref() {
+            let mut dismiss = false;
+            egui::Panel::top("avatar-import-error").show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(YELLOW, error);
+                    dismiss = ui.small_button(tr(&ctx, "关闭", "Dismiss")).clicked();
+                });
+            });
+            if dismiss {
+                self.avatar_picker.error = None;
+            }
         }
         if let Some(error) = &self.save_error {
             egui::Panel::top("save_error").show(ui, |ui| {

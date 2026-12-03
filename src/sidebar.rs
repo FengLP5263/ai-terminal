@@ -34,6 +34,8 @@ pub struct Actions {
     pub select: Option<String>,
     pub rename: Option<String>,
     pub avatar: Option<(String, SessionAvatar)>,
+    pub upload_avatar: Option<String>,
+    pub delete_avatar: Option<uuid::Uuid>,
     pub group: Option<GroupAction>,
     pub color: Option<(String, Option<SessionColor>)>,
     pub close: Option<String>,
@@ -71,6 +73,7 @@ fn drag_slot(slot: usize, source: usize, destination: usize) -> usize {
 #[derive(Clone)]
 pub struct Icons {
     companions: companions::Portraits,
+    custom: Option<Arc<Mutex<CustomIcons>>>,
     codex: Arc<Mutex<IconRaster>>,
     claude: Arc<Mutex<IconRaster>>,
     qoder: Arc<Mutex<IconRaster>>,
@@ -78,6 +81,40 @@ pub struct Icons {
     zcode: Arc<Mutex<IconRaster>>,
     trae: Arc<Mutex<IconRaster>>,
 }
+struct CustomIcons {
+    directory: std::path::PathBuf,
+    library: Arc<Vec<uuid::Uuid>>,
+    entries: VecDeque<(uuid::Uuid, Option<IconRaster>)>,
+}
+
+impl CustomIcons {
+    fn texture(
+        &mut self,
+        ctx: &egui::Context,
+        id: uuid::Uuid,
+        size: usize,
+    ) -> Option<egui::TextureId> {
+        let index = self.entries.iter().position(|(key, _)| *key == id);
+        let mut entry = index
+            .and_then(|index| self.entries.remove(index))
+            .unwrap_or_else(|| {
+                let image = crate::custom_avatar::load(&self.directory, id);
+                (
+                    id,
+                    image.map(|source| IconRaster {
+                        name: "session-custom-avatar",
+                        source,
+                        sizes: Default::default(),
+                    }),
+                )
+            });
+        let texture = entry.1.as_mut().map(|image| image.texture(ctx, size));
+        self.entries.push_front(entry);
+        self.entries.truncate(24);
+        texture
+    }
+}
+
 struct IconRaster {
     name: &'static str,
     source: egui::ColorImage,
@@ -159,6 +196,7 @@ impl Icons {
         let _ = ctx;
         Self {
             companions: Default::default(),
+            custom: None,
             codex: load("agent-codex", include_bytes!("../assets/icons/openai.png")),
             claude: load(
                 "agent-claude",
@@ -182,6 +220,38 @@ impl Icons {
             ),
         }
     }
+    pub fn with_custom_avatars(mut self, directory: std::path::PathBuf) -> Self {
+        self.custom = Some(Arc::new(Mutex::new(CustomIcons {
+            library: Arc::new(crate::custom_avatar::library(&directory)),
+            directory,
+            entries: VecDeque::new(),
+        })));
+        self
+    }
+    pub fn custom_avatar_ids(&self) -> Arc<Vec<uuid::Uuid>> {
+        self.custom
+            .as_ref()
+            .map(|custom| custom.lock().unwrap().library.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn import_custom_avatar(&self, image: image::RgbaImage) -> std::io::Result<uuid::Uuid> {
+        let custom = self.custom.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
+        let mut custom = custom.lock().unwrap();
+        let key = crate::custom_avatar::save(&custom.directory, image)?;
+        Arc::make_mut(&mut custom.library).insert(0, key);
+        Ok(key)
+    }
+
+    pub fn remove_custom_avatar(&self, key: uuid::Uuid) -> std::io::Result<()> {
+        let custom = self.custom.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
+        let mut custom = custom.lock().unwrap();
+        crate::custom_avatar::remove(&custom.directory, key)?;
+        Arc::make_mut(&mut custom.library).retain(|id| *id != key);
+        custom.entries.retain(|(id, _)| *id != key);
+        Ok(())
+    }
+
     pub fn paint_avatar(
         &self,
         painter: &egui::Painter,
@@ -191,6 +261,23 @@ impl Icons {
         id: egui::Id,
         hovered: bool,
     ) {
+        if let SessionAvatar::Custom(key) = avatar
+            && let Some(custom) = &self.custom
+        {
+            let size = (rect.width() * painter.pixels_per_point())
+                .round()
+                .clamp(1.0, 192.0) as usize;
+            if let Some(texture) = custom.lock().unwrap().texture(painter.ctx(), key, size) {
+                painter.circle_filled(rect.center(), rect.width() / 2.0, Color32::from_gray(29));
+                painter.image(
+                    texture,
+                    rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                return;
+            }
+        }
         if !self.companions.paint(painter, rect, avatar, id, hovered) {
             self.paint(painter, rect, agent);
         }
@@ -732,15 +819,16 @@ pub fn show_with_groups(
                             actions.rename = Some(entry.id.into());
                             ui.close();
                         }
-                        ui.menu_button(
-                            crate::i18n::tr(ui.ctx(), "会话头像", "Session avatar"),
-                            |ui| {
-                                if let Some(avatar) = companions::picker(ui, icons, entry) {
-                                    actions.avatar = Some((entry.id.into(), avatar));
-                                    ui.close();
-                                }
-                            },
-                        );
+                        egui::containers::menu::SubMenuButton::new(crate::i18n::tr(
+                            ui.ctx(),
+                            "会话头像",
+                            "Session avatar",
+                        ))
+                        .config(
+                            egui::containers::menu::MenuConfig::default()
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                        )
+                        .ui(ui, |ui| companions::picker(ui, icons, entry, &mut actions));
                         ui.menu_button(
                             crate::i18n::tr(ui.ctx(), "会话颜色", "Session color"),
                             |ui| {

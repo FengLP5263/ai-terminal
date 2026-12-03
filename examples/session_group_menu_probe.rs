@@ -46,6 +46,7 @@ struct Probe {
     done: bool,
     checks: Vec<serde_json::Value>,
     avatars: bool,
+    last_case: usize,
 }
 impl Probe {
     fn scale(&self) -> f32 {
@@ -53,6 +54,30 @@ impl Probe {
     }
     fn english(&self) -> bool {
         self.case % 2 == 1
+    }
+    fn custom_tile(&self, ctx: &egui::Context) -> Pos2 {
+        let (heading, _) = text(
+            ctx,
+            if self.english() {
+                "Custom avatars"
+            } else {
+                "自定义头像"
+            },
+        )
+        .expect("custom group heading");
+        let (upload, _) = text(
+            ctx,
+            if self.english() {
+                "Upload custom avatar…"
+            } else {
+                "上传自定义头像…"
+            },
+        )
+        .expect("import action");
+        egui::pos2(
+            heading.left() + 27.0,
+            (heading.bottom() + upload.top()) / 2.0,
+        )
     }
     fn advance(&mut self) {
         self.phase += 1;
@@ -97,7 +122,7 @@ impl eframe::App for Probe {
         };
         if let Some(pos) = pos {
             input.events.push(Event::PointerMoved(pos));
-            if matches!(self.phase, 1 | 2 | 4 | 5 | 7 | 8) {
+            if matches!(self.phase, 1 | 2 | 4 | 5 | 7 | 8 | 10 | 11) {
                 input.events.push(Event::PointerButton {
                     pos,
                     button: if self.phase < 3 {
@@ -105,7 +130,7 @@ impl eframe::App for Probe {
                     } else {
                         egui::PointerButton::Primary
                     },
-                    pressed: matches!(self.phase, 1 | 4 | 7),
+                    pressed: matches!(self.phase, 1 | 4 | 7 | 10),
                     modifiers: egui::Modifiers::NONE,
                 });
             }
@@ -119,8 +144,8 @@ impl eframe::App for Probe {
             self.phase
         );
         ctx.request_repaint_after(Duration::from_millis(60));
-        if self.done && (!self.avatars || self.phase == 9) {
-            if self.case == 5 {
+        if self.done && (!self.avatars || self.phase == if self.case < 4 { 9 } else { 12 }) {
+            if self.case == self.last_case {
                 std::fs::write(self.output.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"version":env!("CARGO_PKG_VERSION"),"checks":self.checks,"synthetic_events":true,"model_requests":false})).unwrap()).unwrap();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
@@ -155,8 +180,12 @@ impl eframe::App for Probe {
         let mut entries = vec![Entry {
             avatar: Default::default(),
             id: "one",
-            name: "聚合管家 📣",
-            directory: std::path::Path::new("sample-project"),
+            name: if self.english() {
+                "Demo workspace"
+            } else {
+                "演示工作区"
+            },
+            directory: std::path::Path::new("demo-project"),
             agent: Agent::Shell,
             color: None,
             activity: Activity::Idle,
@@ -165,20 +194,31 @@ impl eframe::App for Probe {
             hint: String::new(),
         }];
         if self.avatars {
-            let labels = [
-                ("sprout", "芽芽 · 文件与资料"),
-                ("sunny", "小晴 · 音频"),
-                ("bubble", "泡泡 · 视频"),
-                ("mochi", "团团 · Git"),
-                ("star", "星星 · 文档"),
-                ("ember", "小炭 · 终端"),
-            ];
+            let labels = if self.english() {
+                [
+                    ("sprout", "Sprout · Files"),
+                    ("sunny", "Sunny · Audio"),
+                    ("bubble", "Bubble · Video"),
+                    ("mochi", "Mochi · Git"),
+                    ("star", "Star · Docs"),
+                    ("ember", "Ember · Terminal"),
+                ]
+            } else {
+                [
+                    ("sprout", "芽芽 · 文件"),
+                    ("sunny", "小晴 · 音频"),
+                    ("bubble", "泡泡 · 视频"),
+                    ("mochi", "团团 · Git"),
+                    ("star", "星星 · 文档"),
+                    ("ember", "小炭 · 终端"),
+                ]
+            };
             entries.extend(labels.into_iter().zip(SessionAvatar::COMPANIONS).map(
                 |((id, name), avatar)| Entry {
                     id,
                     name,
                     avatar,
-                    directory: std::path::Path::new("sample-project"),
+                    directory: std::path::Path::new("demo-project"),
                     agent: Agent::Shell,
                     color: None,
                     activity: Activity::Idle,
@@ -191,7 +231,12 @@ impl eframe::App for Probe {
         let groups = [
             SessionGroup {
                 id: "team".into(),
-                name: "聚合团队".into(),
+                name: if self.english() {
+                    "Demo team"
+                } else {
+                    "演示小组"
+                }
+                .into(),
                 members: vec!["one".into()],
             },
             SessionGroup {
@@ -228,20 +273,55 @@ impl eframe::App for Probe {
                 }
             }
             6 if self.avatars && self.done => {
-                let name = if self.english() { "Bubble" } else { "泡泡" };
-                self.target = Some(text(&ctx, name).expect("avatar choice").0.center());
+                self.target = Some(match self.case {
+                    0 | 1 => text(&ctx, if self.english() { "Bubble" } else { "泡泡" })
+                        .expect("companion")
+                        .0
+                        .center(),
+                    2 | 3 => self.custom_tile(&ctx),
+                    _ => text(&ctx, if self.english() { "Manage" } else { "管理" })
+                        .expect("manage")
+                        .0
+                        .center(),
+                });
                 self.advance();
             }
-            7 if self.input_phase == Some((self.case, self.phase)) => self.advance(),
+            7 | 10 if self.input_phase == Some((self.case, self.phase)) => self.advance(),
             8 if self.input_phase == Some((self.case, self.phase)) => {
-                assert_eq!(actions.avatar, Some(("one".into(), SessionAvatar::Bubble)));
+                if self.case < 4 {
+                    let expected = if self.case < 2 {
+                        SessionAvatar::Bubble
+                    } else {
+                        SessionAvatar::Custom(self.icons.custom_avatar_ids()[0])
+                    };
+                    assert_eq!(actions.avatar, Some(("one".into(), expected)));
+                }
+                self.advance();
+            }
+            9 if self.avatars && self.case >= 4 => {
+                let done = if self.english() { "Done" } else { "完成" };
+                assert!(text(&ctx, done).is_some(), "management mode stays open");
+                self.target = Some(self.custom_tile(&ctx));
+                self.advance();
+            }
+            11 if self.input_phase == Some((self.case, self.phase)) => {
+                assert_eq!(
+                    actions.delete_avatar,
+                    Some(self.icons.custom_avatar_ids()[0])
+                );
                 self.advance();
             }
             6 if self.since.elapsed() > Duration::from_millis(400) && !self.pending => {
                 if self.avatars {
+                    for heading in ["内置头像", "Built-in avatars"] {
+                        assert!(text(&ctx, heading).is_none(), "redundant avatar heading");
+                    }
                     let labels = if self.english() {
                         [
                             "Agent icon",
+                            "Custom avatars",
+                            "Manage",
+                            "Upload custom avatar…",
                             "Sprout",
                             "Sunny",
                             "Bubble",
@@ -252,6 +332,9 @@ impl eframe::App for Probe {
                     } else {
                         [
                             "随 Agent 显示",
+                            "自定义头像",
+                            "管理",
+                            "上传自定义头像…",
                             "芽芽",
                             "小晴",
                             "泡泡",
@@ -444,6 +527,11 @@ fn main() -> eframe::Result {
         return capture_reactions(output);
     }
     let avatars = mode.as_deref() == Some("avatars");
+    let last_case = if mode.as_deref() == Some("readme-groups") {
+        1
+    } else {
+        5
+    };
     let verify = output.clone();
     eframe::run_native(
         if avatars {
@@ -462,9 +550,20 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             appearance::setup(&cc.egui_ctx);
             ai_terminal::window_frame::apply_dark(cc);
+            let mut icons = Icons::new(&cc.egui_ctx);
+            if avatars {
+                icons = icons.with_custom_avatars(output.join("fixture-data"));
+                let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/preview/custom-avatar.png");
+                icons
+                    .import_custom_avatar(
+                        ai_terminal::custom_avatar::import(&sample).expect("synthetic landscape"),
+                    )
+                    .unwrap();
+            }
             Ok(Box::new(Probe {
                 renderer: egui_term::TextRendererSession::new(&cc.egui_ctx),
-                icons: Icons::new(&cc.egui_ctx),
+                icons,
                 output,
                 began: Instant::now(),
                 since: Instant::now(),
@@ -476,6 +575,7 @@ fn main() -> eframe::Result {
                 done: false,
                 checks: vec![],
                 avatars,
+                last_case,
             }))
         }),
     )?;

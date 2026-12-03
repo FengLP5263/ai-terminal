@@ -63,22 +63,12 @@ pub(crate) fn show(
         (4.0 * scale).round() as i32,
     );
     let ratio = zoom / ctx.zoom_factor();
-    let mut builder = egui::ViewportBuilder::default()
-        .with_title("ai-terminal group")
-        .with_icon(crate::appearance::window_icon())
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_resizable(false)
+    let builder = crate::floating_hint::popup_builder(true)
         .with_inner_size(size * ratio)
-        .with_taskbar(false)
-        .with_active(false)
-        .with_always_on_top();
-    if !ctx.input(|i| i.raw.viewports.contains_key(&group_viewport_id())) {
-        builder = builder.with_position([
+        .with_position([
             place[0] as f32 / (scale / ratio),
             place[1] as f32 / (scale / ratio),
         ]);
-    }
     let owner = owner as usize;
     ctx.show_viewport_deferred(group_viewport_id(), builder, move |ui, _| {
         let owner = owner as HWND;
@@ -94,16 +84,17 @@ pub(crate) fn show(
         let pointer_inside = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p)));
         let mut hover = state.lock().unwrap();
         if hover.popup(pointer_inside, Instant::now()) {
-            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            ui.ctx().request_repaint_of(crate::floating::viewport_id());
         }
         drop(hover);
         let selected = body(ui, &group, size, ratio, &icons);
         if let Some(id) = selected {
             state.lock().unwrap().clear();
+            ui.ctx().request_repaint_of(crate::floating::viewport_id());
             dispatch(&sender, ui.ctx(), Action::Activate(id));
         } else if ui.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
             state.lock().unwrap().clear();
-            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            ui.ctx().request_repaint_of(crate::floating::viewport_id());
         }
         if let Some(hwnd) = window(ui.ctx(), "ai-terminal group", "floating-group-hwnd")
             && let Some((bar, work, scale)) = anchor(owner, zoom)

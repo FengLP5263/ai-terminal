@@ -42,7 +42,7 @@ Enable the floating bar to see session avatars and status above other windows. C
 | **Session groups** | Create or join teams from session context menus; compact monochrome name badges identify team members. The floating bar shows the first avatar and a simplified badge; hover to see “Group name × N” and switch between members with their session colors. |
 | **Agent recognition** | Starting Codex, Claude Code, Qoder / Qoder CN, Kimi Code, ZCode or TRAE CLI shows the corresponding Agent icon by default. Other commands run in ordinary terminal sessions. |
 | **Task status** | See working, needs attention, completed, or failed states for supported Agents in the sidebar and floating bar. Status comes from supported lifecycle notifications and process exits; it is not a universal inference for every CLI. |
-| **Always-on-top bar** | Show only session avatars and status, up to 10 at a time. Drag the avatar area to see more, and click an avatar to return to its session. Scale it independently in Settings or with Ctrl+wheel over the bar. Background transparency can be adjusted immediately in Settings while avatars and status badges remain clear. |
+| **Always-on-top bar** | Show only session avatars and status, up to 10 at a time. Swipe across the avatars to see more, or click one to return to its session. Drag the blank area or press and hold an avatar briefly to move the bar. Scale it independently in Settings or with Ctrl+wheel over the bar. Background transparency can be adjusted immediately in Settings while avatars and status badges remain clear. |
 | **Your workspace** | Drag to reorder, rename or color sessions, collapse the sidebar, and scale the entire interface with Ctrl + mouse wheel. |
 | **Familiar terminal behavior** | Use Chinese text, ANSI colors, and system color emoji; pass clipboard images to Codex, Claude Code or Qoder CN CLI for the CLI to handle. |
 | **Project files** | Browse the project tree and view files read-only with syntax colors, line numbers and emoji. Files / Git share the right panel and standard icons. See [project files](docs/files.en.md). |
@@ -54,9 +54,9 @@ Enable the floating bar to see session avatars and status above other windows. C
 
 ## Personalize session avatars
 
-In 0.20.0 or later, right-click a session in the sidebar and open **Session avatar**. Choose Sprout, Sunny, Bubble, Mochi, Star, or Ember. Select **Agent icon** to restore the default.
+Right-click a session in the sidebar and open **Session avatar** to choose Sprout, Sunny, Bubble, Mochi, Star, or Ember. In 0.21.0 or later, upload a PNG, JPEG, or WebP under **Custom avatars**. The app crops it to a circle and makes it available to every session. Choose **Manage** to delete a saved avatar. Sessions using it return to **Agent icon**.
 
-Each session remembers its choice across restarts. The sidebar and floating bar show the same portrait. From 0.20.1, each companion has a distinct hover expression and head movement. [Original prompts, character descriptions, and regeneration template](assets/companions/SOURCE.json)
+Each session remembers its choice across restarts. The sidebar and floating bar show the same portrait. Each companion has a distinct hover expression and head movement. On the floating bar, the session hint or group member list appears as the companion starts its reaction. [Original prompts, character descriptions, and regeneration template](assets/companions/SOURCE.json)
 
 ![AI Terminal's session avatar menu with six cartoon companions](assets/readme/companion-avatars.en.png)
 
@@ -66,7 +66,7 @@ Right-click a session → **Group** to create or join a team. Members share a co
 
 The floating bar shows each team’s first avatar with the same simplified badge used by the collapsed sidebar. Hover to see “Group name × N” and each member’s avatar, title and state, then click to open its terminal. A neutral divider separates the first member; the other cards retain their colors and spacing. Order helps organize the team without granting extra permissions or combining histories.
 
-![AI Terminal group members: individual states, session colors and click-to-switch navigation](assets/readme/session-groups.en.png)
+![AI Terminal session grouping menu for a fictional demo team](assets/readme/session-groups.en.png)
 
 Pending and unread member states remain visible on the floating bar. Grouping, removing members or dissolving a team never restarts terminals. Closing or removing the first member uses the next avatar in session order.
 
@@ -167,7 +167,7 @@ Install and configure [Codex CLI](https://github.com/openai/codex), [Claude Code
 
 ### 3. Make it yours
 
-Use the gear at the top left to set the language, terminal font and floating bar. Hover over a session avatar for details and click it to switch sessions. Drag the floating bar to reposition it, and turn it off in settings. Hold <kbd>Ctrl</kbd> and scroll to scale the entire interface.
+Use the gear at the top left to set the language, terminal font and floating bar. Hover over a session avatar for details and click it to switch sessions. Drag its blank area or briefly hold an avatar before dragging to reposition the floating bar. You can turn it off in Settings. Hold <kbd>Ctrl</kbd> and scroll to scale the entire interface.
 
 With the default Agent icon selected, interactively launching `powershell`, `cmd` or `bash` through a managed entry shows the current shell's icon; `exit` restores each level. Codex/Claude/Qoder/Qoder CN/Kimi Code/ZCode/TRAE CLI take avatar priority while active, then return to the current shell. One-off scripts and tool commands inside Agents do not change shell identity.
 

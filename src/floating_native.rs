@@ -18,6 +18,7 @@ mod windows {
 
     const SUBCLASS: usize = 0xA174;
     const APPLY: u32 = WM_APP + 0x174;
+    const PAINT_POPUP: u32 = WM_APP + 0x175;
     const SYSTEM_FRAME: u32 =
         WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     const SYSTEM_EDGES: u32 =
@@ -31,6 +32,8 @@ mod windows {
         position: Option<[f32; 2]>,
         moving: bool,
         posted: bool,
+        popup: Option<bool>,
+        popup_posted: bool,
     }
 
     /// Called on the viewport's UI thread, never from a worker.
@@ -57,6 +60,8 @@ mod windows {
                 position,
                 moving: false,
                 posted: false,
+                popup: None,
+                popup_posted: false,
             }));
             if unsafe { SetPropW(hwnd, PROPERTY.as_ptr(), data.cast()) } == 0 {
                 unsafe { drop(Box::from_raw(data)) };
@@ -92,6 +97,29 @@ mod windows {
         let mut rect = RECT::default();
         (unsafe { GetWindowRect(hwnd, &mut rect) } != 0)
             .then_some([rect.left as f32, rect.top as f32])
+    }
+
+    pub fn update_popup(ctx: &egui::Context, target: Option<bool>) {
+        let Some(owner) =
+            crate::floating_hint::window(ctx, "ai-terminal status", "floating-native-hwnd")
+        else {
+            return;
+        };
+        let Some(data) = state(owner) else {
+            return;
+        };
+        let previous = unsafe { std::mem::replace(&mut (*data).popup, target) };
+        if previous != target
+            && let Some(previous) = previous
+        {
+            crate::floating_hint::hide_popup(ctx, previous);
+        }
+        // eframe has installed the latest geometry and callback when this is delivered.
+        if target.is_some() && !unsafe { (*data).popup_posted } {
+            unsafe {
+                (*data).popup_posted = PostMessageW(owner, PAINT_POPUP, 0, 0) != 0;
+            }
+        }
     }
 
     // A WGL configuration may be conservatively marked opaque by glutin-winit.
@@ -280,6 +308,16 @@ mod windows {
                 styles.styleNew &= !SYSTEM_EDGES;
             }
         }
+        if message == PAINT_POPUP {
+            let ctx = unsafe { (*data).ctx.clone() };
+            unsafe {
+                (*data).popup_posted = false;
+            }
+            if let Some(grouped) = unsafe { (*data).popup } {
+                crate::floating_hint::wake_popup(&ctx, grouped);
+            }
+            return 0;
+        }
         if message == APPLY {
             apply(hwnd, data);
             return 0;
@@ -307,4 +345,4 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub use windows::sync;
+pub use windows::{sync, update_popup};

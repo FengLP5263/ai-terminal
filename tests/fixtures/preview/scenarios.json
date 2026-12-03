@@ -67,10 +67,12 @@
   },
   {
     "id": "workspace",
-    "title": "会话、六种伙伴表情、分组、设置、浮窗和品牌图标",
+    "title": "会话、CMD 与 PowerShell 独立悬停提示、伙伴表情与分组、自定义头像库、设置和品牌图标",
     "method": "本地样例 + 原生核查",
     "paths": [
-      "project/验收指南.md"
+      "project/验收指南.md",
+      "project/images/风景头像.png",
+      "data/avatars/215dba18-2ac3-451d-85dd-cd8c6dfd87cb.png"
     ],
     "checks": [
       "tests/connection_ui.rs",
@@ -99,8 +101,11 @@
       "examples/workspace_probe.rs",
       "src/app.rs",
       "src/floating.rs",
+      "src/custom_avatar.rs",
+      "src/app/avatar.rs",
       "src/floating_group.rs",
       "src/floating_hint.rs",
+      "src/floating_native.rs",
       "src/model.rs",
       "src/shortcut.rs",
       "src/shutdown.rs",

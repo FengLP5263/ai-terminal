@@ -650,6 +650,54 @@ mod tests {
         assert!(app.sessions.is_empty());
     }
     #[test]
+    fn uploaded_avatar_is_reusable_after_change_close_and_restart_until_explicitly_deleted() {
+        let (dir, ctx, mut app) = app();
+        for _ in 0..3 {
+            app.control_command(&request(create(dir.path())), &ctx)
+                .unwrap();
+        }
+        let key = app
+            .icons
+            .import_custom_avatar(image::RgbaImage::new(192, 192))
+            .unwrap();
+        let choice = model::SessionAvatar::Custom(key);
+        let ids: Vec<_> = app.sessions.iter().map(|s| s.spec.id.clone()).collect();
+        app.set_session_avatar(&ids[0], choice, &ctx);
+        app.set_session_avatar(&ids[0], model::SessionAvatar::Sprout, &ctx);
+        app.persist();
+        app.set_session_avatar(&ids[1], choice, &ctx);
+        app.control_command(
+            &request(Command::Close {
+                id: ids[1].clone(),
+                force: false,
+            }),
+            &ctx,
+        )
+        .unwrap();
+        let restored =
+            ai_terminal::sidebar::Icons::new(&ctx).with_custom_avatars(dir.path().into());
+        assert_eq!(restored.custom_avatar_ids().as_slice(), &[key]);
+        for id in [&ids[0], &ids[2]] {
+            app.set_session_avatar(id, choice, &ctx);
+        }
+        app.persist();
+        let prefs = dir.path().join("sessions.json");
+        let before_delete = std::fs::read(&prefs).unwrap();
+        assert_eq!(model::load(&prefs).unwrap().session_avatars.len(), 2);
+        app.remove_custom_avatar(key, &ctx);
+        assert!(app.icons.custom_avatar_ids().is_empty());
+        assert!(
+            app.sessions
+                .iter()
+                .all(|s| s.avatar == model::SessionAvatar::Agent)
+        );
+        assert!(model::load(&prefs).unwrap().session_avatars.is_empty());
+        // A crash between unlinking the PNG and saving sessions must also recover.
+        std::fs::write(&prefs, before_delete).unwrap();
+        assert!(model::load(&prefs).unwrap().session_avatars.is_empty());
+    }
+
+    #[test]
     fn live_pty_identity_survives_batch_rename_color_group_and_move() {
         let (dir, ctx, mut app) = app();
         app.control_command(&request(create(dir.path())), &ctx)

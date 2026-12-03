@@ -111,14 +111,14 @@ impl FloatingBar {
                 && let Some(group) = &hint.group
             {
                 if let Some(updated) = snapshot.groups.iter().find(|g| g.id == group.id) {
-                    hint.group = Some(snapshot.hover_group(updated));
-                    if ctx.input(|i| i.raw.viewports.contains_key(&group_viewport_id())) {
-                        ctx.request_repaint_of(group_viewport_id());
+                    let updated = snapshot.hover_group(updated);
+                    if *group != updated {
+                        hint.group = Some(updated);
+                        hover.repaint_popup = true;
                     }
                 } else {
                     hover.clear();
                 }
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
             *current = snapshot;
             ctx.request_repaint_of(viewport_id());
@@ -173,30 +173,6 @@ impl FloatingBar {
     }
     pub fn show(&self, ctx: &egui::Context, position: Option<[f32; 2]>) {
         let scale = *self.scale.lock().unwrap();
-        let hint = {
-            let mut hover = self.hint.lock().unwrap();
-            hover.expire(Instant::now());
-            if let Some(deadline) = hover.close_after {
-                ctx.request_repaint_after_for(
-                    deadline.saturating_duration_since(Instant::now()),
-                    egui::ViewportId::ROOT,
-                );
-            }
-            hover.hint.clone()
-        };
-        #[cfg(windows)]
-        if hint.as_ref().is_some_and(|h| h.group.is_some()) {
-            crate::floating_group::show(
-                ctx,
-                hint.unwrap(),
-                scale,
-                self.hint.clone(),
-                self.sender.clone(),
-                self.icons.clone(),
-            );
-        } else {
-            crate::floating_hint::show(ctx, hint, scale);
-        }
         let hover = self.hint.clone();
         let snapshot = self.snapshot.clone();
         let sender = self.sender.clone();
@@ -276,11 +252,57 @@ impl FloatingBar {
             let opacity = *opacity_state.lock().unwrap();
             let border = *border_state.lock().unwrap();
             let (action, hint) = scaled_body(ui, &snapshot, &icons, scale, opacity, border);
-            let mut current_hint = hover.lock().unwrap();
-            if current_hint.bar(hint, Instant::now()) {
-                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            {
+                let mut current = hover.lock().unwrap();
+                if ui.input(|input| input.pointer.primary_down()) {
+                    current.clear();
+                } else {
+                    let now = Instant::now();
+                    current.bar(hint, now);
+                    current.expire(now);
+                    if let Some(deadline) = current.close_after {
+                        ui.ctx()
+                            .request_repaint_after(deadline.saturating_duration_since(now));
+                    }
+                }
             }
-            drop(current_hint);
+            // Declare the popup from the avatar's own frame. Its first paint must
+            // not wait for the main terminal to repaint or the portrait to settle.
+            #[cfg(windows)]
+            {
+                let (hint, changed) = {
+                    let mut current = hover.lock().unwrap();
+                    (
+                        current.hint.clone(),
+                        std::mem::take(&mut current.repaint_popup),
+                    )
+                };
+                let target = hint.as_ref().map(|hint| hint.group.is_some());
+                if target != Some(true) && !snapshot.groups.is_empty() {
+                    crate::floating_hint::keep_hidden(ui.ctx(), true);
+                }
+                if target != Some(false) && count > snapshot.groups.len() {
+                    crate::floating_hint::keep_hidden(ui.ctx(), false);
+                }
+                if let Some(hint) = hint {
+                    let grouped = hint.group.is_some();
+                    if grouped {
+                        crate::floating_group::show(
+                            ui.ctx(),
+                            hint,
+                            scale,
+                            hover.clone(),
+                            sender.clone(),
+                            icons.clone(),
+                        );
+                    } else {
+                        crate::floating_hint::show(ui.ctx(), hint, scale);
+                    }
+                }
+                if changed {
+                    crate::floating_native::update_popup(ui.ctx(), target);
+                }
+            }
             if let Some(action) = action {
                 hover.lock().unwrap().clear();
                 dispatch(&sender, ui.ctx(), action);
@@ -369,17 +391,24 @@ pub(crate) struct HoverState {
     pub hint: Option<HoverHint>,
     bar_inside: bool,
     popup_inside: bool,
+    repaint_popup: bool,
     pub close_after: Option<Instant>,
 }
 impl HoverState {
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            repaint_popup: self.repaint_popup || self.hint.is_some(),
+            ..Self::default()
+        };
     }
     fn bar(&mut self, hint: Option<HoverHint>, now: Instant) -> bool {
-        let previous = self.hint.clone();
         let was_inside = self.bar_inside;
         self.bar_inside = hint.is_some();
         if let Some(hint) = hint {
+            self.close_after = None;
+            if self.hint.as_ref() == Some(&hint) {
+                return !was_inside;
+            }
             if self
                 .hint
                 .as_ref()
@@ -390,15 +419,17 @@ impl HoverState {
                 self.popup_inside = false;
             }
             self.hint = Some(hint);
-            self.close_after = None;
-        } else if self.hint.as_ref().is_some_and(|h| h.group.is_some()) {
+            self.repaint_popup = true;
+            return true;
+        }
+        if self.hint.as_ref().is_some_and(|h| h.group.is_some()) {
             if was_inside && !self.popup_inside {
                 self.close_after = Some(now + Duration::from_millis(300));
             }
         } else {
             self.clear();
         }
-        was_inside != self.bar_inside || previous != self.hint
+        was_inside
     }
     pub fn popup(&mut self, inside: bool, now: Instant) -> bool {
         if self.popup_inside == inside {
@@ -432,6 +463,79 @@ fn attention(items: &[Item]) -> Option<&Item> {
             _ => 0,
         })
 }
+const MOVE_HOLD: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Press {
+    Avatar { origin: Pos2, deadline: f64 },
+    Scroll,
+    Move,
+}
+
+fn handle_press(ui: &egui::Ui, rail: Rect, scale: f32, avatar_at_origin: bool) -> Option<Press> {
+    let (now, pressed, down, origin, position) = ui.input(|input| {
+        let button = egui::PointerButton::Primary;
+        let pointer = &input.pointer;
+        (
+            input.time,
+            pointer.button_pressed(button),
+            pointer.button_down(button),
+            pointer.press_origin(),
+            pointer.latest_pos(),
+        )
+    });
+    let key = egui::Id::new(("floating-press", ui.ctx().viewport_id()));
+    let previous = ui.ctx().data(|data| data.get_temp::<Press>(key));
+    let current = if pressed {
+        origin.filter(|point| rail.contains(*point)).map(|origin| {
+            if avatar_at_origin {
+                Press::Avatar {
+                    origin,
+                    deadline: now + MOVE_HOLD.as_secs_f64(),
+                }
+            } else {
+                Press::Move
+            }
+        })
+    } else {
+        previous
+    };
+    let next = match current {
+        Some(Press::Avatar { deadline, .. }) if now >= deadline => Some(Press::Move),
+        Some(Press::Avatar { origin, .. })
+            if position.is_some_and(|p| p.distance(origin) > 6.0 * scale) =>
+        {
+            Some(Press::Scroll)
+        }
+        other => other,
+    };
+
+    ui.ctx().data_mut(|data| {
+        if let Some(press) = next.filter(|_| down) {
+            data.insert_temp(key, press);
+        } else {
+            data.remove::<Press>(key);
+        }
+    });
+    if down {
+        match next {
+            Some(Press::Move) => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                if pressed || previous != Some(Press::Move) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+            }
+            Some(Press::Avatar { deadline, .. }) => {
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(deadline - now));
+            }
+            _ => {}
+        }
+    }
+    // A release can still be reported as a click after an OS move without motion.
+    next
+}
+
 fn body_with_hint(
     ui: &mut egui::Ui,
     snapshot: &Snapshot,
@@ -466,31 +570,6 @@ fn body_with_hint(
                 egui::StrokeKind::Inside,
             );
         }
-        // The bare edges move the window; avatars remain dedicated to scrolling and clicks.
-        let edges = [
-            Rect::from_min_max(rail.min, Pos2::new(rail.right(), rail.top() + 4.0 * scale)),
-            Rect::from_min_max(
-                Pos2::new(rail.left(), rail.bottom() - 4.0 * scale),
-                rail.max,
-            ),
-            Rect::from_min_max(
-                rail.min,
-                Pos2::new(rail.left() + 6.0 * scale, rail.bottom()),
-            ),
-            Rect::from_min_max(Pos2::new(rail.right() - 6.0 * scale, rail.top()), rail.max),
-        ];
-        for (index, rect) in edges.into_iter().enumerate() {
-            if ui
-                .interact(
-                    rect,
-                    egui::Id::new(("floating-window-edge", index)),
-                    Sense::drag(),
-                )
-                .drag_started()
-            {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-        }
         let row = Rect::from_min_max(
             rail.min + Vec2::new(6.0, 4.0) * scale,
             rail.max - Vec2::new(6.0, 4.0) * scale,
@@ -506,7 +585,15 @@ fn body_with_hint(
                     Vec2::new(width, 40.0 * scale),
                     egui::Layout::left_to_right(egui::Align::Min),
                     |ui| {
-                        let mut dragged = false;
+                        let (origin, pointer, pointer_down) = ui.input(|i| {
+                            (
+                                i.pointer.press_origin(),
+                                i.pointer.hover_pos(),
+                                i.pointer.any_down(),
+                            )
+                        });
+                        let mut avatar_at_origin = false;
+                        let mut avatar_at_pointer = false;
                         let scroll = egui::ScrollArea::horizontal()
                             .id_salt("floating-sessions")
                             .scroll_source(egui::scroll_area::ScrollSource::NONE)
@@ -528,7 +615,22 @@ fn body_with_hint(
                                             egui::Id::new(("floating-session", &item.id)),
                                             Sense::click_and_drag(),
                                         );
-                                        dragged |= response.dragged();
+                                        avatar_at_origin |= origin
+                                            .is_some_and(|p| response.interact_rect.contains(p));
+                                        // Adjacent hover cells meet halfway through their visual gap.
+                                        // Clicks and drag starts keep the original interaction rectangles.
+                                        let hover_rect = rect
+                                            .expand2(Vec2::new(
+                                                ui.spacing().item_spacing.x / 2.0,
+                                                0.0,
+                                            ))
+                                            .intersect(row)
+                                            .intersect(ui.clip_rect());
+                                        let hovered = !pointer_down
+                                            && pointer.is_some_and(|p| {
+                                                hover_rect.contains(p) && p.x < hover_rect.right()
+                                            });
+                                        avatar_at_pointer |= hovered;
                                         let selected = group.as_ref().map_or_else(
                                             || snapshot.active.as_deref() == Some(&item.id),
                                             |g| {
@@ -547,7 +649,7 @@ fn body_with_hint(
                                             item.agent,
                                             item.avatar,
                                             response.id,
-                                            response.hovered(),
+                                            hovered,
                                         );
                                         if selected {
                                             ui.painter().circle_stroke(
@@ -579,30 +681,28 @@ fn body_with_hint(
                                                 scale,
                                             );
                                         }
-                                        let status = if item.activity == Activity::Unknown
-                                            && item.agent.is_shell()
-                                        {
-                                            snapshot.locale.text("未启动", "Not started")
-                                        } else {
-                                            i18n::activity(snapshot.locale, item.activity)
-                                        };
-                                        let hint_text = format!(
-                                            "{} · {} · {}{}",
-                                            item.name,
-                                            item.agent.label(),
-                                            status,
-                                            if item.question_unread {
-                                                snapshot
-                                                    .locale
-                                                    .text(" · 有未查看的提问", " · Unread question")
+                                        if hovered && !response.clicked() {
+                                            let status = if item.activity == Activity::Unknown
+                                                && item.agent.is_shell()
+                                            {
+                                                snapshot.locale.text("未启动", "Not started")
                                             } else {
-                                                ""
-                                            }
-                                        );
-                                        if response.hovered()
-                                            && !response.dragged()
-                                            && !response.clicked()
-                                        {
+                                                i18n::activity(snapshot.locale, item.activity)
+                                            };
+                                            let hint_text = format!(
+                                                "{} · {} · {}{}",
+                                                item.name,
+                                                item.agent.label(),
+                                                status,
+                                                if item.question_unread {
+                                                    snapshot.locale.text(
+                                                        " · 有未查看的提问",
+                                                        " · Unread question",
+                                                    )
+                                                } else {
+                                                    ""
+                                                }
+                                            );
                                             hint = Some(HoverHint {
                                                 text: hint_text,
                                                 anchor: rect.center() / scale,
@@ -615,7 +715,16 @@ fn body_with_hint(
                                     }
                                 });
                             });
-                        if dragged {
+                        let press = handle_press(ui, rail, scale, avatar_at_origin);
+                        if matches!(press, Some(Press::Move | Press::Scroll)) {
+                            action = None;
+                        }
+                        if press.is_some() {
+                            hint = None;
+                        } else if !avatar_at_pointer && pointer.is_some_and(|p| rail.contains(p)) {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                        }
+                        if press == Some(Press::Scroll) && ui.input(|i| i.pointer.primary_down()) {
                             let delta = ui.input(|i| i.pointer.delta().x);
                             let max = (scroll.content_size.x - scroll.inner_rect.width()).max(0.0);
                             let mut state = scroll.state;
@@ -1045,6 +1154,67 @@ mod hint_tests {
             let hint = hint.expect("native hint metadata");
             assert_eq!(hint.text, "PowerShell：较长的会话名称 ✨ · ZCode · 进行中");
             assert!(hint.anchor.x > 0.0 && hint.anchor.x < width);
+        }
+    }
+
+    #[test]
+    fn consecutive_pointer_moves_switch_hints_across_gaps_and_groups() {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        let icons = Icons::new(&ctx);
+        let mut snapshot = grouped();
+        let mut single = snapshot.items[1].clone();
+        single.id = "d".into();
+        single.name = "d".into();
+        snapshot.items.push(single);
+        for scale in [1.0, 1.42, 2.0] {
+            let frame = |events| {
+                let mut hint = None;
+                let _ = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            Vec2::new(190.0, 48.0) * scale,
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let (action, hovered) =
+                            body_with_hint(ui, &snapshot, &icons, scale, 1.0, true);
+                        assert!(action.is_none());
+                        hint = hovered;
+                    },
+                );
+                hint
+            };
+            frame(vec![]);
+            frame(vec![]);
+            let cell = |id| {
+                ctx.read_response(egui::Id::new(("floating-session", id)))
+                    .unwrap()
+                    .rect
+            };
+            let [a, b, d] = ["a", "b", "d"].map(cell);
+            for (x, id, group) in [
+                (b.center().x, "b", false),
+                (b.right() + scale, "b", false),
+                (d.left() - scale, "d", false),
+                (d.center().x, "d", false),
+                (a.center().x, "a", true),
+                (b.center().x, "b", false),
+            ] {
+                let pos = Pos2::new(x, b.center().y);
+                let hint =
+                    frame(vec![egui::Event::PointerMoved(pos)]).expect("hint throughout the row");
+                assert!(
+                    hint.text.starts_with(&format!("{id} · ")),
+                    "at {x}: {}",
+                    hint.text
+                );
+                assert_eq!(hint.group.is_some(), group);
+            }
+            assert!(frame(vec![egui::Event::PointerGone]).is_none());
         }
     }
 }

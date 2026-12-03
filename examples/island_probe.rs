@@ -257,7 +257,11 @@ fn main() -> eframe::Result {
                 .into_iter()
                 .enumerate()
                 .map(|(i, (name, activity))| Item {
-                    avatar: Default::default(),
+                    avatar: match i {
+                        0 => ai_terminal::model::SessionAvatar::Sprout,
+                        2 => ai_terminal::model::SessionAvatar::Bubble,
+                        _ => ai_terminal::model::SessionAvatar::Agent,
+                    },
                     id: format!("session-{i}"),
                     name: name.into(),
                     agent: [

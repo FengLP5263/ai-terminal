@@ -131,7 +131,7 @@ package 另将图标来源清单和可获得的原始许可复制到 ZIP 的 age
 
 0.4.8 预览 README 截图：Release 构建 `readme_capture` 后分别运行 `target/release/examples/readme_capture.exe output/readme-zh` 和 `target/release/examples/readme_capture.exe output/readme-en en`，每次使用全新目录；英文模式同时切换控件、名称及终端合成文本。`island_probe` 一次生成六种 Agent 的中英文浮窗；检查退出码、result.json 和四张实际 PNG 后原样复制到 assets/readme 并更新 SOURCE.json。不是模型验收。
 
-原生浮窗提示核查（Windows）：`cargo build --offline --locked --release --example island_hint_probe` 后运行 `target/release/examples/island_hint_probe.exe output/<unique-hint-probe>`。探针只向自己的 egui 窗口输入合成悬停，在 100%／142%／200% 缩放检查完整中英文提示超出胶囊、长名称换行、归属窗口、无激活、鼠标穿透和离开隐藏；生成原生提示 PNG、hook 进行中状态截图与 JSON，不启动 Agent／模型、不操作用户窗口。位置纯函数另覆盖负坐标显示器与工作区边缘。截图需人工检查，合成 hook 状态不等于真实模型请求。
+原生浮窗提示核查（Windows）：`cargo build --offline --locked --release --example island_hint_probe` 后运行 `target/release/examples/island_hint_probe.exe output/<unique-hint-probe>`。探针只向自己的 egui 窗口输入合成悬停，在 100%／142%／200% 缩放检查完整中英文提示超出胶囊、长名称换行、归属窗口、无激活、鼠标穿透和离开隐藏；生成原生提示 PNG、hook 进行中状态截图与 JSON，不启动 Agent／模型、不操作用户窗口。探针会在独立伙伴、带动效的分组和默认 CMD、PowerShell 头像之间切换，并在桌面上比对独立提示的底色和文字像素。它从指针移入开始计时，读取原生窗口中第二个成员的实际颜色和窗口位置，将首次展开、切组和切回的耗时写入 JSON，再截图核对文字。位置纯函数另覆盖负坐标显示器与工作区边缘。截图需人工检查，合成 hook 状态不等于真实模型请求。
 
 0.4.9：qoder_cn_probe fixture 扩展为 11 张状态图，覆盖自动审批、真实问题、手动等待、工具失败后恢复与迟到通知。island_hint_probe 使用实际 egui 提示视口截图，检查爱心／ZWJ 彩色 emoji、窗口归属、无激活、穿透及离开隐藏。`cargo build --offline --locked --release --example typography_probe` 后运行 `target/release/examples/typography_probe.exe output/<unique-typography-probe>`，用真实 PowerShell ConPTY 固定样例检查 100%／103%／110%／150%／200% 下的中英文、彩色 emoji 与灰色输入区黑色宽字符光标；不启动 Agent／模型或读取用户 profile。terminal_interaction 分别验证普通与私有光标查询，以及中文宽字符的背景／光标／反色字形顺序。原生图片逐张验收，不能仅以回归计数证明观感。
 
@@ -211,7 +211,7 @@ Windows 原生设置入口：`ai-terminal.exe --settings`；可组合 `--data-di
 
 会话分组原生核查：`cargo build --offline --locked --release --example session_groups_probe`，然后运行 `target/release/examples/session_groups_probe.exe output/<unique-session-groups>`。探针只使用自身样例元数据和 egui 合成输入，在 100%／142%／200% 核对宽／窄及收起侧栏工牌、首位中性分隔线、浮窗代表头像与数量、跨窗口悬停、成员点击、非激活／可点击窗口属性及移出关闭，输出十二张原生 PNG 和 result.json；不注入系统输入、不启动 Agent／模型。真实 ConPTY 身份和逐成员未读另由 App 回归覆盖。此探针仅支持 Windows，POSIX 原生动作明确失败。
 
-头像菜单核查沿用同一探针。在输出目录后追加 `avatars`，生成六张不同缩放和语言的头像菜单截图，并检查选中头像是否发出会话操作。改为 `avatar-reactions` 可按 24 帧每秒记录六款伙伴的表情和头部动作。
+README 的会话分组菜单使用同一探针的 `readme-groups` 模式，输出 100% 比例的中英文截图。头像菜单核查沿用同一探针。在输出目录后追加 `avatars`，生成六张不同缩放和语言的头像菜单截图，并检查选中头像是否发出会话操作。改为 `avatar-reactions` 可按 24 帧每秒记录六款伙伴的表情和头部动作。
 
 分组菜单原生核查：`cargo build --offline --locked --release --example session_group_menu_probe` 后运行 `target/release/examples/session_group_menu_probe.exe output/<unique-group-menus>`，以正式侧栏右键菜单生成 100%／133%／200% 中英文六张侧栏及两张顶部提示原生 PNG。检查主菜单及子菜单命令单行、统一宽度和长组名省略；仅自身样例和 egui 合成输入，不启动 PTY／Agent，不注入系统输入；仅支持 Windows。
 
