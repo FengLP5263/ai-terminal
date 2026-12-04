@@ -42,7 +42,7 @@ Enable the floating bar to see session avatars and status above other windows. C
 | **Session groups** | Create or join teams from session context menus; compact monochrome name badges identify team members. The floating bar shows the first avatar and a simplified badge; hover to see “Group name × N” and switch between members with their session colors. |
 | **Agent recognition** | Starting Codex, Claude Code, Qoder / Qoder CN, Kimi Code, ZCode or TRAE CLI shows the corresponding Agent icon by default. Other commands run in ordinary terminal sessions. |
 | **Task status** | See working, needs attention, completed, or failed states for supported Agents in the sidebar and floating bar. Status comes from supported lifecycle notifications and process exits; it is not a universal inference for every CLI. |
-| **Always-on-top bar** | Show only session avatars and status, up to 10 at a time. Swipe across the avatars to see more, or click one to return to its session. Drag the blank area or press and hold an avatar briefly to move the bar. Scale it independently in Settings or with Ctrl+wheel over the bar. Background transparency can be adjusted immediately in Settings while avatars and status badges remain clear. |
+| **Always-on-top bar** | Show only session avatars and status, up to 10 at a time. Swipe across the avatars to see more, or click one to return to its session. Press and hold the primary button briefly anywhere in the bar to move it. Scale it independently in Settings or with Ctrl+wheel over the bar. Background transparency can be adjusted immediately in Settings while avatars and status badges remain clear. |
 | **Your workspace** | Drag to reorder, rename or color sessions, collapse the sidebar, and scale the entire interface with Ctrl + mouse wheel. |
 | **Familiar terminal behavior** | Use Chinese text, ANSI colors, and system color emoji; pass clipboard images to Codex, Claude Code or Qoder CN CLI for the CLI to handle. |
 | **Project files** | Browse the project tree and view files read-only with syntax colors, line numbers and emoji. Files / Git share the right panel and standard icons. See [project files](docs/files.en.md). |
@@ -167,7 +167,7 @@ Install and configure [Codex CLI](https://github.com/openai/codex), [Claude Code
 
 ### 3. Make it yours
 
-Use the gear at the top left to set the language, terminal font and floating bar. Hover over a session avatar for details and click it to switch sessions. Drag its blank area or briefly hold an avatar before dragging to reposition the floating bar. You can turn it off in Settings. Hold <kbd>Ctrl</kbd> and scroll to scale the entire interface.
+Use the gear at the top left to set the language, terminal font and floating bar. Hover over a session avatar for details and click it to switch sessions. Hold the primary button inside the floating bar until the drag cursor appears, then drag to reposition it. You can turn it off in Settings. Hold <kbd>Ctrl</kbd> and scroll to scale the entire interface.
 
 With the default Agent icon selected, interactively launching `powershell`, `cmd` or `bash` through a managed entry shows the current shell's icon; `exit` restores each level. Codex/Claude/Qoder/Qoder CN/Kimi Code/ZCode/TRAE CLI take avatar priority while active, then return to the current shell. One-off scripts and tool commands inside Agents do not change shell identity.
 

@@ -36,6 +36,34 @@ mod windows {
         popup_posted: bool,
     }
 
+    pub fn register_main_window(
+        ctx: &egui::Context,
+        window: &impl raw_window_handle::HasWindowHandle,
+    ) {
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        if let raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw() {
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("floating-main-hwnd"), handle.hwnd));
+        }
+    }
+
+    pub fn wake_main_window(ctx: &egui::Context) {
+        let handle = ctx.data(|data| {
+            data.get_temp::<std::num::NonZeroIsize>(egui::Id::new("floating-main-hwnd"))
+        });
+        if let Some(handle) = handle {
+            let hwnd = handle.get() as HWND;
+            // Invalidated windows normally wait for an idle message queue. A
+            // single posted paint services a click even during child animations.
+            unsafe {
+                if GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) == GetCurrentThreadId() {
+                    PostMessageW(hwnd, WM_PAINT, 0, 0);
+                }
+            }
+        }
+    }
+
     /// Called on the viewport's UI thread, never from a worker.
     pub fn sync(
         ctx: &egui::Context,
@@ -345,4 +373,4 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub use windows::{sync, update_popup};
+pub use windows::{register_main_window, sync, update_popup, wake_main_window};

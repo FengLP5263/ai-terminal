@@ -397,9 +397,11 @@ impl Portraits {
             egui::Stroke::new(0.8, Color32::from_white_alpha(105)),
         );
         if progress < 1.0 {
-            painter
-                .ctx()
-                .request_repaint_after(Duration::from_millis(16));
+            let ctx = painter.ctx();
+            // egui subtracts the predicted frame time from repaint delays. Leave a
+            // real interval so an animated tool window yields to the root window.
+            let predicted = ctx.input(|i| Duration::from_secs_f32(i.predicted_dt));
+            ctx.request_repaint_after(Duration::from_millis(16) + predicted);
         }
         true
     }

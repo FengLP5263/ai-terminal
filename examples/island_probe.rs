@@ -22,6 +22,11 @@ struct Probe {
     began: Instant,
     stage: u8,
     click_stage: u8,
+    next_click_event: Option<Instant>,
+    click_released: Option<Instant>,
+    visible_switch_after: Option<Duration>,
+    switch_after: Option<Duration>,
+    restored_before_activation: bool,
     output: PathBuf,
     shots: usize,
     minimized: bool,
@@ -71,7 +76,7 @@ impl eframe::App for Probe {
         let child = input.viewport_id == floating::viewport_id();
         for event in &input.events {
             if let egui::Event::Screenshot { image, .. } = event {
-                let name = match (child, self.stage >= 4) {
+                let name = match (child, self.stage >= 6) {
                     (true, false) => "island-zh.png",
                     (false, false) => "settings-zh.png",
                     (true, true) => "island-en.png",
@@ -81,23 +86,44 @@ impl eframe::App for Probe {
                 self.shots += 1;
             }
         }
-        if child && self.stage == 3 && self.click_stage < 2 {
+        if child
+            && matches!(self.stage, 2 | 4)
+            && self.click_stage < 3
+            && self
+                .next_click_event
+                .is_none_or(|deadline| Instant::now() >= deadline)
+        {
             input.focused = true;
             input
                 .viewports
                 .entry(floating::viewport_id())
                 .or_default()
                 .focused = Some(true);
-            let pos = egui::pos2(124.0, 24.0);
+            let x = if self.stage == 2 { 124.0 } else { 28.0 };
+            let pos = egui::pos2(x, 24.0);
             input.events.push(egui::Event::PointerMoved(pos));
-            input.events.push(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: self.click_stage == 0,
-                modifiers: egui::Modifiers::NONE,
+            if self.click_stage != 0 {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: self.click_stage == 1,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let now = Instant::now();
+            let delay = match self.click_stage {
+                0 => Some(Duration::from_millis(90)), // Start the companion reaction.
+                1 => Some(Duration::from_millis(35)), // Release well before the move hold.
+                _ => None,
+            };
+            self.next_click_event = delay.map(|delay| {
+                ctx.request_repaint_after_for(delay, floating::viewport_id());
+                now + delay
             });
+            if delay.is_none() {
+                self.click_released = Some(now);
+            }
             self.click_stage += 1;
-            ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -115,9 +141,13 @@ impl eframe::App for Probe {
         for action in self.bar.actions() {
             match action {
                 Action::Activate(id) => {
-                    self.selected = id == "session-2";
+                    assert_ne!(self.snapshot.active.as_deref(), Some(id.as_str()));
+                    if self.stage == 4 {
+                        self.selected = id == "session-0";
+                        self.switch_after = self.click_released.map(|released| released.elapsed());
+                        self.restored_before_activation = !minimized;
+                    }
                     self.snapshot.active = Some(id);
-                    floating::restore_main(ctx);
                 }
                 Action::Disable => self.prefs.floating_enabled = false,
                 Action::Position(pos) => self.prefs.floating_position_pixels = Some(pos),
@@ -132,17 +162,24 @@ impl eframe::App for Probe {
                 );
                 self.stage = 1;
             }
-            1 if elapsed > 3.0 => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            1 if self.shots >= 2 => {
                 self.stage = 2;
-            }
-            2 if elapsed > 4.0 => {
-                self.snapshot.items[0].activity = Activity::Completed;
-                self.snapshot.items[0].question_unread = false;
-                self.stage = 3;
                 ctx.request_repaint_of(floating::viewport_id());
             }
-            3 if elapsed > 6.0 => {
+            2 if elapsed > 3.5 => {
+                self.stage = 3;
+                self.click_stage = 0;
+                self.click_released = None;
+                self.next_click_event = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            3 if elapsed > 4.5 => {
+                self.snapshot.items[0].activity = Activity::Completed;
+                self.snapshot.items[0].question_unread = false;
+                self.stage = 4;
+                ctx.request_repaint_of(floating::viewport_id());
+            }
+            4 if elapsed > 6.0 => {
                 self.prefs.language = Language::En;
                 i18n::apply(ctx, Language::En);
                 self.snapshot.locale = Locale::En;
@@ -157,37 +194,70 @@ impl eframe::App for Probe {
                     ][i]
                         .into();
                 }
-                self.stage = 4;
+                self.stage = 5;
             }
-            4 if elapsed > 7.0 => {
+            5 if elapsed > 7.0 => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
                 ctx.send_viewport_cmd_to(
                     floating::viewport_id(),
                     egui::ViewportCommand::Screenshot(egui::UserData::default()),
                 );
-                self.stage = 5;
-            }
-            5 if elapsed > 9.0 => {
-                self.prefs.floating_enabled = false;
                 self.stage = 6;
             }
-            6 if elapsed > 10.0 => {
+            6 if elapsed > 9.0 => {
+                self.prefs.floating_enabled = false;
+                self.stage = 7;
+            }
+            7 if elapsed > 10.0 => {
                 self.closed =
                     !ctx.input(|i| i.raw.viewports.contains_key(&floating::viewport_id()));
                 self.prefs.floating_enabled = true;
-                self.stage = 7;
+                self.stage = 8;
             }
-            7 if elapsed > 11.0 => {
+            8 if elapsed > 11.0 => {
                 self.reopened =
                     ctx.input(|i| i.raw.viewports.contains_key(&floating::viewport_id()));
-                let result = serde_json::json!({"ok":self.minimized&&self.restored&&self.selected&&self.shots>=4 && self.closed && self.reopened && self.island_visible_minimized && self.island_topmost,"main_minimized":self.minimized,"main_restored":self.restored,"session_clicked":self.selected,"screenshots":self.shots,"island_closed":self.closed,"island_reopened":self.reopened,"island_visible_while_main_minimized":self.island_visible_minimized,"island_topmost":self.island_topmost,"root_frames":self.root_frames,"root_frames_while_minimized":self.frames_while_minimized,"real_model_requests":false});
+                let fast_switch = self
+                    .switch_after
+                    .is_some_and(|delay| delay < Duration::from_millis(400));
+                let visible_switch_fast = self
+                    .visible_switch_after
+                    .is_some_and(|delay| delay < Duration::from_millis(300));
+                let ok = visible_switch_fast
+                    && self.minimized
+                    && self.restored
+                    && self.restored_before_activation
+                    && fast_switch
+                    && self.selected
+                    && self.shots >= 4
+                    && self.closed
+                    && self.reopened
+                    && self.island_visible_minimized
+                    && self.island_topmost;
+                let result = serde_json::json!({
+                    "ok": ok,
+                    "main_minimized": self.minimized,
+                    "main_restored": self.restored,
+                    "restored_before_activation": self.restored_before_activation,
+                    "visible_animated_avatar_draw_ms": self.visible_switch_after.map(|delay| delay.as_secs_f64() * 1000.0),
+                    "animated_avatar_switch_ms": self.switch_after.map(|delay| delay.as_secs_f64() * 1000.0),
+                    "session_clicked": self.selected,
+                    "screenshots": self.shots,
+                    "island_closed": self.closed,
+                    "island_reopened": self.reopened,
+                    "island_visible_while_main_minimized": self.island_visible_minimized,
+                    "island_topmost": self.island_topmost,
+                    "root_frames": self.root_frames,
+                    "root_frames_while_minimized": self.frames_while_minimized,
+                    "real_model_requests": false
+                });
                 std::fs::write(
                     self.output.join("result.json"),
                     serde_json::to_vec_pretty(&result).unwrap(),
                 )
                 .unwrap();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                self.stage = 8;
+                self.stage = 9;
             }
             _ => {}
         }
@@ -198,10 +268,22 @@ impl eframe::App for Probe {
         if elapsed > 20.0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        ctx.request_repaint_after(Duration::from_millis(100));
+        if self.stage == 2 {
+            // Only a watchdog for this phase. The click must wake an otherwise
+            // idle root while the animated floating window is drawing.
+            ctx.request_repaint_after(Duration::from_secs_f32((3.55 - elapsed).max(0.0)));
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.root_frames += 1;
+        if self.stage == 2
+            && self.snapshot.active.as_deref() == Some("session-2")
+            && self.visible_switch_after.is_none()
+        {
+            self.visible_switch_after = self.click_released.map(|released| released.elapsed());
+        }
         if ui.input(|i| i.viewport().minimized.unwrap_or(false)) {
             self.frames_while_minimized += 1;
         }
@@ -214,6 +296,9 @@ impl eframe::App for Probe {
             .show(ui, |ui| {
                 ui.heading("ai-terminal · native multi-window check");
                 ui.label("Synthetic task states. No Agent or model request.");
+                if let Some(active) = &self.snapshot.active {
+                    ui.label(format!("Selected: {active}"));
+                }
             });
         if settings::show(ui.ctx(), &mut self.open, &mut self.prefs) {
             i18n::apply(ui.ctx(), self.prefs.language);
@@ -242,6 +327,7 @@ fn main() -> eframe::Result {
         },
         Box::new(move |cc| {
             appearance::setup(&cc.egui_ctx);
+            floating::register_main_window(&cc.egui_ctx, cc);
             i18n::apply(&cc.egui_ctx, Language::ZhCn);
             let icons = Icons::new(&cc.egui_ctx);
             let snapshot = Snapshot {
@@ -305,6 +391,11 @@ fn main() -> eframe::Result {
                 began: Instant::now(),
                 stage: 0,
                 click_stage: 0,
+                next_click_event: None,
+                click_released: None,
+                visible_switch_after: None,
+                switch_after: None,
+                restored_before_activation: false,
                 output,
                 shots: 0,
                 minimized: false,

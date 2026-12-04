@@ -252,9 +252,13 @@ impl FloatingBar {
             let opacity = *opacity_state.lock().unwrap();
             let border = *border_state.lock().unwrap();
             let (action, hint) = scaled_body(ui, &snapshot, &icons, scale, opacity, border);
+            let activating = action.is_some();
+            if let Some(action) = action {
+                dispatch(&sender, ui.ctx(), action);
+            }
             {
                 let mut current = hover.lock().unwrap();
-                if ui.input(|input| input.pointer.primary_down()) {
+                if activating || ui.input(|input| input.pointer.primary_down()) {
                     current.clear();
                 } else {
                     let now = Instant::now();
@@ -303,10 +307,6 @@ impl FloatingBar {
                     crate::floating_native::update_popup(ui.ctx(), target);
                 }
             }
-            if let Some(action) = action {
-                hover.lock().unwrap().clear();
-                dispatch(&sender, ui.ctx(), action);
-            }
             let close = ui.input(|i| i.viewport().close_requested());
             if close {
                 dispatch(&sender, ui.ctx(), Action::Disable);
@@ -326,7 +326,15 @@ impl FloatingBar {
     }
 }
 pub(crate) fn dispatch(sender: &SyncSender<Action>, ctx: &egui::Context, action: Action) {
+    let activating = matches!(action, Action::Activate(_));
     if sender.try_send(action).is_ok() {
+        // Restore from the child pass, before eframe can throttle a repaint
+        // of the minimized root. The root still owns session activation.
+        if activating {
+            restore_main(ctx);
+            #[cfg(windows)]
+            crate::floating_native::wake_main_window(ctx);
+        }
         ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
 }
@@ -467,7 +475,11 @@ const MOVE_HOLD: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Press {
-    Avatar { origin: Pos2, deadline: f64 },
+    Pending {
+        origin: Pos2,
+        deadline: f64,
+        over_avatar: bool,
+    },
     Scroll,
     Move,
 }
@@ -487,26 +499,24 @@ fn handle_press(ui: &egui::Ui, rail: Rect, scale: f32, avatar_at_origin: bool) -
     let key = egui::Id::new(("floating-press", ui.ctx().viewport_id()));
     let previous = ui.ctx().data(|data| data.get_temp::<Press>(key));
     let current = if pressed {
-        origin.filter(|point| rail.contains(*point)).map(|origin| {
-            if avatar_at_origin {
-                Press::Avatar {
-                    origin,
-                    deadline: now + MOVE_HOLD.as_secs_f64(),
-                }
-            } else {
-                Press::Move
-            }
-        })
+        origin
+            .filter(|point| rail.contains(*point))
+            .map(|origin| Press::Pending {
+                origin,
+                deadline: now + MOVE_HOLD.as_secs_f64(),
+                over_avatar: avatar_at_origin,
+            })
     } else {
         previous
     };
     let next = match current {
-        Some(Press::Avatar { deadline, .. }) if now >= deadline => Some(Press::Move),
-        Some(Press::Avatar { origin, .. })
-            if position.is_some_and(|p| p.distance(origin) > 6.0 * scale) =>
-        {
-            Some(Press::Scroll)
-        }
+        Some(Press::Pending {
+            origin,
+            over_avatar: true,
+            ..
+        }) if position.is_some_and(|p| p.distance(origin) > 6.0 * scale) => Some(Press::Scroll),
+        // A release delivered on a late frame must not start a native move.
+        Some(Press::Pending { deadline, .. }) if down && now >= deadline => Some(Press::Move),
         other => other,
     };
 
@@ -521,11 +531,11 @@ fn handle_press(ui: &egui::Ui, rail: Rect, scale: f32, avatar_at_origin: bool) -
         match next {
             Some(Press::Move) => {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                if pressed || previous != Some(Press::Move) {
+                if previous != Some(Press::Move) {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
             }
-            Some(Press::Avatar { deadline, .. }) => {
+            Some(Press::Pending { deadline, .. }) => {
                 ui.ctx()
                     .request_repaint_after(Duration::from_secs_f64(deadline - now));
             }
@@ -593,7 +603,6 @@ fn body_with_hint(
                             )
                         });
                         let mut avatar_at_origin = false;
-                        let mut avatar_at_pointer = false;
                         let scroll = egui::ScrollArea::horizontal()
                             .id_salt("floating-sessions")
                             .scroll_source(egui::scroll_area::ScrollSource::NONE)
@@ -613,7 +622,7 @@ fn body_with_hint(
                                         let response = ui.interact(
                                             rect,
                                             egui::Id::new(("floating-session", &item.id)),
-                                            Sense::click_and_drag(),
+                                            Sense::click(),
                                         );
                                         avatar_at_origin |= origin
                                             .is_some_and(|p| response.interact_rect.contains(p));
@@ -626,11 +635,16 @@ fn body_with_hint(
                                             ))
                                             .intersect(row)
                                             .intersect(ui.clip_rect());
-                                        let hovered = !pointer_down
-                                            && pointer.is_some_and(|p| {
-                                                hover_rect.contains(p) && p.x < hover_rect.right()
-                                            });
-                                        avatar_at_pointer |= hovered;
+                                        let clicked = response.clicked()
+                                            && (!response.clicked_by(egui::PointerButton::Primary)
+                                                || pointer.is_some_and(|p| {
+                                                    response.interact_rect.contains(p)
+                                                }));
+                                        let pointer_over_avatar = pointer.is_some_and(|p| {
+                                            hover_rect.contains(p) && p.x < hover_rect.right()
+                                        });
+                                        let hovered =
+                                            pointer_over_avatar && !pointer_down && !clicked;
                                         let selected = group.as_ref().map_or_else(
                                             || snapshot.active.as_deref() == Some(&item.id),
                                             |g| {
@@ -649,7 +663,7 @@ fn body_with_hint(
                                             item.agent,
                                             item.avatar,
                                             response.id,
-                                            hovered,
+                                            hovered || (pointer_over_avatar && clicked),
                                         );
                                         if selected {
                                             ui.painter().circle_stroke(
@@ -681,7 +695,7 @@ fn body_with_hint(
                                                 scale,
                                             );
                                         }
-                                        if hovered && !response.clicked() {
+                                        if hovered {
                                             let status = if item.activity == Activity::Unknown
                                                 && item.agent.is_shell()
                                             {
@@ -709,20 +723,24 @@ fn body_with_hint(
                                                 group,
                                             });
                                         }
-                                        if response.clicked() {
+                                        if clicked {
                                             action = Some(Action::Activate(item.id.clone()));
                                         }
                                     }
                                 });
                             });
                         let press = handle_press(ui, rail, scale, avatar_at_origin);
-                        if matches!(press, Some(Press::Move | Press::Scroll)) {
+                        if !matches!(
+                            press,
+                            None | Some(Press::Pending {
+                                over_avatar: true,
+                                ..
+                            })
+                        ) {
                             action = None;
                         }
                         if press.is_some() {
                             hint = None;
-                        } else if !avatar_at_pointer && pointer.is_some_and(|p| rail.contains(p)) {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                         }
                         if press == Some(Press::Scroll) && ui.input(|i| i.pointer.primary_down()) {
                             let delta = ui.input(|i| i.pointer.delta().x);
@@ -882,6 +900,14 @@ fn placement(
         width,
         scale: root_scale,
     }
+}
+
+/// Bind activation to this app's root window before declaring the floating viewport.
+pub fn register_main_window(ctx: &egui::Context, window: &impl raw_window_handle::HasWindowHandle) {
+    #[cfg(windows)]
+    crate::floating_native::register_main_window(ctx, window);
+    #[cfg(not(windows))]
+    let _ = (ctx, window);
 }
 
 pub fn restore_main(ctx: &egui::Context) {
