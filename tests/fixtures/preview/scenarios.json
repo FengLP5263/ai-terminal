@@ -68,7 +68,7 @@
   {
     "id": "workspace",
     "title": "会话、CMD 与 PowerShell 独立悬停提示、伙伴表情与分组、自定义头像库、设置和品牌图标",
-    "method": "本地样例 + 原生核查",
+    "method": "本地样例与原生核查，覆盖长按拖动、动效中点击切换已打开的主窗口，以及最小化后恢复",
     "paths": [
       "project/验收指南.md",
       "project/images/风景头像.png",

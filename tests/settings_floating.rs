@@ -506,14 +506,14 @@ fn island_clicks_identify_sessions_and_keep_failure_question_and_completion_dist
 }
 
 #[test]
-fn a_single_session_stays_clickable_after_a_long_hover() {
+fn avatar_activation_paints_the_same_reaction_through_the_click() {
     let ctx = egui::Context::default();
     appearance::setup(&ctx);
     let icons = Icons::new(&ctx);
     let snapshot = Snapshot {
         groups: Vec::new(),
         items: vec![Item {
-            avatar: Default::default(),
+            avatar: ai_terminal::model::SessionAvatar::Sprout,
             id: "one".into(),
             name: "A long session name for tooltip".into(),
             agent: Agent::Codex,
@@ -524,37 +524,53 @@ fn a_single_session_stays_clickable_after_a_long_hover() {
         }],
         ..Default::default()
     };
-    let mut tick = 0;
-    let mut frame = |events| {
-        tick += 1;
+    let frame = |time, events| {
         let mut action = None;
-        let _ = ctx.run_ui(
+        let out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(96.0, 48.0))),
                 events,
-                time: Some(tick as f64 * 0.1),
+                time: Some(time),
                 ..Default::default()
             },
             |ui| {
                 action = floating::body(ui, &snapshot, &icons);
             },
         );
-        action
+        let portrait = out.shapes.into_iter().find_map(|shape| match shape.shape {
+            egui::Shape::Mesh(mesh) if mesh.vertices.len() > 1000 => Some(mesh),
+            _ => None,
+        });
+        (action, portrait)
     };
-    frame(vec![]);
-    frame(vec![Event::PointerMoved(egui::pos2(28.0, 24.0))]);
-    for _ in 0..20 {
-        frame(vec![]);
-    }
-    frame(pointer(egui::pos2(28.0, 24.0), true));
+    let avatar = egui::pos2(28.0, 24.0);
+    frame(0.0, vec![]);
+    frame(0.10, vec![Event::PointerMoved(avatar)]);
+    let before = frame(0.35, vec![]).1.expect("hover reaction");
+    let (on_press, pressed) = frame(0.37, pointer(avatar, true));
+    assert_eq!(on_press, None);
+    let (on_release, released) = frame(0.42, pointer(avatar, false));
+    assert_eq!(on_release, Some(Action::Activate("one".into())));
+    assert_ne!(
+        before,
+        pressed.expect("the reaction continues during a press")
+    );
+    assert_ne!(
+        before,
+        released.expect("the reaction continues after release")
+    );
+    assert_eq!(frame(0.46, vec![]).0, None);
+
+    assert!(frame(2.0, vec![]).1.is_none());
+    assert_eq!(frame(2.06, pointer(avatar, true)).0, None);
     assert_eq!(
-        frame(pointer(egui::pos2(28.0, 24.0), false)),
+        frame(2.10, pointer(avatar, false)).0,
         Some(Action::Activate("one".into()))
     );
 }
 
 #[test]
-fn floating_blank_space_drags_and_avatar_hold_does_not_activate() {
+fn floating_shows_the_drag_cursor_only_after_a_long_press() {
     let ctx = egui::Context::default();
     appearance::setup(&ctx);
     let icons = Icons::new(&ctx);
@@ -589,31 +605,66 @@ fn floating_blank_space_drags_and_avatar_hold_does_not_activate() {
             .values()
             .flat_map(|viewport| &viewport.commands)
             .any(|command| matches!(command, egui::ViewportCommand::StartDrag));
-        (move_started, action)
+        (move_started, out.platform_output.cursor_icon, action)
     };
 
+    use egui::CursorIcon::{Default as Arrow, Grabbing};
     frame(0.0, vec![]);
     let avatar = egui::pos2(28.0, 24.0);
-    assert_eq!(frame(0.1, vec![Event::PointerMoved(avatar)]), (false, None));
-    assert_eq!(frame(0.5, vec![]), (false, None), "hover is passive");
-    assert_eq!(frame(0.6, pointer(avatar, true)), (false, None));
+    assert_eq!(
+        frame(0.1, vec![Event::PointerMoved(avatar)]),
+        (false, Arrow, None)
+    );
+    assert_eq!(frame(0.6, pointer(avatar, true)), (false, Arrow, None));
     assert_eq!(
         frame(0.7, pointer(avatar, false)),
-        (false, Some(Action::Activate("one".into()))),
+        (false, Arrow, Some(Action::Activate("one".into())))
     );
-    assert_eq!(frame(1.0, pointer(avatar, true)), (false, None));
-    assert_eq!(frame(1.2, vec![]), (false, None));
-    assert_eq!(frame(1.26, vec![]), (true, None));
-    assert_eq!(frame(1.35, vec![]), (false, None), "starts once per press");
-    assert_eq!(frame(1.4, pointer(avatar, false)), (false, None));
+    assert_eq!(frame(1.0, pointer(avatar, true)), (false, Arrow, None));
+    assert_eq!(frame(1.2, vec![]), (false, Arrow, None));
+    assert_eq!(frame(1.26, vec![]), (true, Grabbing, None));
+    assert_eq!(
+        frame(1.35, vec![]),
+        (false, Grabbing, None),
+        "starts once per press"
+    );
+    assert_eq!(frame(1.4, pointer(avatar, false)), (false, Arrow, None));
 
-    for (index, blank) in [egui::pos2(75.0, 24.0), egui::pos2(30.0, 46.0)]
+    // If the next frame already contains the release, the window must not start a
+    // move or swallow a click just because rendering fell behind the hold timer.
+    assert_eq!(frame(2.0, pointer(avatar, true)), (false, Arrow, None));
+    assert_eq!(
+        frame(2.3, pointer(avatar, false)),
+        (false, Arrow, Some(Action::Activate("one".into())))
+    );
+
+    for (index, blank) in [egui::pos2(75.0, 24.0), egui::pos2(30.0, 1.0)]
         .into_iter()
         .enumerate()
     {
-        let time = 2.0 + index as f64;
-        assert_eq!(frame(time, pointer(blank, true)), (true, None));
-        assert_eq!(frame(time + 0.1, pointer(blank, false)), (false, None));
+        let time = 3.0 + index as f64;
+        assert_eq!(
+            frame(time, vec![Event::PointerMoved(blank)]),
+            (false, Arrow, None),
+            "hovering an edge or gap leaves the normal cursor"
+        );
+        assert_eq!(
+            frame(time + 0.05, pointer(blank, true)),
+            (false, Arrow, None)
+        );
+        assert_eq!(
+            frame(time + 0.12, pointer(blank, false)),
+            (false, Arrow, None)
+        );
+        assert_eq!(
+            frame(time + 0.25, pointer(blank, true)),
+            (false, Arrow, None)
+        );
+        assert_eq!(frame(time + 0.51, vec![]), (true, Grabbing, None));
+        assert_eq!(
+            frame(time + 0.6, pointer(blank, false)),
+            (false, Arrow, None)
+        );
     }
 }
 

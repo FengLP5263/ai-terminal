@@ -4,6 +4,13 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.21.2] - 2026-12-04
+
+### Fixed
+
+- Switch sessions during a floating avatar's reaction. Releasing the primary button activates the session while the reaction keeps playing and restores the main window if it is minimized.
+- Display the floating bar's drag cursor only after a primary-button hold. Start a drag from an edge, a gap, or an avatar.
+
 ## [0.21.1] - 2026-12-03
 
 ### Fixed

@@ -352,7 +352,7 @@ def create_workspace(stage, project):
         "session_panels": {session["id"]: spec[2] for session, spec in zip(sessions, specs)},
         "session_avatars": {
             session["id"]: avatar
-            for session, avatar in zip(sessions, ("sprout", "sunny", "bubble", "mochi", "star", "ember"))
+            for session, avatar in zip(sessions, ("sprout", "sunny", "bubble", "mochi", "star", "ember", "bubble"))
         },
         "last_directory": str(project),
         "ui": {"language": "zh_cn", "floating_enabled": False},

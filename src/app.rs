@@ -544,6 +544,7 @@ impl App {
                 .all_styles_mut(|style| style.interaction.tooltip_delay = 3600.0);
         }
         ai_terminal::window_frame::apply_dark(cc);
+        ai_terminal::floating::register_main_window(&cc.egui_ctx, cc);
         cc.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
         let mut error = None;
@@ -1113,6 +1114,7 @@ impl App {
         }
         self.receive_events(ctx);
         self.poll_control(ctx);
+        self.receive_floating_actions(ctx);
         let active_directory = self
             .sessions
             .iter()
@@ -1186,6 +1188,19 @@ impl App {
         self.manage_floating(ctx);
         self.persist();
     }
+    fn receive_floating_actions(&mut self, ctx: &egui::Context) {
+        let zoom_changed = self
+            .floating_zoom
+            .is_some_and(|old| old != self.preferences.floating_scale);
+        for action in self.floating.actions() {
+            // An old child-frame position can be queued while the point scale changes.
+            if zoom_changed && matches!(action, ai_terminal::floating::Action::Position(_)) {
+                continue;
+            }
+            self.floating_action(action, ctx);
+        }
+    }
+
     fn manage_floating(&mut self, ctx: &egui::Context) {
         use ai_terminal::floating::{Item, Snapshot};
         let zoom = self.preferences.floating_scale;
@@ -1195,13 +1210,6 @@ impl App {
         self.floating
             .set_border(ctx, self.preferences.floating_border);
         let zoom_changed = self.floating_zoom.is_some_and(|old| old != zoom);
-        for action in self.floating.actions() {
-            // An old child-frame position can be queued while the point scale changes.
-            if zoom_changed && matches!(action, ai_terminal::floating::Action::Position(_)) {
-                continue;
-            }
-            self.floating_action(action, ctx);
-        }
         let snapshot = Snapshot {
             groups: self.groups.clone(),
             items: self
@@ -1260,10 +1268,7 @@ impl App {
     fn floating_action(&mut self, action: ai_terminal::floating::Action, ctx: &egui::Context) {
         use ai_terminal::floating::Action;
         match action {
-            Action::Activate(id) if self.sessions.iter().any(|s| s.spec.id == id) => {
-                self.activate(id, ctx);
-                ai_terminal::floating::restore_main(ctx);
-            }
+            Action::Activate(id) => self.activate(id, ctx),
             Action::Disable => {
                 self.preferences.floating_enabled = false;
                 self.preferences_changed(ctx);
@@ -4209,18 +4214,13 @@ Send-State 'state=clear'; Wait-Step 5
             .minimized = Some(true);
         ctx.begin_pass(input);
         app.floating_action(Action::Activate(id.clone()), &ctx);
-        let output = ctx.end_pass();
+        let _ = ctx.end_pass();
         assert_eq!(app.active.as_deref(), Some(id.as_str()));
         assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
         assert_eq!(app.sessions[0].status.activity, Activity::Completed);
         assert!(!app.sessions[0].status.unread);
         assert!(app.sessions[1].status.unread);
         assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
-        assert!(
-            output.viewport_output[&egui::ViewportId::ROOT]
-                .commands
-                .contains(&egui::ViewportCommand::Minimized(false))
-        );
         app.preferences.floating_enabled = true;
         app.floating_action(Action::Position([-320.0, 80.0]), &ctx);
         assert_eq!(

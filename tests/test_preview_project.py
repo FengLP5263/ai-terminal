@@ -64,6 +64,7 @@ class PreviewProjectTests(unittest.TestCase):
             plain_shells = {s["agent"] for s in workspace["sessions"]
                             if s["id"] not in grouped and s["id"] not in workspace["session_avatars"]}
             self.assertTrue({"Cmd", "Shell"}.issubset(plain_shells))
+            self.assertTrue(set(workspace["session_avatars"]) - grouped)
             self.assertIn("examples/project_files_probe.rs", (project / "覆盖清单.md").read_text(encoding="utf-8"))
             self.assertIn("search_returns_folders_including_empty_and_ignored_directories",
                           (project / "回归测试索引.md").read_text(encoding="utf-8"))
