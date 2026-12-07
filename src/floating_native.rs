@@ -4,12 +4,12 @@
 #[cfg(windows)]
 mod windows {
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, RECT},
+        Foundation::{HWND, LPARAM, POINT, RECT},
         Graphics::{
             Dwm::{DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow},
             Gdi::{
                 CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
-                MONITORINFO, MonitorFromWindow,
+                MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
             },
         },
         System::Threading::GetCurrentThreadId,
@@ -30,6 +30,9 @@ mod windows {
         points: [f32; 2],
         zoom: f32,
         position: Option<[f32; 2]>,
+        last_visible_position: Option<[f32; 2]>,
+        enabled: bool,
+        recovering: bool,
         moving: bool,
         posted: bool,
         popup: Option<bool>,
@@ -64,6 +67,44 @@ mod windows {
         }
     }
 
+    fn cached_window(ctx: &egui::Context) -> Option<(HWND, *mut Geometry)> {
+        let hwnd =
+            ctx.data(|data| data.get_temp::<usize>(egui::Id::new("floating-native-hwnd")))? as HWND;
+        Some((hwnd, state(hwnd)?))
+    }
+
+    fn on_screen(hwnd: HWND) -> bool {
+        unsafe { !MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL).is_null() }
+    }
+
+    fn needs_recovery(hwnd: HWND) -> bool {
+        unsafe {
+            IsWindowVisible(hwnd) == 0
+                || IsIconic(hwnd) != 0
+                || GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
+                || !on_screen(hwnd)
+        }
+    }
+
+    /// Reconcile on root events too: a hidden viewport may no longer run its UI.
+    pub fn maintain(ctx: &egui::Context, points: [f32; 2], zoom: f32, fallback: [f32; 2]) {
+        if let Some((hwnd, data)) = cached_window(ctx) {
+            unsafe { (*data).enabled = true };
+            if needs_recovery(hwnd) {
+                post(hwnd, data);
+            }
+        } else {
+            // Also attach if the HWND exists but has not had its first child pass.
+            sync(ctx, points, zoom, Some(fallback));
+        }
+    }
+
+    pub fn dismiss(ctx: &egui::Context) {
+        if let Some((_, data)) = cached_window(ctx) {
+            unsafe { (*data).enabled = false };
+        }
+    }
+
     /// Called on the viewport's UI thread, never from a worker.
     pub fn sync(
         ctx: &egui::Context,
@@ -86,6 +127,9 @@ mod windows {
                 points,
                 zoom,
                 position,
+                last_visible_position: position,
+                enabled: true,
+                recovering: false,
                 moving: false,
                 posted: false,
                 popup: None,
@@ -116,15 +160,24 @@ mod windows {
                 (*data).position = position;
             }
         }
+        let missing = needs_recovery(hwnd);
         if changed || position.is_some() {
             post(hwnd, data);
         }
-        if unsafe { (*data).moving || (*data).posted || (*data).position.is_some() } {
+        if missing
+            || unsafe {
+                !(*data).enabled || (*data).moving || (*data).posted || (*data).position.is_some()
+            }
+        {
             return None;
         }
         let mut rect = RECT::default();
-        (unsafe { GetWindowRect(hwnd, &mut rect) } != 0)
-            .then_some([rect.left as f32, rect.top as f32])
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+            return None;
+        }
+        let position = [rect.left as f32, rect.top as f32];
+        unsafe { (*data).last_visible_position = Some(position) };
+        Some(position)
     }
 
     pub fn update_popup(ctx: &egui::Context, target: Option<bool>) {
@@ -245,7 +298,7 @@ mod windows {
     }
 
     fn post(hwnd: HWND, data: *mut Geometry) {
-        if !unsafe { (*data).posted } {
+        if unsafe { (*data).enabled && !(*data).posted && !(*data).recovering } {
             unsafe {
                 (*data).posted = PostMessageW(hwnd, APPLY, 0, 0) != 0;
             }
@@ -255,49 +308,111 @@ mod windows {
     fn apply(hwnd: HWND, data: *mut Geometry) {
         // Windows owns both size and the mouse anchor during the native move
         // loop. Repairing size here can trigger another monitor/DPI transition.
-        if unsafe { (*data).moving } {
+        if unsafe { !(*data).enabled || (*data).moving } {
             unsafe { (*data).posted = false };
             return;
         }
-        let (ctx, points, zoom, position) = unsafe {
+        let (ctx, points, zoom, position, last_position) = unsafe {
             (*data).posted = false;
             let position = (*data).position.take();
-            ((*data).ctx.clone(), (*data).points, (*data).zoom, position)
+            (
+                (*data).ctx.clone(),
+                (*data).points,
+                (*data).zoom,
+                position,
+                (*data).last_visible_position,
+            )
         };
+        let recovering = needs_recovery(hwnd);
+        let minimized = unsafe { IsIconic(hwnd) != 0 };
+        let lost_position = minimized || !on_screen(hwnd);
+        let mut position = if lost_position {
+            position.or(last_position)
+        } else {
+            position
+        };
+        if recovering {
+            unsafe {
+                (*data).recovering = true;
+                if minimized {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
+            }
+        }
         let scale = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0 * zoom;
         let mut monitor = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
-        let available = if unsafe {
-            GetMonitorInfoW(
-                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-                &mut monitor,
-            )
-        } != 0
-        {
+        let target_monitor = if recovering && lost_position {
+            position.map(|p| unsafe {
+                MonitorFromPoint(
+                    POINT {
+                        x: p[0] as i32,
+                        y: p[1] as i32,
+                    },
+                    MONITOR_DEFAULTTONEAREST,
+                )
+            })
+        } else {
+            None
+        }
+        .unwrap_or_else(|| unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) });
+        let monitor_found = unsafe { GetMonitorInfoW(target_monitor, &mut monitor) } != 0;
+        let available = if monitor_found {
             (monitor.rcWork.right - monitor.rcWork.left) as f32 - 16.0 * scale
         } else {
             f32::MAX
         };
         let width = (points[0] * scale).min(available).round().max(1.0) as i32;
         let height = (points[1] * scale).round().max(1.0) as i32;
-        let mut client = RECT::default();
-        if unsafe { GetClientRect(hwnd, &mut client) } == 0 {
-            return;
+        if lost_position && monitor_found {
+            let work = monitor.rcWork;
+            let margin = 8.0 * scale;
+            let left = work.left as f32 + margin;
+            let top = work.top as f32 + margin;
+            let p = position.unwrap_or([left, top]);
+            position = Some([
+                p[0].clamp(left, (work.right as f32 - width as f32 - margin).max(left)),
+                p[1].clamp(top, (work.bottom as f32 - height as f32 - margin).max(top)),
+            ]);
         }
-        if position.is_some() || client.right != width || client.bottom != height {
+        let mut client = RECT::default();
+        if unsafe { GetClientRect(hwnd, &mut client) } != 0
+            && (recovering
+                || position.is_some()
+                || client.right != width
+                || client.bottom != height)
+        {
             let pos = position.unwrap_or_default();
+            let (order, flags) = if recovering {
+                (HWND_TOPMOST, SWP_SHOWWINDOW)
+            } else {
+                (std::ptr::null_mut(), SWP_NOZORDER)
+            };
             unsafe {
                 SetWindowPos(
                     hwnd,
-                    std::ptr::null_mut(),
+                    order,
                     pos[0].round() as i32,
                     pos[1].round() as i32,
                     width,
                     height,
-                    SWP_NOZORDER | SWP_NOACTIVATE | if position.is_none() { SWP_NOMOVE } else { 0 },
+                    flags | SWP_NOACTIVATE | if position.is_none() { SWP_NOMOVE } else { 0 },
                 );
+            }
+        }
+        if recovering {
+            unsafe {
+                (*data).recovering = false;
+                // A hidden HWND cannot service the usual invalidation reliably.
+                PostMessageW(hwnd, WM_PAINT, 0, 0);
+            }
+            // A recovery may cross a DPI boundary while native events were coalesced.
+            if !needs_recovery(hwnd)
+                && unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0 * zoom != scale
+            {
+                post(hwnd, data);
             }
         }
         // A move can finish without another WM_SIZE. Wake the child once so
@@ -357,6 +472,9 @@ mod windows {
         }
         // Winit must adopt the new DPI before we reconcile the actual client size.
         let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+        if !unsafe { (*data).enabled } {
+            return result;
+        }
         if message == WM_DWMCOMPOSITIONCHANGED {
             enable_alpha(hwnd);
             unsafe {
@@ -365,7 +483,13 @@ mod windows {
                     .request_repaint_of(crate::floating::viewport_id())
             };
         }
-        if matches!(message, WM_DPICHANGED | WM_SIZE | WM_EXITSIZEMOVE) {
+        if matches!(
+            message,
+            WM_DPICHANGED | WM_SIZE | WM_EXITSIZEMOVE | WM_DISPLAYCHANGE
+        ) || (matches!(message, WM_SHOWWINDOW | WM_WINDOWPOSCHANGED)
+            && !unsafe { (*data).moving || (*data).recovering }
+            && needs_recovery(hwnd))
+        {
             post(hwnd, data);
         }
         result
@@ -373,4 +497,4 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub use windows::{register_main_window, sync, update_popup, wake_main_window};
+pub use windows::{dismiss, maintain, register_main_window, sync, update_popup, wake_main_window};

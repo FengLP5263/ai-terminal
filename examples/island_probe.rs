@@ -38,6 +38,8 @@ struct Probe {
     reopened: bool,
     island_visible_minimized: bool,
     island_topmost: bool,
+    recovery_rx: Option<std::sync::mpsc::Receiver<Vec<serde_json::Value>>>,
+    recovery_checks: Vec<serde_json::Value>,
 }
 fn save_image(path: &std::path::Path, image: &egui::ColorImage) {
     let file = std::fs::File::create(path).unwrap();
@@ -76,11 +78,15 @@ impl eframe::App for Probe {
         let child = input.viewport_id == floating::viewport_id();
         for event in &input.events {
             if let egui::Event::Screenshot { image, .. } = event {
-                let name = match (child, self.stage >= 6) {
-                    (true, false) => "island-zh.png",
-                    (false, false) => "settings-zh.png",
-                    (true, true) => "island-en.png",
-                    (false, true) => "settings-en.png",
+                let name = if child && self.stage == 10 {
+                    "island-recovered.png"
+                } else {
+                    match (child, self.stage >= 6) {
+                        (true, false) => "island-zh.png",
+                        (false, false) => "settings-zh.png",
+                        (true, true) => "island-en.png",
+                        (false, true) => "settings-en.png",
+                    }
                 };
                 save_image(&self.output.join(name), image);
                 self.shots += 1;
@@ -217,6 +223,27 @@ impl eframe::App for Probe {
             8 if elapsed > 11.0 => {
                 self.reopened =
                     ctx.input(|i| i.raw.viewports.contains_key(&floating::viewport_id()));
+                // Pause all synthetic activity and leave the root idle while
+                // the worker provokes actual native window-state changes.
+                for item in &mut self.snapshot.items {
+                    item.activity = Activity::Idle;
+                    item.unread = false;
+                    item.question_unread = false;
+                }
+                self.recovery_rx = Some(probe_recovery(ctx.clone()));
+                self.stage = 9;
+            }
+            9 => {
+                if let Some(checks) = self.recovery_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                    self.recovery_checks = checks;
+                    ctx.send_viewport_cmd_to(
+                        floating::viewport_id(),
+                        egui::ViewportCommand::Screenshot(egui::UserData::default()),
+                    );
+                    self.stage = 10;
+                }
+            }
+            10 if self.shots >= 5 => {
                 let fast_switch = self
                     .switch_after
                     .is_some_and(|delay| delay < Duration::from_millis(400));
@@ -229,7 +256,9 @@ impl eframe::App for Probe {
                     && self.restored_before_activation
                     && fast_switch
                     && self.selected
-                    && self.shots >= 4
+                    && self.shots >= 5
+                    && self.recovery_checks.len() == 4
+                    && self.recovery_checks.iter().all(|check| check["ok"] == true)
                     && self.closed
                     && self.reopened
                     && self.island_visible_minimized
@@ -247,6 +276,7 @@ impl eframe::App for Probe {
                     "island_reopened": self.reopened,
                     "island_visible_while_main_minimized": self.island_visible_minimized,
                     "island_topmost": self.island_topmost,
+                    "visibility_recovery": self.recovery_checks,
                     "root_frames": self.root_frames,
                     "root_frames_while_minimized": self.frames_while_minimized,
                     "real_model_requests": false
@@ -257,13 +287,15 @@ impl eframe::App for Probe {
                 )
                 .unwrap();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                self.stage = 9;
+                self.stage = 11;
             }
             _ => {}
         }
         if self.prefs.floating_enabled {
             self.bar.update(self.snapshot.clone(), ctx);
             self.bar.show(ctx, self.prefs.floating_position_pixels);
+        } else {
+            self.bar.dismiss(ctx);
         }
         if elapsed > 20.0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -272,6 +304,10 @@ impl eframe::App for Probe {
             // Only a watchdog for this phase. The click must wake an otherwise
             // idle root while the animated floating window is drawing.
             ctx.request_repaint_after(Duration::from_secs_f32((3.55 - elapsed).max(0.0)));
+        } else if self.stage == 9 {
+            // No polling of the root for the recovery test. The worker wakes
+            // it when validation finishes, with a one-shot timeout as backup.
+            ctx.request_repaint_after(Duration::from_secs_f32((20.05 - elapsed).max(0.0)));
         } else {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -407,6 +443,8 @@ fn main() -> eframe::Result {
                 reopened: false,
                 island_visible_minimized: false,
                 island_topmost: false,
+                recovery_rx: None,
+                recovery_checks: Vec::new(),
             }))
         }),
     )?;
@@ -418,7 +456,7 @@ fn main() -> eframe::Result {
 }
 
 #[cfg(windows)]
-fn owned_island_state() -> (bool, bool) {
+fn owned_island_window() -> windows_sys::Win32::Foundation::HWND {
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM},
         UI::WindowsAndMessaging::*,
@@ -432,22 +470,125 @@ fn owned_island_state() -> (bool, bool) {
                 let mut title = [0u16; 80];
                 let len = GetWindowTextW(window, title.as_mut_ptr(), 80);
                 if String::from_utf16_lossy(&title[..len as usize]) == "ai-terminal status" {
-                    let result = &mut *(data as *mut (bool, bool));
-                    *result = (
-                        IsWindowVisible(window) != 0,
-                        GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0,
-                    );
+                    *(data as *mut HWND) = window;
+                    return 0;
                 }
             }
             1
         }
     }
-    let mut result = (false, false);
+    let mut hwnd: HWND = std::ptr::null_mut();
     unsafe {
-        EnumWindows(Some(visit), &mut result as *mut _ as LPARAM);
+        EnumWindows(Some(visit), &mut hwnd as *mut _ as LPARAM);
     };
-    result
+    hwnd
 }
+
+#[cfg(windows)]
+fn owned_island_state() -> (bool, bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let hwnd = owned_island_window();
+    unsafe {
+        (
+            IsWindowVisible(hwnd) != 0,
+            GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0,
+        )
+    }
+}
+
+#[cfg(windows)]
+fn probe_recovery(ctx: egui::Context) -> std::sync::mpsc::Receiver<Vec<serde_json::Value>> {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromWindow},
+        UI::WindowsAndMessaging::*,
+    };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(350));
+        let hwnd = owned_island_window();
+        let mut original = RECT::default();
+        let mut checks = Vec::new();
+        if hwnd.is_null() || unsafe { GetWindowRect(hwnd, &mut original) } == 0 {
+            let _ = sender.send(checks);
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+            return;
+        }
+        for name in ["hidden", "minimized", "not_topmost", "offscreen"] {
+            let began = Instant::now();
+            // Restrict fault injection to the verified native HWND of this
+            // isolated probe, with no global input or desktop manipulation.
+            let applied = unsafe {
+                match name {
+                    "hidden" => ShowWindow(hwnd, SW_HIDE) != 0,
+                    "minimized" => ShowWindow(hwnd, SW_SHOWMINNOACTIVE) != 0,
+                    "not_topmost" => {
+                        SetWindowPos(
+                            hwnd,
+                            HWND_NOTOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        ) != 0
+                    }
+                    _ => {
+                        SetWindowPos(
+                            hwnd,
+                            std::ptr::null_mut(),
+                            -30_000,
+                            -30_000,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        ) != 0
+                    }
+                }
+            };
+            // Let system messages and the app's deferred reconciliation settle.
+            std::thread::sleep(Duration::from_millis(70));
+            let restored = loop {
+                let (visible, topmost) = owned_island_state();
+                let mut rect = RECT::default();
+                let healthy = owned_island_window() == hwnd
+                    && visible
+                    && topmost
+                    && unsafe {
+                        IsIconic(hwnd) == 0
+                            && !MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL).is_null()
+                            && GetWindowRect(hwnd, &mut rect) != 0
+                    }
+                    && (original.left - rect.left).abs() <= 2
+                    && (original.top - rect.top).abs() <= 2
+                    && (original.right - rect.right).abs() <= 2
+                    && (original.bottom - rect.bottom).abs() <= 2;
+                if healthy || began.elapsed() > Duration::from_secs(1) {
+                    break healthy;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            checks.push(serde_json::json!({
+                "case": name,
+                "ok": applied && restored,
+                "elapsed_ms": began.elapsed().as_millis(),
+            }));
+            if !applied || !restored {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = sender.send(checks);
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    });
+    receiver
+}
+
+#[cfg(not(windows))]
+fn probe_recovery(_: egui::Context) -> std::sync::mpsc::Receiver<Vec<serde_json::Value>> {
+    panic!("Native recovery acceptance requires Windows");
+}
+
 #[cfg(not(windows))]
 fn owned_island_state() -> (bool, bool) {
     (false, false)

@@ -4,6 +4,12 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.21.3] - 2026-12-07
+
+### Fixed
+
+- Recover an enabled floating bar if Windows hides or minimizes it, removes its topmost status, or leaves it off-screen. Preserve its position or move it into an available display.
+
 ## [0.21.2] - 2026-12-04
 
 ### Fixed

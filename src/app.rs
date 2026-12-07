@@ -1256,7 +1256,7 @@ impl App {
             self.floating
                 .show(ctx, self.preferences.floating_position_pixels);
         } else {
-            self.floating.dismiss();
+            self.floating.dismiss(ctx);
         }
         self.floating_session_count = visible.then_some(count);
         self.floating_zoom = visible.then_some(zoom);
