@@ -127,8 +127,12 @@ impl FloatingBar {
     pub fn actions(&self) -> Vec<Action> {
         self.receiver.try_iter().take(32).collect()
     }
-    pub fn dismiss(&self) {
+    pub fn dismiss(&self, ctx: &egui::Context) {
         self.hint.lock().unwrap().clear();
+        #[cfg(windows)]
+        crate::floating_native::dismiss(ctx);
+        #[cfg(not(windows))]
+        let _ = ctx;
     }
     /// Explicit placement differs from a saved position observed during dragging.
     pub fn reposition(&self, ctx: &egui::Context, position: [f32; 2]) {
@@ -188,6 +192,15 @@ impl FloatingBar {
             previous
         });
         let exists = ctx.input(|i| i.raw.viewports.contains_key(&viewport_id()));
+        #[cfg(windows)]
+        if exists {
+            crate::floating_native::maintain(
+                ctx,
+                [(count.min(10) as f32 * 48.0 + 8.0).max(96.0), 48.0],
+                scale,
+                placement.pixels,
+            );
+        }
         // Saved position is an observation, not a command. Only creation and an
         // intentional layout change can position the native window.
         if !exists
