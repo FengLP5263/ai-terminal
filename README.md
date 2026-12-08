@@ -195,6 +195,8 @@ codex
 
 普通滚轮用于查看历史；全屏应用接管鼠标滚轮时可用 <kbd>Shift</kbd> + 滚轮查看本地历史。识别到 Codex／Claude Code／Qoder／Qoder CN／Kimi Code／ZCode／TRAE CLI 时，可通过 <kbd>Ctrl</kbd> + <kbd>V</kbd> 或 <kbd>Shift</kbd> + <kbd>Insert</kbd> 将剪贴板图片交给 CLI 处理。
 
+从 0.22.0 起，可以在「设置 → 终端」中开启「粘贴图片预览」，默认关闭。在可识别的 CLI 输入框中，缩略图随原生图片占位符顺序排列，删除附件会移除对应缩略图，点击缩略图可放大。每个会话最多保留 32 张预览，超出窗口宽度时可横向滚动。附件编辑仍由 CLI 管理。当前为 Codex、Claude Code、Qoder 两版、Kimi、ZCode 与 TRAE 的原生输入区提供识别适配；是否显示取决于 CLI 实际接受的附件和可识别布局。 [查看 14 张附件的预览示例](assets/readme/pasted-image-strip.png)
+
 ### 首次运行会在桌面创建快捷方式吗？
 
 使用默认数据目录首次启动时，程序会尝试在桌面创建 `ai-terminal.lnk`，便于关闭后再次打开；只尝试一次，创建失败不影响启动。使用 `--data-dir` 指定非默认数据目录、隔离 smoke 或工作区读取失败时不会创建，手动删除后也不会自动重建。快捷方式只指向当前 `ai-terminal.exe`，不含命令参数或凭据。

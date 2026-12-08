@@ -123,6 +123,7 @@ pub struct UiSettings {
     pub sidebar_width: f32,
     pub terminal_font_size: f32,
     pub terminal_font: crate::font_choice::FontChoice,
+    pub pasted_image_preview: bool,
     pub git_panel_open: bool,
     pub project_files_open: bool,
     pub ui_scale: f32,
@@ -143,6 +144,7 @@ impl Default for UiSettings {
             sidebar_width: 238.0,
             terminal_font_size: 14.0,
             terminal_font: crate::font_choice::FontChoice::default(),
+            pasted_image_preview: false,
             git_panel_open: false,
             project_files_open: false,
             ui_scale: 1.0,
@@ -458,6 +460,7 @@ mod tests {
         assert_eq!(workspace.last_directory, None);
         let mut workspace = workspace;
         workspace.ui.sidebar_collapsed = true;
+        workspace.ui.pasted_image_preview = true;
         workspace.ui.terminal_font_size = 18.0;
         let read: Workspace =
             serde_json::from_slice(&serde_json::to_vec(&workspace).unwrap()).unwrap();

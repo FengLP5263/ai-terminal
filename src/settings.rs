@@ -129,6 +129,16 @@ pub fn show(ctx: &egui::Context, open: &mut bool, preferences: &mut UiSettings) 
             }
         });
         ui.add(egui::Separator::default().spacing(12.0));
+        section(ui, locale.text("终端", "Terminal"), |ui| {
+            row(ui, locale.text("粘贴图片预览", "Pasted image previews"), |ui, _| {
+                ui.checkbox(&mut preferences.pasted_image_preview, locale.text("启用", "Enabled"))
+                    .on_hover_text(locale.text(
+                        "粘贴时显示图片缩略图，附件仍由 CLI 管理；删除附件请使用 CLI 的输入编辑功能。",
+                        "Show thumbnails of pasted images. Attachments remain managed by the CLI; remove them using its input editor.",
+                    ))
+            });
+        });
+        ui.add(egui::Separator::default().spacing(12.0));
         section(ui, locale.text("浮窗", "Floating bar"), |ui| {
             row(
                 ui,

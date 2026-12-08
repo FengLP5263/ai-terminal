@@ -174,6 +174,7 @@ impl App {
             self.font = ai_terminal::appearance::terminal_font_for(actual, 14.);
         }
         self.preferences = p;
+        self.clear_disabled_image_previews();
         self.preferences_save_at = None;
         self.dirty = false;
         self.save_error = None;

@@ -222,17 +222,40 @@ fn floating_icons_are_rasterized_at_their_final_physical_size() {
         }
     }
 }
-fn text_rect(output: &egui::FullOutput, text: &str) -> Option<Rect> {
-    fn find(shape: &egui::Shape, text: &str) -> Option<Rect> {
+fn text_rects(output: &egui::FullOutput, text: &str) -> Vec<Rect> {
+    fn find(shape: &egui::Shape, text: &str, rects: &mut Vec<Rect>) {
         match shape {
             egui::Shape::Text(t) if t.galley.job.text == text => {
-                Some(Rect::from_min_size(t.pos, t.galley.size()))
+                rects.push(Rect::from_min_size(t.pos, t.galley.size()));
             }
-            egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
-            _ => None,
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    find(shape, text, rects);
+                }
+            }
+            _ => {}
         }
     }
-    output.shapes.iter().find_map(|s| find(&s.shape, text))
+    let mut rects = Vec::new();
+    for shape in &output.shapes {
+        find(&shape.shape, text, &mut rects);
+    }
+    rects
+}
+fn text_rect(output: &egui::FullOutput, text: &str) -> Option<Rect> {
+    text_rects(output, text).into_iter().next()
+}
+fn row_checkbox(output: &egui::FullOutput, label: &str, caption: &str) -> Pos2 {
+    let row_y = text_rect(output, label).unwrap().center().y;
+    text_rects(output, caption)
+        .into_iter()
+        .min_by(|a, b| {
+            (a.center().y - row_y)
+                .abs()
+                .total_cmp(&(b.center().y - row_y).abs())
+        })
+        .unwrap()
+        .center()
 }
 #[test]
 fn old_workspaces_follow_system_and_new_language_and_island_options_survive_restart() {
@@ -308,12 +331,25 @@ fn settings_switches_language_through_the_dropdown_and_toggles_the_island() {
     assert_eq!(prefs.language, Language::En);
     assert!(text_rect(&out, "Interface language").is_some());
     assert!(text_rect(&out, "Done").is_none());
-    let pos = text_rect(&out, "Enabled").unwrap().center();
+    assert!(!prefs.pasted_image_preview && !prefs.floating_enabled);
+    let pos = row_checkbox(&out, "Pasted image previews", "Enabled");
+    for pressed in [true, false] {
+        frame(pointer(pos, pressed));
+    }
+    let (out, prefs) = frame(vec![]);
+    assert!(prefs.pasted_image_preview && !prefs.floating_enabled);
+    let pos = row_checkbox(&out, "Always-on-top status bar", "Enabled");
+    for pressed in [true, false] {
+        frame(pointer(pos, pressed));
+    }
+    let (out, prefs) = frame(vec![]);
+    assert!(prefs.pasted_image_preview && prefs.floating_enabled);
+    let pos = row_checkbox(&out, "Pasted image previews", "Enabled");
     for pressed in [true, false] {
         frame(pointer(pos, pressed));
     }
     let (_, prefs) = frame(vec![]);
-    assert!(prefs.floating_enabled);
+    assert!(!prefs.pasted_image_preview && prefs.floating_enabled);
     let (out, _) = frame(vec![]);
     let pos = text_rect(&out, "JetBrains Mono").unwrap().center();
     for pressed in [true, false] {
