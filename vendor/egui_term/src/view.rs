@@ -14,8 +14,8 @@ use std::sync::{Arc, OnceLock};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::backend::BackendCommand;
-use crate::backend::TerminalBackend;
 use crate::backend::{LinkAction, MouseButton, SelectionType};
+use crate::backend::{RenderableContent, TerminalBackend};
 use crate::bindings::Binding;
 use crate::bindings::{BindingAction, BindingsLayout, InputKind};
 use crate::font::TerminalFont;
@@ -49,6 +49,8 @@ pub struct TerminalView<'a> {
     has_focus: bool,
     focus_requested: bool,
     native_image_paste: bool,
+    native_image_ctrl_v: bool,
+    image_paste_observer: Option<&'a mut dyn FnMut(&RenderableContent)>,
     drag_selection: bool,
     snapshot_only: bool,
     size: Vec2,
@@ -126,6 +128,8 @@ impl<'a> TerminalView<'a> {
             has_focus: false,
             focus_requested: false,
             native_image_paste: false,
+            native_image_ctrl_v: false,
+            image_paste_observer: None,
             drag_selection: false,
             snapshot_only: false,
             size: ui.available_size(),
@@ -164,6 +168,18 @@ impl<'a> TerminalView<'a> {
     #[inline]
     pub fn set_native_image_paste(mut self, enabled: bool) -> Self {
         self.native_image_paste = enabled;
+        self
+    }
+
+    /// Native shortcut for CLIs using Ctrl+V instead of Alt+V for image paste.
+    pub fn set_native_image_ctrl_v(mut self, enabled: bool) -> Self {
+        self.native_image_ctrl_v = enabled;
+        self
+    }
+
+    /// Observe a native image paste before forwarding it, without taking ownership of input.
+    pub fn observe_image_paste(mut self, observer: &'a mut dyn FnMut(&RenderableContent)) -> Self {
+        self.image_paste_observer = Some(observer);
         self
     }
 
@@ -257,7 +273,7 @@ impl<'a> TerminalView<'a> {
     }
 
     fn process_input(
-        self,
+        mut self,
         layout: &Response,
         state: &mut TerminalViewState,
         bar_rect: Rect,
@@ -328,6 +344,8 @@ impl<'a> TerminalView<'a> {
                     &self.bindings_layout,
                     modifiers,
                     self.native_image_paste,
+                    self.native_image_ctrl_v,
+                    &mut self.image_paste_observer,
                 )),
                 egui::Event::MouseWheel {
                     unit,
@@ -813,9 +831,16 @@ fn process_keyboard_event(
     bindings_layout: &BindingsLayout,
     modifiers: Modifiers,
     native_image_paste: bool,
+    native_image_ctrl_v: bool,
+    observer: &mut Option<&mut dyn FnMut(&RenderableContent)>,
 ) -> InputAction {
     match event {
-        egui::Event::Text(text) => process_text_event(&text, modifiers),
+        egui::Event::Text(text) => observe_native_image_key(
+            process_text_event(&text, modifiers),
+            native_image_paste,
+            observer,
+            backend.last_content(),
+        ),
         egui::Event::Paste(text) => {
             let bracketed = backend
                 .last_content()
@@ -827,6 +852,10 @@ fn process_keyboard_event(
                 None
             };
             let image = files.is_none() && native_image_paste && crate::paste::has_image();
+            notify_image_paste(observer, backend.last_content(), || image);
+            if image && native_image_ctrl_v {
+                return InputAction::BackendCall(BackendCommand::Write(vec![0x16]));
+            }
             InputAction::BackendCall(BackendCommand::Write(crate::paste::bytes(
                 &text,
                 bracketed,
@@ -856,9 +885,61 @@ fn process_keyboard_event(
             pressed,
             modifiers,
             ..
-        } => process_keyboard_key(backend, bindings_layout, key, modifiers, pressed),
+        } => observe_native_image_key(
+            process_keyboard_key(backend, bindings_layout, key, modifiers, pressed),
+            native_image_paste,
+            observer,
+            backend.last_content(),
+        ),
         _ => InputAction::Ignore,
     }
+}
+
+fn observe_native_image_key(
+    action: InputAction,
+    native_image_paste: bool,
+    observer: &mut Option<&mut dyn FnMut(&RenderableContent)>,
+    content: &RenderableContent,
+) -> InputAction {
+    if native_image_paste
+        && matches!(&action, InputAction::BackendCall(BackendCommand::Write(bytes)) if bytes == b"\x1bv")
+    {
+        notify_image_paste(observer, content, crate::paste::has_image);
+    }
+    action
+}
+
+fn notify_image_paste(
+    observer: &mut Option<&mut dyn FnMut(&RenderableContent)>,
+    content: &RenderableContent,
+    has_image: impl FnOnce() -> bool,
+) {
+    if let Some(observer) = observer.as_mut() {
+        if has_image() {
+            observer(content);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn preview_observer_is_opt_in_and_never_changes_native_input() {
+    let content = RenderableContent::default();
+    notify_image_paste(&mut None, &content, || {
+        panic!("disabled must not query image pixels or formats")
+    });
+    let mut count = 0;
+    let mut observe = |_: &RenderableContent| count += 1;
+    let observer: &mut dyn FnMut(&RenderableContent) = &mut observe;
+    let mut observer = Some(observer);
+    notify_image_paste(&mut observer, &content, || false);
+    notify_image_paste(&mut observer, &content, || true);
+    let key = InputAction::BackendCall(BackendCommand::Write(b"\x1bv".to_vec()));
+    let returned = observe_native_image_key(key, false, &mut observer, &content);
+    assert!(
+        matches!(returned, InputAction::BackendCall(BackendCommand::Write(bytes)) if bytes == b"\x1bv")
+    );
+    assert_eq!(count, 1);
 }
 
 fn process_text_event(text: &str, modifiers: Modifiers) -> InputAction {

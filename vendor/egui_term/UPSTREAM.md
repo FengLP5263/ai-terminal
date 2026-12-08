@@ -127,3 +127,7 @@ Unreleased scroll/input fix: generated terminal protocol replies, including stan
 Unreleased. Retain at most one bounded OSC 0/2 title for the identified Codex or Kimi Code invocation. Codex requires the conversation and project layout and deduplicates activity spinners. Kimi Code uses its conversation label with the CLI's 32 UTF-16-unit limit and drops generic startup titles. Only a matching root OSC 7501 identity can release it through the existing epoch-scoped wake. The host decides when to name a session.
 
 未发布。OSC 0/2 在识别 Codex 或 Kimi Code 调用后只保留一条有界标题。Codex 标题要求对话与项目格式，活动动画归一化后去重。Kimi Code 标题沿用 CLI 的 32 个 UTF-16 单元限制并丢弃通用启动标题。匹配根 OSC 7501 身份后沿用当前代次的状态唤醒通道交付。会话是否命名由宿主决定。
+
+Unreleased: optional host observer receives the pre-paste viewport when an image is routed, including native Alt+V. The per-CLI image route can explicitly select Ctrl+V (ZCode); ordinary text/file paste and shell behavior remain unchanged. The vendor reads no image pixels and adds no extra keystrokes.
+
+未发布：宿主注册可选回调时通知已路由的原生图片粘贴及直接 Alt+V，并提供现有粘贴前 viewport 快照。egui_term 不读取图像像素，不替换或新增输入字节；禁用时路径不变。

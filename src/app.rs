@@ -92,6 +92,7 @@ struct Session {
     project_panel: model::ProjectPanel,
     avatar: model::SessionAvatar,
     document_tabs: Option<ai_terminal::project_ui::DocumentTabs>,
+    pasted_images: ai_terminal::pasted_images::Previews,
     status: Status,
     backend: Option<TerminalBackend>,
     job: Option<crate::platform::ProcessJob>,
@@ -120,6 +121,7 @@ impl Session {
             project_panel: Default::default(),
             avatar: Default::default(),
             document_tabs: None,
+            pasted_images: Default::default(),
             status: Status::default(),
             backend: None,
             job: None,
@@ -247,6 +249,7 @@ impl Session {
         }
     }
     fn agent_ended(&mut self) {
+        self.pasted_images.clear();
         self.detected_agent = None;
         if let Some(backend) = &self.backend {
             backend.set_codex_notifications(self.spec.agent.is_shell());
@@ -284,6 +287,10 @@ impl Session {
             self.detected_agent = Some(agent);
             self.status = Status::default();
         }
+        // Native Working/Clear describe the Agent's status, not whether
+        // the user submitted this draft. Codex can report Working during
+        // cold startup with an accepted first attachment still in the input.
+        // Actual composer acknowledgement/removal owns preview lifetime.
         self.status.codex_program(event.state, viewing);
         self.last_event = Some(Instant::now());
     }
@@ -390,6 +397,11 @@ impl Session {
                 let keep_observer = native
                     && self.invocation.is_none()
                     && (self.detected_agent.is_none() || native_connected);
+                // A late start receipt for the same already-connected native
+                // invocation must not erase the first pasted draft.
+                if !native_connected {
+                    self.pasted_images.clear();
+                }
                 self.detected_agent = Some(agent);
                 if let Some(backend) = &self.backend {
                     if !keep_observer {
@@ -421,13 +433,28 @@ impl Session {
                 return true;
             }
         }
-        if matches!(self.display_agent(), Agent::QoderCn | Agent::Qoder) {
+        let previously_observed_conversation = self.status.last_event.is_some();
+        let accepted = if matches!(self.display_agent(), Agent::QoderCn | Agent::Qoder) {
             self.status.apply_qoder(event, viewing)
         } else {
             self.status.apply(event, viewing)
+        };
+        if accepted
+            && (event.name == "UserPromptSubmit"
+                || (event.name == "SessionStart"
+                    && (previously_observed_conversation
+                        || event.source.as_deref() == Some("clear"))
+                    && matches!(
+                        event.source.as_deref(),
+                        Some("resume" | "clear" | "fork" | "new")
+                    )))
+        {
+            self.pasted_images.clear();
         }
+        accepted
     }
     fn take_resources(&mut self) -> Option<SessionResources> {
+        self.pasted_images.clear();
         self.shells.clear();
         self.detected_agent = None;
         self.invocation = None;
@@ -1427,6 +1454,13 @@ impl App {
             }
         }
     }
+    fn clear_disabled_image_previews(&mut self) {
+        if !self.preferences.pasted_image_preview {
+            for session in &mut self.sessions {
+                session.pasted_images.clear();
+            }
+        }
+    }
     fn preferences_changed(&mut self, ctx: &egui::Context) {
         self.preferences_save_at = Some(Instant::now() + Duration::from_millis(400));
         ctx.request_repaint_after(Duration::from_millis(420));
@@ -1619,6 +1653,7 @@ impl App {
             .iter()
             .position(|s| Some(&s.spec.id) == self.active.as_ref());
         let mut fallback = None;
+        let mut captured_preview = false;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(12))
             .show(ui, |ui| {
@@ -1691,18 +1726,51 @@ impl App {
                         ui.hyperlink_to("Git for Windows", "https://gitforwindows.org/");
                     }
                 }
-                let coding_cli = !session.display_agent().is_shell();
+                let agent = session.display_agent();
+                let coding_cli = !agent.is_shell();
                 if let Some(backend) = &mut session.backend {
-                    let view = TerminalView::new(ui, backend)
+                    let previews_enabled = coding_cli && self.preferences.pasted_image_preview;
+                    let previews = &mut session.pasted_images;
+                    // Reserve the strip only when it contains images. The first paste
+                    // requests another frame; disabled mode retains identical geometry.
+                    let show_previews = previews_enabled && previews.has_visible()
+                        && ui.available_height() > ai_terminal::pasted_images::ROW_HEIGHT + 80.0;
+                    previews.set_layout_reserved(show_previews);
+                    let mut size = ui.available_size();
+                    if show_previews {
+                        size.y -= ai_terminal::pasted_images::ROW_HEIGHT;
+                    }
+                    let focus = focus && !(show_previews && previews.expanded());
+                    let mut observer = |content: &egui_term::RenderableContent| {
+                        captured_preview |= previews.capture(&ctx, agent, content);
+                    };
+                    let mut view = TerminalView::new(ui, backend)
                         .set_native_image_paste(coding_cli)
+                        .set_native_image_ctrl_v(agent == Agent::ZCode)
                         .set_drag_selection(coding_cli)
                         .set_theme(self.theme.clone())
                         .set_font(self.font.clone())
                         .set_snapshot_only(self.confirm_exit)
                         .set_focus(focus)
                         .request_focus(focus && std::mem::take(&mut self.terminal_focus_pending))
-                        .set_size(ui.available_size());
+                        .set_size(size);
+                    if previews_enabled {
+                        view = view.observe_image_paste(&mut observer);
+                    }
                     self.terminal_rect = Some(ui.add(view).rect);
+                    if previews_enabled && !self.confirm_exit {
+                        let was_expanded = previews.expanded();
+                        previews.reconcile(&ctx, agent, backend.last_content());
+                        if was_expanded && !previews.expanded() {
+                            self.terminal_focus_pending = true;
+                        }
+                    }
+                    if show_previews {
+                        previews.show(ui);
+                        if previews.show_expanded(&ctx) || !previews.has_visible() {
+                            self.terminal_focus_pending = true;
+                        }
+                    }
                 } else if session.error.is_none() {
                     ui.label(
                         RichText::new(
@@ -1712,6 +1780,24 @@ impl App {
                     );
                 }
             });
+        if captured_preview {
+            // Cap texture retention across all sessions without scanning on idle frames.
+            let mut count: usize = self
+                .sessions
+                .iter()
+                .map(|s| s.pasted_images.retained_count())
+                .sum();
+            for (index, session) in self.sessions.iter_mut().enumerate() {
+                if Some(index) == selected {
+                    continue;
+                }
+                while count > ai_terminal::pasted_images::MAX_TOTAL_PREVIEWS
+                    && session.pasted_images.evict_oldest()
+                {
+                    count -= 1;
+                }
+            }
+        }
         if let Some((index, shell)) = fallback {
             self.use_fallback_shell(index, shell, &ctx);
         }
@@ -1792,7 +1878,11 @@ impl App {
             }
         }
         let previous_font = self.preferences.terminal_font;
+        let previous_image_preview = self.preferences.pasted_image_preview;
         if ai_terminal::settings::show(ctx, &mut self.settings_open, &mut self.preferences) {
+            if previous_image_preview != self.preferences.pasted_image_preview {
+                self.clear_disabled_image_previews();
+            }
             i18n::apply(ctx, self.preferences.language);
             if previous_font != self.preferences.terminal_font {
                 let actual =
@@ -3730,6 +3820,90 @@ Send-State 'state=clear'; Wait-Step 5
             console_processes: None,
         }
     }
+    #[test]
+    fn pasted_preview_lifecycle_does_not_intercept_cli_input_or_mix_sessions() {
+        let root = tempfile::tempdir().unwrap();
+        let make = |agent| {
+            Session::new(SessionSpec {
+                id: "preview-fixture".into(),
+                name: "Preview".into(),
+                directory: root.path().into(),
+                agent,
+                agent_session_id: None,
+                color: None,
+            })
+        };
+        let ctx = egui::Context::default();
+        let image = || egui::ColorImage::filled([16, 16], egui::Color32::GREEN);
+        let mut qoder = make(Agent::QoderCn);
+        let mut codex = make(Agent::Codex);
+        qoder.pasted_images.push(&ctx, image());
+        codex.pasted_images.push(&ctx, image());
+        let mut prompt = shell_metadata("UserPromptSubmit", "fixture", "qodercn");
+        prompt.session_id = "conversation".into();
+        assert!(qoder.event(&prompt, false));
+        assert!(qoder.pasted_images.is_empty());
+        assert_eq!(codex.pasted_images.len(), 1);
+        codex.codex_program(egui_term::CodexProgramStatus::Idle, false);
+        assert_eq!(codex.pasted_images.len(), 1);
+        codex.codex_program(egui_term::CodexProgramStatus::Working, false);
+        assert_eq!(codex.pasted_images.len(), 1);
+        codex.pasted_images.clear();
+        codex.pasted_images.push(&ctx, image());
+        codex.codex_program(egui_term::CodexProgramStatus::Question, false);
+        codex.codex_program(egui_term::CodexProgramStatus::Working, false);
+        assert_eq!(codex.pasted_images.len(), 1);
+        codex.agent_ended();
+        assert!(codex.pasted_images.is_empty());
+    }
+
+    #[test]
+    fn first_image_survives_late_startup_status_but_not_genuine_conversation_switch() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let image = || egui::ColorImage::filled([8, 8], egui::Color32::GREEN);
+        let make = |agent| {
+            Session::new(SessionSpec {
+                id: "preview-fixture".into(),
+                name: "Preview".into(),
+                directory: root.path().into(),
+                agent,
+                agent_session_id: None,
+                color: None,
+            })
+        };
+        let mut legacy = make(Agent::Codex);
+        legacy.pasted_images.push(&ctx, image());
+        let mut start = shell_metadata("SessionStart", "fixture", "new");
+        start.session_id = "first".into();
+        assert!(legacy.event(&start, false));
+        assert_eq!(legacy.pasted_images.len(), 1);
+        start.session_id = "second".into();
+        assert!(legacy.event(&start, false));
+        assert!(legacy.pasted_images.is_empty());
+        let mut native = make(Agent::Codex);
+        native.pasted_images.push(&ctx, image());
+        native.codex_program(egui_term::CodexProgramStatus::Idle, false);
+        native.codex_program(egui_term::CodexProgramStatus::Clear, false);
+        assert_eq!(native.pasted_images.len(), 1);
+        native.codex_program(egui_term::CodexProgramStatus::Working, false);
+        assert_eq!(
+            native.pasted_images.len(),
+            1,
+            "startup Working is not a draft submission"
+        );
+        native.agent_ended();
+        assert!(native.pasted_images.is_empty());
+        let mut shell = make(Agent::Shell);
+        shell.codex_program(egui_term::CodexProgramStatus::Idle, false);
+        shell.pasted_images.push(&ctx, image());
+        assert!(shell.event(
+            &shell_metadata("ShellAgentStarted", "fixture", "codex"),
+            false
+        ));
+        assert_eq!(shell.pasted_images.len(), 1);
+    }
+
     #[test]
     fn shell_icons_follow_agent_lifecycles_without_guessing_execution_status() {
         let root = tempfile::tempdir().unwrap();

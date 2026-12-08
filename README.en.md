@@ -195,6 +195,8 @@ The app restores the session list and interface settings, not running processes 
 
 Use the mouse wheel for history. When a full-screen app takes over the wheel, use <kbd>Shift</kbd> + wheel for local history. When Codex, Claude Code, Qoder / Qoder CN, Kimi Code, ZCode or TRAE CLI is recognized, <kbd>Ctrl</kbd> + <kbd>V</kbd> or <kbd>Shift</kbd> + <kbd>Insert</kbd> passes a clipboard image to the CLI.
 
+Starting with 0.22.0, enable previews in Settings → Terminal → Pasted image previews (off by default). For recognizable CLI composers, thumbnails follow the native image placeholder order and disappear when the corresponding attachments are removed. Each session retains up to 32 previews. Scroll horizontally to see the rest of the strip and click a thumbnail to enlarge it. The CLI handles attachment editing. Composer adapters cover Codex, Claude Code, both Qoder editions, Kimi, ZCode and TRAE; display depends on actual native attachment acceptance and recognizable layout. [See a 14-attachment example](assets/readme/pasted-image-strip.png).
+
 ### Does the first run create a desktop shortcut?
 
 When launched for the first time with the default data directory, the app tries to create `ai-terminal.lnk` on the Desktop so it is easy to reopen. It attempts once and startup continues if creation fails. Runs using `--data-dir` with a non-default data directory, isolated smoke runs, or a failed workspace load never create it, and a shortcut deleted by the user is not recreated. The shortcut targets the current `ai-terminal.exe` with no arguments or credentials.

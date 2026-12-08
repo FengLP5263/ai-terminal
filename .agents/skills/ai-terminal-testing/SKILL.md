@@ -195,3 +195,11 @@ target/release/examples/qoder_cn_probe.exe output/<unique-qoder-scroll> qoder-sc
 cargo build --offline --locked --release --bins --example terminal_output_probe
 target/release/examples/terminal_output_probe.exe output/<unique-terminal-output>
 ```
+
+可选图片粘贴预览：cargo test --offline --locked --lib pasted_images 检查自身 DIB／PNG、限额、Qoder 稳定编号及中间删除与重排、Codex 重编号歧义、真实 ConPTY 合成输入区与历史隔离；cargo test --offline --locked -p egui_term --lib preview_observer 核对关闭回调不查询及原生字节不变。examples/pasted_images_probe.rs 只使用合成图片、自身 PowerShell PTY、自身 egui 点击，截图关闭、纯缩略图、放大与设置状态。实机在已信任 CLI 输入框依次粘贴三张固定样例，删除中间图并确认其对应预览消失、剩余顺序一致，清空输入确认预览消失；不自动改写剪贴板、发送提示或接受信任。
+
+Qoder 虚拟光标实机补查：仅在用户已信任的隔离样例目录设置 AI_TERMINAL_QODER_PROBE_DIR，再运行 cargo test --offline --locked --lib live_qoder_cn_composer_is_recognized_without_physical_caret -- --ignored --nocapture。仅新开自身 Qoder CN 进程，不发送任何输入、图片或模型请求，不自动通过信任；输出仅解析是否成功、光标形状、行号和标记数量。另用真实 ConPTY 的三分隔线／隐藏物理光标合成场景检验图片删除、非附件文本与重排序。
+
+真实图片链路验收（额外授权）：必须由用户先复制非敏感测试图并明确允许读取，且指定已信任的隔离样例目录。设置 AI_TERMINAL_QODER_PROBE_DIR 和 AI_TERMINAL_CLIPBOARD_TEST_CONSENT=1 后运行 cargo test --offline --locked --lib live_qoder_cn_native_image_paste_chain -- --ignored --nocapture。只在自身 Qoder CN ConPTY 与自身 egui 事件队列中真实粘贴三次、按原生编辑键删除中间图片并清空。检测剪贴板序列发生变化立即中止；不改写剪贴板、不发送 Enter／提示词、不确认信任、不保存图像或输入正文。记录编号、匹配纹理数量、延时和退出结果；此额外实机测试不纳入常规 CI。
+
+多 CLI 布局和快速粘贴探针（Windows）：设置 AI_TERMINAL_AGENT_PROBE 为 codex、claude、qoder、qodercn、kimi、zcode 或 trae；AI_TERMINAL_QODER_PROBE_DIR 指已信任隔离样例目录。cargo test --offline --locked --lib live_agent_image_layout -- --ignored --nocapture。默认仅检查真实编辑区结构；另有用户明确图片读取授权时设置 AI_TERMINAL_CLIPBOARD_TEST_CONSENT=1 验证短间隔连续四次原生粘贴，缩略图身份与输出编号一致。新 Codex 会话刚出现提示符时即粘贴第一张，核验完整输入框确认后显示、栏位首次出现只触发一次稳定重排，迟到启动通知及未提交的 Working 状态不丢图；冷启动未知布局跨 15 秒软超时且 45 秒硬限内出现原生标记应正确关联，确认未接受则释放旧槽；滚动历史立即隐藏，正常删除仍及时同步。剪贴板无图、登录、信任界面或不识别明确记录阻挡；不发送模型请求、不改剪贴板、不确认信任。仅输出结构和计数，不输出路径、正文或像素。指定 claude 并设置 AI_TERMINAL_CLAUDE_FIXTURE_PASTE=1 时，探针在自身进程中粘贴三张合成 PNG 的路径，依次核对原生删除后的 #1、#3 和单独 #3 的原始缩略图，无需剪贴板。

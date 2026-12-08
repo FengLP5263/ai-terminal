@@ -12,6 +12,7 @@ pub mod git_ui;
 pub mod launch;
 pub mod model;
 pub mod native_console;
+pub mod pasted_images;
 pub mod shell;
 pub mod shortcut;
 pub mod sidebar;

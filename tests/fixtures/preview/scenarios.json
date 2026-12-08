@@ -117,7 +117,7 @@
   {
     "id": "terminal",
     "title": "Shell、输入法、剪贴板、缩放、滚动、字体和终端输出",
-    "method": "本地样例 + Windows 实机或原生探针",
+    "method": "本地样例与 Windows 原生探针，含 14 张图片预览的横向滚动和 Claude 删除中间附件后的顺序核对",
     "paths": [
       "project/terminal/"
     ],
@@ -149,7 +149,10 @@
       "vendor/egui_term/src/paste.rs",
       "vendor/egui_term/src/theme.rs",
       "vendor/egui_term/src/view.rs",
-      "vendor/egui-winit/src/lib.rs"
+      "vendor/egui-winit/src/lib.rs",
+      "src/pasted_images.rs",
+      "examples/pasted_images_probe.rs",
+      "src/pasted_images/draft.rs"
     ]
   },
   {

@@ -4,6 +4,17 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.22.0] - 2026-12-08
+
+### Added
+
+- Enable attachment thumbnails in Settings → Terminal → Pasted image previews. The setting is off by default. Once the CLI accepts an image, its thumbnail appears in composer order. Click to enlarge it, or remove the attachment in the CLI to remove its thumbnail.
+- Each session retains up to 32 previews in memory. Scroll horizontally to browse longer lists.
+
+### Verification
+
+- Verified with Codex, Claude Code, Qoder, Qoder CN and ZCode. Adapters are included for Kimi Code and TRAE CLI. Signed-in verification for those two clients is still pending.
+
 ## [0.21.3] - 2026-12-07
 
 ### Fixed

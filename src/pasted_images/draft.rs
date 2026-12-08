@@ -1,0 +1,1024 @@
+//! Read-only presentation adapter for recognizable, currently visible CLI composers.
+//! No history scan, prompt retention, input injection or lifecycle inference.
+use egui_term::{
+    RenderCell, RenderableContent, TerminalColor, TerminalCursorShape, TerminalNamedColor,
+    WindowSize,
+};
+
+use crate::model::Agent;
+
+const MAX_ROWS: i32 = 32;
+pub(super) const MAX_MARKERS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Marker {
+    pub id: u64,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Draft {
+    pub markers: Vec<Marker>,
+    pub cursor: usize,
+    pub width: usize,
+    pub selected: Option<u64>,
+}
+
+impl Draft {
+    pub fn ids(&self) -> Vec<u64> {
+        self.markers.iter().map(|m| m.id).collect()
+    }
+
+    /// Claude and Qoder preserve attachment IDs after deletion. Codex compacts them.
+    pub fn stable_ids(agent: Agent) -> bool {
+        matches!(agent, Agent::Claude | Agent::Qoder | Agent::QoderCn)
+    }
+
+    /// Only on the first explicit image paste while a new Codex viewport is
+    /// still drawing its editor/footer. No existing attachments may be visible,
+    /// and no scrollback may exist. Do not display anything until the complete
+    /// native composer confirms exactly the newly pasted label(s).
+    pub fn startup_baseline(agent: Agent, content: &RenderableContent) -> Option<Self> {
+        if !Self::fresh_viewport_without_markers(agent, content) {
+            return None;
+        }
+        let size: WindowSize = content.terminal_size.into();
+        let width = usize::from(size.num_cols);
+        let last = content.cells.last()?.point.line.0;
+        let candidate = content
+            .cells
+            .chunk_by(|a, b| a.point.line == b.point.line)
+            .any(|row| row[0].point.line.0 >= last - MAX_ROWS && prompt(row, agent));
+        candidate.then_some(Self {
+            markers: vec![],
+            cursor: usize::MAX,
+            width,
+            selected: None,
+        })
+    }
+
+    pub fn fresh_viewport_without_markers(agent: Agent, content: &RenderableContent) -> bool {
+        if agent != Agent::Codex
+            || content.display_offset != 0
+            || content.history_size != 0
+            || content.cells.is_empty()
+            || content.cells.len() > 131_072
+        {
+            return false;
+        }
+        let size: WindowSize = content.terminal_size.into();
+        let width = usize::from(size.num_cols);
+        if !(12..=4096).contains(&width) {
+            return false;
+        }
+        let mut markers = Vec::new();
+        for row in content.cells.chunk_by(|a, b| a.point.line == b.point.line) {
+            if parse_markers(row, 0, &mut markers).is_none()
+                || !markers.is_empty()
+                || row_contains(row, "[Image #")
+                || row_contains(row, "[image:")
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn read(agent: Agent, content: &RenderableContent) -> Option<Self> {
+        if agent.is_shell() || content.display_offset != 0 {
+            return None;
+        }
+        let size: WindowSize = content.terminal_size.into();
+        let width = usize::from(size.num_cols);
+        if !(12..=4096).contains(&width) {
+            return None;
+        }
+        // Ink-based Qoder draws its own caret in the editor; the actual VT
+        // cursor can be hidden or parked on the footer. Its fenced trailing
+        // composer is recognizable independently of the physical cursor.
+        if matches!(agent, Agent::Qoder | Agent::QoderCn)
+            && let Some(draft) = qoder_composer(content, width)
+        {
+            return Some(draft);
+        }
+        let cursor = content.cursor_point;
+        let hidden = content.cursor_shape == TerminalCursorShape::Hidden;
+        // Claude Code's Ink composer can hide/park the VT caret away from
+        // the editor. Inspect the trailing fenced composer in that case.
+        let reference_line = if agent == Agent::Claude && hidden {
+            content
+                .cells
+                .iter()
+                .rev()
+                .find(|c| !c.cell.c.is_whitespace())?
+                .point
+                .line
+                .0
+        } else {
+            cursor.line.0
+        };
+        if reference_line < 0 {
+            return None;
+        }
+        let first = (reference_line - MAX_ROWS - 1).max(0);
+        let last = reference_line + MAX_ROWS + 1;
+        let begin = content.cells.partition_point(|c| c.point.line.0 < first);
+        let end = content.cells.partition_point(|c| c.point.line.0 <= last);
+        let rows: Vec<_> = content.cells[begin..end]
+            .chunk_by(|a, b| a.point.line == b.point.line)
+            .collect();
+        let cursor_row = rows
+            .iter()
+            .position(|row| row[0].point.line == cursor.line)
+            .unwrap_or(usize::MAX);
+        if matches!(
+            agent,
+            Agent::Claude | Agent::Kimi | Agent::ZCode | Agent::Trae
+        ) && let Some(draft) =
+            fenced_composer(agent, &rows, width, cursor_row, cursor.column.0, hidden)
+        {
+            return Some(draft);
+        }
+        if hidden || cursor_row == usize::MAX {
+            return None;
+        }
+        let start = (0..=cursor_row)
+            .rev()
+            .take(MAX_ROWS as usize)
+            .find(|&i| prompt(rows[i], agent))?;
+        // Qoder / Claude-style horizontal rules delimit the whole editable region.
+        // Codex's shaded composer instead has a distinct continuous background.
+        let fenced = start > 0 && border(rows[start - 1], width);
+        let end = if fenced {
+            (cursor_row + 1..rows.len())
+                .take(MAX_ROWS as usize)
+                .find(|&i| border(rows[i], width))?
+        } else if agent == Agent::Codex {
+            let bg = rows[start].first()?.cell.bg;
+            if bg == TerminalColor::Named(TerminalNamedColor::Background) {
+                // Some Codex terminal themes render the entire composer without
+                // a background override. Require the live caret and the trailing
+                // model/shortcut status separated by a blank line.
+                return codex_plain_composer(&rows, width, start, cursor_row, cursor.column.0);
+            }
+            // Codex 0.173 renders the active composer as a padded shaded
+            // rectangle: the prompt lives one row below its top.  Earlier
+            // versions/themes start the shading at the prompt itself. Accept
+            // bounded blank padding, but never a preceding shaded text row
+            // (which could be a historical user message).
+            let mut top = start;
+            while top > 0 && rows[top - 1].first()?.cell.bg == bg {
+                if !row_blank(rows[top - 1]) || start - top >= 3 {
+                    return None;
+                }
+                top -= 1;
+            }
+            let after = (start + 1..rows.len())
+                .take(MAX_ROWS as usize)
+                .find(|&i| rows[i].first().is_none_or(|c| c.cell.bg != bg))?;
+            if after <= cursor_row {
+                return None;
+            }
+            after
+        } else {
+            return None;
+        };
+        if end <= cursor_row || end - start > MAX_ROWS as usize {
+            return None;
+        }
+        // A second prompt inside a fenced region would mean we don't have a unique composer.
+        if (start + 1..end).any(|i| prompt(rows[i], agent)) {
+            return None;
+        }
+        read_region(
+            &rows[start..end],
+            width,
+            (cursor_row - start) * width + cursor.column.0,
+        )
+    }
+}
+
+fn row_blank(row: &[RenderCell]) -> bool {
+    row.iter().all(|cell| cell.cell.c.is_whitespace())
+}
+
+fn trailing_status(rows: &[&[RenderCell]], words: &[&str]) -> bool {
+    rows.iter()
+        .any(|row| words.iter().any(|word| row_contains(row, word)))
+}
+
+fn codex_plain_composer(
+    rows: &[&[RenderCell]],
+    width: usize,
+    start: usize,
+    cursor_row: usize,
+    col: usize,
+) -> Option<Draft> {
+    let end = (cursor_row + 1..rows.len()).find(|&i| row_blank(rows[i]))?;
+    let last = rows.iter().rposition(|row| !row_blank(row))?;
+    if last <= end
+        || last - end > 4
+        || end - start > MAX_ROWS as usize
+        || !trailing_status(
+            &rows[end + 1..=last],
+            &[
+                "GPT-",
+                "gpt-",
+                "for shortcuts",
+                "for agents",
+                "context",
+                "permissions",
+                "Permissions",
+            ],
+        )
+    {
+        return None;
+    }
+    if (start + 1..end).any(|i| prompt(rows[i], Agent::Codex)) {
+        return None;
+    }
+    read_region(&rows[start..end], width, (cursor_row - start) * width + col)
+}
+
+fn fenced_composer(
+    agent: Agent,
+    rows: &[&[RenderCell]],
+    width: usize,
+    caret: usize,
+    col: usize,
+    hidden: bool,
+) -> Option<Draft> {
+    let footer_words: &[&str] = match agent {
+        Agent::Claude => &[
+            "shortcuts",
+            "bypass permissions",
+            "accept edits",
+            "Shift+Tab",
+            "shift+tab",
+            "esc to interrupt",
+        ],
+        Agent::Kimi => &["context", "ctx", "model", "Model", "mode", "Ctrl", "ctrl"],
+        Agent::ZCode => &["ctx", "model", "Model"],
+        Agent::Trae => &["TRAE", "shortcuts", "Ctrl", "Tab", "model", "Model"],
+        _ => return None,
+    };
+    let last = rows.iter().rposition(|row| !row_blank(row))?;
+    let bottom = (0..last).rev().take(4).find(|&i| border(rows[i], width))?;
+    let top = (0..bottom)
+        .rev()
+        .take(MAX_ROWS as usize + 1)
+        .find(|&i| border(rows[i], width))?;
+    if agent == Agent::ZCode {
+        // ZCode renders pending attachments on a separate row above the top
+        // editor rule; it can also move focus there for native deletion.
+        // Attachment-selection mode inserts one native keyboard-help row
+        // between the Images row and the editor's top border.
+        let mut attachment_end = top;
+        if top >= 2 && !attachment_row(rows[top - 1]) && attachment_row(rows[top - 2]) {
+            attachment_end -= 1;
+        }
+        let mut attachment_start = attachment_end;
+        while attachment_start > 0 && attachment_row(rows[attachment_start - 1]) {
+            attachment_start -= 1;
+        }
+        let mut region = rows[attachment_start..attachment_end].to_vec();
+        region.extend_from_slice(&rows[top + 1..bottom]);
+        // Native ZCode renders an explicit › directly before the selected
+        // attachment; in selection mode its physical caret is hidden on the footer.
+        let mut selected = Vec::new();
+        for (i, row) in rows[attachment_start..attachment_end].iter().enumerate() {
+            let mut markers = Vec::new();
+            parse_markers(row, i * width, &mut markers)?;
+            for m in markers {
+                let col = m.start - i * width;
+                if row
+                    .iter()
+                    .find(|c| c.point.column.0 + 2 == col)
+                    .is_some_and(|c| c.cell.c == '›')
+                {
+                    selected.push(m);
+                }
+            }
+        }
+        if selected.len() > 1
+            || (attachment_end != top && selected.is_empty())
+            || (selected.is_empty() && !trailing_status(&rows[bottom + 1..=last], footer_words))
+        {
+            return None;
+        }
+        let relative = if let Some(m) = selected.first() {
+            m.start
+        } else if (attachment_start..attachment_end).contains(&caret) {
+            (caret - attachment_start) * width + col
+        } else if (top + 1..bottom).contains(&caret) {
+            (caret - top - 1 + attachment_end - attachment_start) * width + col
+        } else {
+            return None;
+        };
+        let mut draft = read_region(&region, width, relative)?;
+        draft.selected = selected.first().map(|m| m.id);
+        return Some(draft);
+    }
+    let in_editor = (top + 1..bottom).contains(&caret);
+    if !(in_editor || agent == Agent::Claude && hidden) {
+        return None;
+    }
+    let start = top + 1;
+    if bottom - start > MAX_ROWS as usize
+        || bottom == last
+        || last - bottom > 4
+        || !trailing_status(&rows[bottom + 1..=last], footer_words)
+    {
+        return None;
+    }
+    if !prompt(rows[start], agent) && !matches!(agent, Agent::ZCode | Agent::Kimi) {
+        return None;
+    }
+    // The input panel must be the trailing fenced editor, not a historical
+    // attachment or a trust/permission menu.
+    if (start + 1..bottom).any(|i| prompt(rows[i], agent)) {
+        return None;
+    }
+    // A parked hidden caret provides no deletion-position evidence.
+    let relative = if in_editor {
+        (caret - start) * width + col
+    } else {
+        usize::MAX
+    };
+    read_region(&rows[start..bottom], width, relative)
+}
+
+fn attachment_row(row: &[RenderCell]) -> bool {
+    let mut markers = Vec::new();
+    if parse_markers(row, 0, &mut markers).is_none() || markers.is_empty() {
+        return false;
+    }
+    // The real ZCode attachment row includes an "Images" heading. Only
+    // recognize the dedicated adjacent row, never an arbitrary history line.
+    let first = markers[0].start;
+    let heading: String = row
+        .iter()
+        .filter(|c| c.point.column.0 < first)
+        .map(|c| c.cell.c)
+        .collect();
+    let heading = heading.trim();
+    // Real ZCode uses its own label and selection hints/separators. Accept the
+    // exact heading with punctuation, regardless of decoration after labels.
+    if [
+        "Images",
+        "images",
+        "Attachments",
+        "attachments",
+        "Pending images",
+        "图片",
+        "附件",
+    ]
+    .iter()
+    .any(|word| {
+        heading
+            .strip_prefix(word)
+            .is_some_and(|tail| tail.chars().all(|ch| !ch.is_alphanumeric()))
+    }) {
+        return true;
+    }
+    if !heading.is_empty() {
+        return false;
+    }
+    row.iter()
+        .filter(|c| c.point.column.0 >= first)
+        .all(|cell| {
+            cell.cell.c.is_whitespace()
+                || "·•⋅│|,;".contains(cell.cell.c)
+                || markers
+                    .iter()
+                    .any(|m| (m.start..m.end).contains(&cell.point.column.0))
+        })
+}
+
+/// Recognize a numbered label that exactly spans two adjacent terminal rows.
+/// Only inspect the label-sized suffix and prefix inside the recognized composer.
+fn wrapped_number(
+    row: &[RenderCell],
+    next: &[RenderCell],
+    width: usize,
+) -> Option<(usize, Marker)> {
+    if row.last()?.point.column.0 + 1 != width
+        || next.first()?.point.column.0 != 0
+        || row.last()?.point.line.0 + 1 != next.first()?.point.line.0
+    {
+        return None;
+    }
+    // "[Image #" + up to 19 decimal digits + "]".
+    let suffix = &row[row.len().saturating_sub(27)..];
+    let at = suffix.iter().rposition(|cell| cell.cell.c == '[')?;
+    let tail = &suffix[at..];
+    if tail.iter().any(|cell| cell.cell.c == ']') {
+        return None;
+    }
+    let end = next
+        .iter()
+        .take(28 - tail.len())
+        .position(|cell| cell.cell.c == ']')?;
+    let label: String = tail
+        .iter()
+        .chain(&next[..=end])
+        .map(|cell| cell.cell.c)
+        .collect();
+    let digits = label.strip_prefix("[Image #")?.strip_suffix(']')?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let id: u64 = digits.parse().ok()?;
+    (id < 1u64 << 63).then(|| {
+        (
+            row.len() - tail.len(),
+            Marker {
+                id,
+                start: tail[0].point.column.0,
+                end: width + next[end].point.column.0 + 1,
+            },
+        )
+    })
+}
+
+fn read_region(rows: &[&[RenderCell]], width: usize, cursor: usize) -> Option<Draft> {
+    let mut markers = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        if let Some((split, mut marker)) = rows
+            .get(i + 1)
+            .and_then(|next| wrapped_number(row, next, width))
+        {
+            parse_markers(&row[..split], i * width, &mut markers)?;
+            marker.start += i * width;
+            marker.end += i * width;
+            markers.push(marker);
+        } else {
+            parse_markers(row, i * width, &mut markers)?;
+        }
+        if markers.len() > MAX_MARKERS {
+            return None;
+        }
+    }
+    if markers
+        .iter()
+        .enumerate()
+        .any(|(i, m)| markers[..i].iter().any(|old| old.id == m.id))
+    {
+        return None;
+    }
+    Some(Draft {
+        markers,
+        cursor,
+        width,
+        selected: None,
+    })
+}
+
+fn row_contains(row: &[RenderCell], needle: &str) -> bool {
+    let chars: Vec<_> = needle.chars().collect();
+    row.windows(chars.len())
+        .any(|span| span.iter().zip(&chars).all(|(c, &ch)| c.cell.c == ch))
+}
+
+fn qoder_composer(content: &RenderableContent, width: usize) -> Option<Draft> {
+    // The current Qoder composer is at the end of the rendered content
+    // (which can be well above the bottom of the viewport). A scrolled
+    // history snapshot was already rejected by Draft::read.
+    let last = content
+        .cells
+        .iter()
+        .rev()
+        .find(|c| c.cell.c != ' ')?
+        .point
+        .line
+        .0;
+    if last < 4 {
+        return None;
+    }
+    let first = (last - MAX_ROWS - 6).max(0);
+    let begin = content.cells.partition_point(|c| c.point.line.0 < first);
+    let end = content.cells.partition_point(|c| c.point.line.0 <= last);
+    let rows: Vec<_> = content.cells[begin..end]
+        .chunk_by(|a, b| a.point.line == b.point.line)
+        .collect();
+    // Allow a wrapped footer (up to three rows), but require the final
+    // three-rule structure of the action header, editable prompt and footer.
+    let mut found = None;
+    for bottom in (0..rows.len().saturating_sub(1)).rev().take(3) {
+        if !border(rows[bottom], width) || bottom < 4 {
+            continue;
+        }
+        for start in (3..bottom).rev().take(MAX_ROWS as usize) {
+            if !prompt(rows[start], Agent::Qoder)
+                || !border(rows[start - 1], width)
+                || !border(rows[start - 3], width)
+            {
+                continue;
+            }
+            let header = rows[start - 2];
+            if !["Shift+Tab", "MCP", "skills", "技能"]
+                .iter()
+                .any(|s| row_contains(header, s))
+            {
+                continue;
+            }
+            // Don't allow a historical prompt or an intervening fence to
+            // be interpreted as the editor hidden by a modal panel.
+            if (start + 1..bottom).any(|i| border(rows[i], width) || prompt(rows[i], Agent::Qoder))
+            {
+                continue;
+            }
+            let cursor = content.cursor_point;
+            let cursor_row = cursor.line.0 - rows[start][0].point.line.0;
+            let relative = if cursor_row >= 0 && (cursor_row as usize) < bottom - start {
+                cursor_row as usize * width + cursor.column.0
+            } else {
+                0
+            };
+            let draft = read_region(&rows[start..bottom], width, relative)?;
+            if found.is_some() {
+                return None;
+            }
+            found = Some(draft);
+        }
+    }
+    found
+}
+
+fn prompt(row: &[RenderCell], agent: Agent) -> bool {
+    let Some((i, cell)) = row
+        .iter()
+        .take(5)
+        .enumerate()
+        .find(|(_, c)| !c.cell.c.is_whitespace())
+    else {
+        return false;
+    };
+    let glyph = cell.cell.c;
+    let valid = match agent {
+        Agent::Qoder | Agent::QoderCn => glyph == '>',
+        Agent::Codex => matches!(glyph, '›' | '❯'),
+        _ => matches!(glyph, '>' | '❯' | '›'),
+    };
+    valid && row.get(i + 1).is_some_and(|c| c.cell.c.is_whitespace())
+}
+
+fn border(row: &[RenderCell], width: usize) -> bool {
+    let mut horizontal = 0;
+    for cell in row {
+        match cell.cell.c {
+            '─' | '━' | '═' | '-' => horizontal += 1,
+            ch if ch.is_whitespace() => {}
+            _ => return false,
+        }
+    }
+    horizontal >= (width / 2).max(8)
+}
+
+fn parse_markers(row: &[RenderCell], origin: usize, result: &mut Vec<Marker>) -> Option<()> {
+    use std::hash::{Hash, Hasher};
+    let prefix: &[u8] = b"[Image #";
+    let named = b"[image:";
+    let matches = |at: usize, prefix: &[u8]| {
+        row.get(at..at + prefix.len()).is_some_and(|span| {
+            span.iter()
+                .zip(prefix)
+                .all(|(c, b)| c.cell.c == char::from(*b))
+        })
+    };
+    let mut i = 0;
+    while i + named.len() <= row.len() {
+        if matches(i, named) {
+            let j = (i + named.len()..row.len().min(i + 512)).find(|&j| row[j].cell.c == ']');
+            if let Some(j) = j {
+                if j == i + named.len() {
+                    i += 1;
+                    continue;
+                }
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                for cell in &row[i + named.len()..j] {
+                    cell.cell.c.hash(&mut hash);
+                }
+                result.push(Marker {
+                    id: hash.finish() | (1u64 << 63),
+                    start: origin + row[i].point.column.0,
+                    end: origin + row[j].point.column.0 + 1,
+                });
+                i = j + 1;
+                continue;
+            }
+            return None;
+        }
+        if i + prefix.len() > row.len() {
+            break;
+        }
+        // Qoder actually emits default foreground in some VT configurations.
+        // Color is not an attachment identity. The recognized composer and the
+        // pre-paste baseline isolate known images from ordinary text.
+        if !row[i..i + prefix.len()]
+            .iter()
+            .zip(prefix)
+            .all(|(c, b)| c.cell.c == char::from(*b))
+        {
+            i += 1;
+            continue;
+        }
+        let mut j = i + prefix.len();
+        let mut id = 0u64;
+        let mut digits = 0;
+        while let Some(cell) = row.get(j) {
+            let Some(digit) = cell.cell.c.to_digit(10) else {
+                break;
+            };
+            id = id.checked_mul(10)?.checked_add(u64::from(digit))?;
+            digits += 1;
+            j += 1;
+        }
+        if digits == 0 || row.get(j).is_none_or(|c| c.cell.c != ']') {
+            // The CLI permits editing inside an image label. An incomplete
+            // label in the middle of a row must not hide all other attachments.
+            // At a row boundary it could still be a wrapped native label.
+            if j == row.len() {
+                return None;
+            }
+            i += 1;
+            continue;
+        }
+        if id >= 1u64 << 63 {
+            return None;
+        }
+        result.push(Marker {
+            id,
+            start: origin + row[i].point.column.0,
+            end: origin + row[j].point.column.0 + 1,
+        });
+        i = j + 1;
+    }
+    let max = prefix.len().min(row.len());
+    for len in 2..max {
+        let tail = &row[row.len() - len..];
+        if tail
+            .iter()
+            .zip(prefix)
+            .all(|(c, b)| c.cell.c == char::from(*b))
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+/// Determine how old identities map to compacted labels after a deletion.
+/// Ambiguous edits (including a renumber with no caret evidence) never guess.
+pub(super) fn compact_removal(before: &Draft, after: &Draft) -> Option<Vec<(u64, u64)>> {
+    if after.markers.is_empty() {
+        return Some(vec![]);
+    }
+    let removed = before.markers.len().checked_sub(after.markers.len())?;
+    if removed == 0 {
+        return None;
+    }
+    let new_ids = after.ids();
+    let mut candidates = Vec::new();
+    // Contiguous removals in the rendered draft cover backspace, delete, and a selected range.
+    for start in 0..=before.markers.len() - removed {
+        let range = start..start + removed;
+        let deleted: Vec<_> = before.markers[range.clone()].iter().map(|m| m.id).collect();
+        let mapping: Vec<_> = before
+            .markers
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !range.contains(i))
+            .map(|(_, m)| {
+                (
+                    m.id,
+                    m.id.saturating_sub(deleted.iter().filter(|&&id| id < m.id).count() as u64),
+                )
+            })
+            .collect();
+        if mapping
+            .iter()
+            .map(|(_, id)| *id)
+            .eq(new_ids.iter().copied())
+        {
+            let first = before.markers[start];
+            let last = before.markers[start + removed - 1];
+            let caret = (removed == 1 && before.selected == Some(first.id))
+                || (before.width == after.width
+                    && before.cursor >= first.start
+                    && before.cursor <= last.end
+                    && after.cursor == first.start);
+            candidates.push((mapping, caret));
+        }
+    }
+    if candidates.len() == 1 {
+        return candidates.pop().map(|(mapping, _)| mapping);
+    }
+    let mut matching = candidates.into_iter().filter(|(_, caret)| *caret);
+    let (mapping, _) = matching.next()?;
+    matching.next().is_none().then_some(mapping)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid(lines: &[&str], caret: (i32, usize), hidden: bool) -> RenderableContent {
+        let mut content = RenderableContent::default();
+        content.cursor_point.line.0 = caret.0;
+        content.cursor_point.column.0 = caret.1;
+        content.cursor_shape = if hidden {
+            TerminalCursorShape::Hidden
+        } else {
+            TerminalCursorShape::Block
+        };
+        for (row, text) in lines.iter().enumerate() {
+            for (column, ch) in text
+                .chars()
+                .chain(std::iter::repeat(' '))
+                .take(80)
+                .enumerate()
+            {
+                let mut point = content.cursor_point;
+                point.line.0 = row as i32;
+                point.column.0 = column;
+                let mut cell = RenderCell {
+                    point,
+                    cell: Default::default(),
+                };
+                cell.cell.c = ch;
+                content.cells.push(cell);
+            }
+        }
+        content
+    }
+
+    #[test]
+    fn actual_plain_codex_and_zcode_layouts_isolate_current_attachments() {
+        let rule =
+            "────────────────────────────────────────────────────────────────────────────────";
+        let codex = grid(
+            &[
+                "› [Image #99] history",
+                "",
+                "› [Image #1][Image #2]",
+                "",
+                "gpt-5 · for shortcuts",
+            ],
+            (2, 23),
+            false,
+        );
+        assert_eq!(Draft::read(Agent::Codex, &codex).unwrap().ids(), [1, 2]);
+        let zcode = grid(
+            &[
+                "[Image #99] history",
+                "Images • [Image #1] • [Image #2] • [Image #3]",
+                rule,
+                "",
+                rule,
+                "model: fixture · ctx 0%",
+            ],
+            (3, 1),
+            false,
+        );
+        assert_eq!(Draft::read(Agent::ZCode, &zcode).unwrap().ids(), [1, 2, 3]);
+        let focused = grid(
+            &[
+                "[Image #99] history",
+                "Images • [Image #1] • [Image #2] • [Image #3]",
+                rule,
+                "",
+                rule,
+                "model: fixture · ctx 0%",
+            ],
+            (1, 22),
+            false,
+        );
+        assert_eq!(
+            Draft::read(Agent::ZCode, &focused).unwrap().ids(),
+            [1, 2, 3]
+        );
+        let claude = grid(
+            &[
+                "history [Image #99]",
+                rule,
+                "❯ [Image #1] [Image #2]",
+                rule,
+                "? for shortcuts",
+            ],
+            (2, 24),
+            true,
+        );
+        assert_eq!(Draft::read(Agent::Claude, &claude).unwrap().ids(), [1, 2]);
+        let trae = grid(
+            &[
+                "history [Image #99]",
+                rule,
+                "❯ [Image #1] [Image #2]",
+                rule,
+                "TRAE · Ctrl shortcuts",
+            ],
+            (2, 24),
+            false,
+        );
+        assert_eq!(Draft::read(Agent::Trae, &trae).unwrap().ids(), [1, 2]);
+        let kimi = grid(
+            &[
+                "history [image:old.png,80x80]",
+                rule,
+                "❯ [image:a.png,8x8][image:b.png,8x8]",
+                rule,
+                "context · model fixture",
+            ],
+            (2, 36),
+            true,
+        );
+        let labels = Draft::read(Agent::Kimi, &kimi).unwrap().ids();
+        assert_eq!(labels.len(), 2);
+        assert_ne!(labels[0], labels[1]);
+        assert!(labels.iter().all(|id| *id >= 1u64 << 63));
+        let deleted = grid(
+            &[rule, "❯ [image:b.png,8x8]", rule, "context · model fixture"],
+            (1, 2),
+            true,
+        );
+        assert_eq!(
+            Draft::read(Agent::Kimi, &deleted).unwrap().ids(),
+            [labels[1]]
+        );
+        let trust = grid(
+            &[rule, "Trust this directory?", "❯ Trust and continue", rule],
+            (2, 2),
+            true,
+        );
+        assert!(Draft::read(Agent::Kimi, &trust).is_none());
+        assert!(Draft::read(Agent::Claude, &trust).is_none());
+    }
+
+    fn draft(ids: &[u64], cursor: usize) -> Draft {
+        Draft {
+            markers: ids
+                .iter()
+                .enumerate()
+                .map(|(i, id)| Marker {
+                    id: *id,
+                    start: 2 + i * 12,
+                    end: 12 + i * 12,
+                })
+                .collect(),
+            cursor,
+            width: 80,
+            selected: None,
+        }
+    }
+
+    #[test]
+    fn codex_startup_baseline_is_only_for_unambiguous_fresh_visible_drafts() {
+        let mut partial = grid(&["OpenAI Codex", "", "› Ask Codex"], (2, 2), false);
+        assert!(Draft::read(Agent::Codex, &partial).is_none());
+        assert!(
+            Draft::startup_baseline(Agent::Codex, &partial)
+                .unwrap()
+                .ids()
+                .is_empty()
+        );
+        partial.history_size = 1;
+        assert!(Draft::startup_baseline(Agent::Codex, &partial).is_none());
+        partial.history_size = 0;
+        partial.display_offset = 1;
+        assert!(Draft::startup_baseline(Agent::Codex, &partial).is_none());
+        let old = grid(&["[Image #99]", "› Ask Codex"], (1, 2), false);
+        assert!(Draft::startup_baseline(Agent::Codex, &old).is_none());
+        let pending = grid(&["OpenAI Codex", "› [Image #1"], (1, 11), false);
+        assert!(Draft::startup_baseline(Agent::Codex, &pending).is_none());
+        let no_prompt = grid(&["OpenAI Codex", "Loading"], (1, 2), false);
+        assert!(Draft::startup_baseline(Agent::Codex, &no_prompt).is_none());
+    }
+
+    #[test]
+    fn claude_native_nbsp_prompt_and_hidden_footer_caret() {
+        let rule =
+            "────────────────────────────────────────────────────────────────────────────────";
+        let input = grid(
+            &[
+                "Claude Code · history [Image #99]",
+                "",
+                rule,
+                "❯\u{a0}[Image #1] [Image #2]",
+                rule,
+                "shift+tab to cycle permissions",
+            ],
+            (5, 10),
+            true,
+        );
+        assert_eq!(Draft::read(Agent::Claude, &input).unwrap().ids(), [1, 2]);
+        let empty = grid(
+            &[
+                "history [Image #99]",
+                rule,
+                "❯\u{a0}",
+                rule,
+                "shift+tab to cycle permissions",
+            ],
+            (4, 9),
+            true,
+        );
+        assert!(Draft::read(Agent::Claude, &empty).unwrap().ids().is_empty());
+        let modal = grid(
+            &[rule, "❯\u{a0}Trust project?", rule, "Enter to confirm"],
+            (3, 1),
+            true,
+        );
+        assert!(Draft::read(Agent::Claude, &modal).is_none());
+    }
+
+    #[test]
+    fn codex_padded_shaded_composer_matches_native_0173_layout() {
+        // The user's native 0.173 screenshot: blank shaded top, prompt,
+        // blank shaded bottom, then the model and warning status lines.
+        let bg = TerminalColor::Indexed(236);
+        let mut content = grid(
+            &[
+                "history [Image #99]",
+                "",
+                "",
+                "› [Image #1]",
+                "",
+                "GPT-6.2-Astra xhigh",
+                "1 warning · f2 to view",
+            ],
+            (3, 12),
+            false,
+        );
+        for cell in &mut content.cells {
+            if (2..=4).contains(&cell.point.line.0) {
+                cell.cell.bg = bg;
+            }
+        }
+        assert_eq!(Draft::read(Agent::Codex, &content).unwrap().ids(), [1]);
+        for cell in &mut content.cells {
+            if cell.point.line.0 == 2 && cell.point.column.0 == 0 {
+                cell.cell.c = 'x';
+            }
+        }
+        assert!(
+            Draft::read(Agent::Codex, &content).is_none(),
+            "do not include shaded historical text above the prompt"
+        );
+    }
+
+    #[test]
+    fn zcode_selected_attachment_with_keyboard_help_and_hidden_caret() {
+        let rule =
+            "────────────────────────────────────────────────────────────────────────────────";
+        let before = grid(
+            &[
+                "Images · [Image #1] › [Image #2] · [Image #3] · [Image #4]",
+                "Left Right · Backspace removes",
+                rule,
+                "",
+                rule,
+                "model: fixture · ctx 0%",
+            ],
+            (5, 20),
+            true,
+        );
+        let after = grid(
+            &[
+                "Images · [Image #1] › [Image #2] · [Image #3]",
+                "Left Right · Backspace removes",
+                rule,
+                "",
+                rule,
+                "model: fixture · ctx 0%",
+            ],
+            (5, 20),
+            true,
+        );
+        let before = Draft::read(Agent::ZCode, &before).unwrap();
+        let after = Draft::read(Agent::ZCode, &after).unwrap();
+        assert_eq!(before.selected, Some(2));
+        assert_eq!(
+            compact_removal(&before, &after),
+            Some(vec![(1, 1), (3, 2), (4, 3)])
+        );
+    }
+
+    #[test]
+    fn compacted_middle_deletion_uses_caret_not_reused_number() {
+        let before = draft(&[1, 2, 3], 24);
+        let after = draft(&[1, 2], 14);
+        assert_eq!(compact_removal(&before, &after), Some(vec![(1, 1), (3, 2)]));
+        let before = draft(&[1, 2, 3], 50);
+        assert!(compact_removal(&before, &after).is_none());
+        assert_eq!(compact_removal(&before, &draft(&[], 2)), Some(vec![]));
+    }
+
+    #[test]
+    fn renumbering_preserves_native_visual_order_not_paste_order() {
+        let before = draft(&[3, 1, 2], 12);
+        let after = draft(&[1, 2], 2);
+        assert_eq!(compact_removal(&before, &after), Some(vec![(1, 1), (2, 2)]));
+    }
+}

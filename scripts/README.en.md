@@ -264,3 +264,5 @@ Native burst-output/bottom acceptance: terminal_output_probe uses its own no-pro
 cargo build --offline --locked --release --bins --example terminal_output_probe
 target/release/examples/terminal_output_probe.exe output/<unique-terminal-output>
 ```
+
+Native pasted-image preview verification (Windows): run cargo build --offline --locked --release --bins --example pasted_images_probe, then target/release/examples/pasted_images_probe.exe output/<unique-pasted-images>. Uses synthetic images, an owned PowerShell ConPTY and probe-local egui clicks only; captures disabled, enabled, enlarged and settings screenshots. Check result.json, exit code and PTY cleanup. Does not read or alter the clipboard or start an Agent/model.
