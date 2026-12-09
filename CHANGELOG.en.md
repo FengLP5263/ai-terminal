@@ -4,6 +4,18 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.22.1] - 2026-12-09
+
+### Fixed
+
+- Center enlarged pasted images horizontally and vertically, preserve their aspect ratio, and fit them to the available window size.
+- Fit color emoji to terminal cells using their visible glyph bounds, improving undersized hearts, warning signs, and other emoji next to text and punctuation.
+- Restore the running main window when launching the same session data directory again, preserving terminal processes. Show a message if window restoration fails.
+
+### Verification
+
+- Windows native probes cover landscape and portrait images, five font zoom levels, and restoring a minimized window through a duplicate launch while preserving instance and PTY identity.
+
 ## [0.22.0] - 2026-12-08
 
 ### Added

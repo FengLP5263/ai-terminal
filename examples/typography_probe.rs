@@ -229,7 +229,7 @@ fn main() -> eframe::Result {
             let terminal=TerminalBackend::new(996,cc.egui_ctx.clone(),tx,BackendSettings {
             shell:"powershell.exe".into(),
             args:vec!["-NoLogo".into(),"-NoProfile".into(),"-Command".into(),
-                "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $e=[char]27; [Console]::Write($e+'[2J'+$e+'[H'+$e+']12;#000000'+[char]7+$e+'[48;2;48;48;48m然后还有这个问题'+$e+'[0m'+$e+'[3;1H'+'Windows PowerShell 0123456789 Il1 O0 @{} [] =>'+$e+'[5;1H'+'中文字符清晰度：输入、光标、状态、会话恢复。'+$e+'[7;1H'+'Emoji: ❤️ 💕 🧑‍💻 👍🏽 🇨🇳'+$e+'[9;1H'+'Regular '+$e+'[1m'+'Bold '+$e+'[0;3m'+'Italic '+$e+'[1;3m'+'BoldItalic'+$e+'[0m'+$e+'[11;1H'+'TYPOGRAPHY_READY'+$e+'[1;15H'+$e+'[2 q'); Start-Sleep -Seconds 30".into()],
+                "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $e=[char]27; [Console]::Write($e+'[2J'+$e+'[H'+$e+']12;#000000'+[char]7+$e+'[48;2;48;48;48m然后还有这个问题'+$e+'[0m'+$e+'[3;1H'+'Windows PowerShell 0123456789 Il1 O0 @{} [] =>'+$e+'[5;1H'+'中文字符清晰度：输入、光标、状态、会话恢复。'+$e+'[7;1H'+'Emoji: ❤️ 💕 🧑‍💻 👍🏽 🇨🇳  「伙伴❤」 「伙伴❤️」'+$e+'[8;1H'+'「⚠️」「⏸️」「☀️」「⭐」「⭐️」「😀」「👩‍💻」'+$e+'[9;1H'+'Regular '+$e+'[1m'+'Bold '+$e+'[0;3m'+'Italic '+$e+'[1;3m'+'BoldItalic'+$e+'[0m'+$e+'[11;1H'+'TYPOGRAPHY_READY'+$e+'[1;15H'+$e+'[2 q'); Start-Sleep -Seconds 30".into()],
             ..Default::default()
         })?;
             Ok(Box::new(Probe {

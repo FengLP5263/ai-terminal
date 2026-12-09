@@ -283,7 +283,7 @@ Windows 原生程序支持 `ai-terminal.exe --settings`，直接显示同一个�
 
 ## 管理器控制通道（0.14.0 预览）
 
-管理 CLI 与 hook 桥分离，使用 127.0.0.1 随机端口及进程级随机凭据；runtime/control.json 只保存当前 Windows 用户 DPAPI 密文。正常退出删除描述文件，崩溃遗留按连接失败处理。AI_TERMINAL_CONTROL_ENDPOINT、AI_TERMINAL_CONTROL_TOKEN、AI_TERMINAL_CONTROL_INSTANCE 和 AI_TERMINAL_CLI 仅传入自身会话环境；不写用户 PATH。current 由 AI_TERMINAL_SESSION 识别；显式 --data-dir 覆盖继承目标，跨实例清除调用者。新主程序以数据目录的原生命名互斥对象阻止双写；旧版本不具备该保护，不能共用目录并行运行。
+管理 CLI 与 hook 桥分离，使用 127.0.0.1 随机端口及进程级随机凭据；runtime/control.json 只保存当前 Windows 用户 DPAPI 密文。正常退出删除描述文件，崩溃遗留按连接失败处理。AI_TERMINAL_CONTROL_ENDPOINT、AI_TERMINAL_CONTROL_TOKEN、AI_TERMINAL_CONTROL_INSTANCE 和 AI_TERMINAL_CLI 仅传入自身会话环境；不写用户 PATH。current 由 AI_TERMINAL_SESSION 识别；显式 --data-dir 覆盖继承目标，跨实例清除调用者。新主程序以数据目录的原生命名互斥对象阻止双写；旧版本不具备该保护，不能共用目录并行运行。普通重复启动发现互斥对象已有持有者时，通过原有认证管理接口请求恢复主窗口，短暂等待首次启动发布描述文件。仍只有一个写入实例，PTY 保留。无法恢复时显示提示；升级激活和测试启动保留独立的互斥失败语义。
 
 控制请求 256 KiB、响应 1 MiB、32 项待处理队列、16 项连接队列、4 个连接线程，读取／排队有截止时间；后台 ROOT 唤醒而非空闲轮询。元数据修改与启动／关闭分开；运行会话关闭需要 force，后台只回收该 Session 所有的资源。修改回执有界保留 64 项／4 MiB，不跨重启；超时先查回执与现状。详情见 docs/cli.md。
 

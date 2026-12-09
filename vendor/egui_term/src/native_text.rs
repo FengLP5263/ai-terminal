@@ -328,35 +328,36 @@ impl Engine {
                 right: key.width as f32,
                 bottom: key.height as f32,
             };
+            let (scale, left, top) = if key.style & 4 != 0 {
+                // DirectWrite reports signed ink overhangs relative to the layout box.
+                // Fit the painted cluster within the columns allocated by the terminal.
+                let ink = layout.GetOverhangMetrics()?;
+                let ink_width = layout.GetMaxWidth() + ink.right + ink.left;
+                let ink_height = layout.GetMaxHeight() + ink.bottom + ink.top;
+                let scale = ((key.width as f32 - 2.0).max(1.0) / ink_width.max(1.0))
+                    .min((key.height as f32 - 2.0).max(1.0) / ink_height.max(1.0))
+                    .min(1.0);
+                let left = (key.width as f32 - ink_width * scale) * 0.5 + ink.left * scale;
+                let top = (key.height as f32 - ink_height * scale) * 0.5 + ink.top * scale;
+                (scale, left, top)
+            } else {
+                let left = if key.text.chars().any(|c| c as u32 >= 0x2E80) {
+                    ((key.width as f32 - natural_width) / 2.0).max(0.0).round()
+                } else {
+                    0.0
+                };
+                (1.0, left, key.baseline as f32 - baseline)
+            };
             self.target.BeginDraw();
             self.target
                 .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
             self.target.Clear(Some(&color([0; 4])));
             self.brush.SetColor(&color([255; 4]));
-            let mut left = if key.text.chars().any(|c| c as u32 >= 0x2E80) {
-                ((key.width as f32 - natural_width) / 2.0).max(0.0).round()
-            } else {
-                0.0
-            };
-            let mut emoji_scale = 1.0;
-            let top = if key.style & 4 != 0 {
-                let mut metrics = DWRITE_TEXT_METRICS::default();
-                layout.GetMetrics(&mut metrics)?;
-                // Fallback emoji line boxes can exceed both a narrow cell and
-                // Hack's row. Fit the complete shaped cluster, never crop it.
-                emoji_scale = ((key.width as f32 - 2.0).max(1.0) / natural_width.max(1.0))
-                    .min((key.height as f32 - 2.0).max(1.0) / metrics.height.max(1.0))
-                    .min(1.0);
-                left = ((key.width as f32 - natural_width * emoji_scale) / 2.0).round();
-                ((key.height as f32 - metrics.height * emoji_scale) / 2.0).round()
-            } else {
-                key.baseline as f32 - baseline
-            };
             self.target.SetTransform(&windows_numerics::Matrix3x2 {
-                M11: emoji_scale,
+                M11: scale,
                 M12: 0.0,
                 M21: 0.0,
-                M22: emoji_scale,
+                M22: scale,
                 M31: left,
                 M32: top,
             });
@@ -611,6 +612,38 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn inline_heart_uses_the_single_column_before_punctuation() {
+        let mut engine = Engine::new(&native()).unwrap();
+        for (width, pixels) in [(8, 14), (14, 22), (17, 28)] {
+            for heart in ["❤", "❤️"] {
+                let key = Key {
+                    text: heart.into(),
+                    style: 4,
+                    width,
+                    pixels,
+                    height: pixels + 4,
+                    baseline: 0,
+                };
+                let rgba = engine.raster(&key).unwrap();
+                let xs = rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p[0] > 80 && p[0] > p[1] && p[3] >= 64)
+                    .map(|(i, _)| i % usize::from(width));
+                let first = xs.clone().min().unwrap();
+                let last = xs.max().unwrap();
+                let ink_width = last + 1 - first;
+                assert!(
+                    ink_width >= usize::from(width) - 2,
+                    "{heart} ink {ink_width}px in a {width}px cell"
+                );
+            }
+        }
+    }
+
     #[test]
     fn emoji_fits_narrow_cells_without_cutting_off_ink() {
         let mut engine = Engine::new(&native()).unwrap();

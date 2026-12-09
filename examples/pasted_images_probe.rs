@@ -15,6 +15,7 @@ struct Probe {
     renderer: egui_term::TextRendererSession,
     terminal: TerminalBackend,
     output: PathBuf,
+    image_size: [usize; 2],
     previews: Previews,
     preferences: UiSettings,
     stage: usize,
@@ -100,11 +101,12 @@ impl eframe::App for Probe {
         }
         self.preferences.pasted_image_preview = self.stage != 0;
         if self.stage == 1 && self.previews.is_empty() {
+            let [width, height] = self.image_size;
             for n in 0..14 {
-                let pixels = (0..360 * 200)
+                let pixels = (0..width * height)
                     .map(|i| {
-                        let x = i % 360;
-                        let y = i / 360;
+                        let x = i % width;
+                        let y = i / width;
                         if n == 0 {
                             if (x / 60 + y / 40) % 2 == 0 {
                                 egui::Color32::from_rgb(60, 175, 224)
@@ -113,15 +115,15 @@ impl eframe::App for Probe {
                             }
                         } else {
                             egui::Color32::from_rgb(
-                                (x * 255 / 360) as u8,
-                                (y * 255 / 200) as u8,
+                                (x * 255 / width) as u8,
+                                (y * 255 / height) as u8,
                                 18 * n as u8,
                             )
                         }
                     })
                     .collect();
                 self.previews
-                    .push(ui.ctx(), egui::ColorImage::new([360, 200], pixels));
+                    .push(ui.ctx(), egui::ColorImage::new(self.image_size, pixels));
             }
         }
         if self.stage == 1 {
@@ -178,6 +180,11 @@ fn main() -> eframe::Result {
             .nth(1)
             .expect("unique output directory required"),
     );
+    let image_size = if std::env::args().nth(2).as_deref() == Some("portrait") {
+        [200, 360]
+    } else {
+        [360, 200]
+    };
     assert!(!output.exists());
     std::fs::create_dir_all(&output).unwrap();
     eframe::run_native(
@@ -203,6 +210,7 @@ fn main() -> eframe::Result {
                 renderer: egui_term::TextRendererSession::new(&cc.egui_ctx),
                 terminal,
                 output,
+                image_size,
                 previews: Default::default(),
                 preferences: Default::default(),
                 stage: 0,
