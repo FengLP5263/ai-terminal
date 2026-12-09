@@ -1,4 +1,54 @@
-//! Prevent two GUI writers for the same metadata directory (new-version instances).
+//! Prevent two GUI writers for the same metadata directory.
+
+/// Reuse the authenticated window command when a second launch finds a live lease.
+/// A concurrent first launch may need a moment to publish its control descriptor.
+pub fn focus_existing(directory: &std::path::Path) -> super::ApiResult<()> {
+    use super::{
+        Command, Request, SCHEMA_VERSION,
+        actions::{Action, WindowState},
+    };
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let result = super::read_descriptor(directory).and_then(|descriptor| {
+            // Transfer the launching process's foreground permission when Windows
+            // grants it (e.g. a user double-clicked a shortcut).
+            #[cfg(windows)]
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+                    descriptor.pid,
+                );
+            }
+            let response = super::call(
+                &descriptor,
+                Request {
+                    schema_version: SCHEMA_VERSION,
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    caller_session: None,
+                    action: Command::Native {
+                        action: Action::WindowState {
+                            state: WindowState::Focus,
+                        },
+                    },
+                },
+            )?;
+            if response.ok {
+                Ok(())
+            } else {
+                Err(response
+                    .error
+                    .unwrap_or_else(|| super::ApiError::new("unavailable", "Window focus failed")))
+            }
+        });
+        match result {
+            Err(ref error) if error.code == "not_running" && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            _ => return result,
+        }
+    }
+}
 #[cfg(windows)]
 pub struct ManagerLease(windows_sys::Win32::Foundation::HANDLE);
 #[cfg(windows)]

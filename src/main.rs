@@ -50,7 +50,41 @@ fn main() -> eframe::Result {
             Err(_) => None,
         }
     };
-    let manager_lease = ai_terminal::control::ManagerLease::acquire(&config).map_err(app_error)?;
+    let manager_lease = match ai_terminal::control::ManagerLease::acquire(&config) {
+        Ok(lease) => lease,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::AlreadyExists
+                && !smoke
+                && !idle_benchmark
+                && !updater::Install::is_activation(&args) =>
+        {
+            if let Err(error) = ai_terminal::control::focus_existing(&config) {
+                #[cfg(windows)]
+                {
+                    let locale = ai_terminal::i18n::system_locale();
+                    let text: Vec<u16> = locale.text(
+                        "AI Terminal 已在运行，暂时无法恢复窗口。请从任务栏打开，或稍后再试。",
+                        "AI Terminal is already running, but its window could not be restored. Open it from the taskbar or try again shortly.",
+                    ).encode_utf16().chain(Some(0)).collect();
+                    let title: Vec<u16> = "AI Terminal".encode_utf16().chain(Some(0)).collect();
+                    unsafe {
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                            MB_ICONINFORMATION, MB_OK, MessageBoxW,
+                        };
+                        MessageBoxW(
+                            std::ptr::null_mut(),
+                            text.as_ptr(),
+                            title.as_ptr(),
+                            MB_OK | MB_ICONINFORMATION,
+                        );
+                    }
+                }
+                return Err(app_error(std::io::Error::other(error.message)));
+            }
+            return Ok(());
+        }
+        Err(error) => return Err(app_error(error)),
+    };
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size([1160.0, 760.0])
         .with_min_inner_size([720.0, 460.0])

@@ -178,8 +178,29 @@ fn native_driver(output: &Path, leader: &str) -> Value {
         &["settings", "set", "--language", "en", "--scale", "114"],
     );
     assert_eq!(ok(output, &["session", "show", leader])["process_id"], pid);
-    ok(output, &["window", "restore"]);
+    // Reopen the workspace through the real GUI entry point, as a shortcut does.
+    let instance = ok(output, &["instance", "info"])["instance_id"].clone();
+    let mut duplicate = std::process::Command::new(output.join("ai-terminal.exe"))
+        .arg("--data-dir")
+        .arg(output.join("data"))
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(status) = duplicate.try_wait().unwrap() {
+            assert!(status.success(), "duplicate launch failed: {status}");
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = duplicate.kill();
+            let _ = duplicate.wait();
+            panic!("duplicate launch did not exit");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     until(output, &["window", "show"], |v| v["minimized"] == false);
+    assert_eq!(ok(output, &["instance", "info"])["instance_id"], instance);
+    assert_eq!(ok(output, &["session", "show", leader])["process_id"], pid);
     ok(output, &["panel", "open", "settings"]);
     ok(output, &["panel", "close", "settings"]);
     assert!(
@@ -385,7 +406,7 @@ fn native_driver(output: &Path, leader: &str) -> Value {
     });
     assert!(image.is_file());
     ok(output, &["floating", "hide"]);
-    json!({"ok":true,"settings_minimized":true,"live_pid_preserved":true,"float_transparency_percent":50,"files_paged":true,"markdown":true,"image":true,"audio_play_pause_seek":true,"git_readonly":true,"explicit_terminal_io":true,"owned_stop_restart":true,"capture":true,"model_requests":false})
+    json!({"ok":true,"settings_minimized":true,"duplicate_launch_restored":true,"live_pid_preserved":true,"float_transparency_percent":50,"files_paged":true,"markdown":true,"image":true,"audio_play_pause_seek":true,"git_readonly":true,"explicit_terminal_io":true,"owned_stop_restart":true,"capture":true,"model_requests":false})
 }
 fn driver(output: &Path, leader: &str, steps: &mpsc::Sender<Step>) -> Value {
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -639,6 +660,7 @@ fn main() -> eframe::Result {
         let exe = std::env::current_exe().unwrap();
         let profile = exe.parent().unwrap().parent().unwrap();
         for name in [
+            "ai-terminal.exe",
             "ai-terminal-hook.exe",
             "ai-terminal-cli.exe",
             "conpty.dll",
@@ -688,6 +710,7 @@ fn main() -> eframe::Result {
         },
     )
     .unwrap();
+    let _lease = ai_terminal::control::ManagerLease::acquire(&output.join("data")).unwrap();
     let (sender, steps) = mpsc::channel();
     let task_output = output.clone();
     std::thread::spawn(move || {

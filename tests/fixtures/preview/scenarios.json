@@ -117,7 +117,7 @@
   {
     "id": "terminal",
     "title": "Shell、输入法、剪贴板、缩放、滚动、字体和终端输出",
-    "method": "本地样例与 Windows 原生探针，含 14 张图片预览的横向滚动和 Claude 删除中间附件后的顺序核对",
+    "method": "本地样例与 Windows 原生探针，含横图和竖图的放大居中、紧邻标点的行内红心、14 张图片预览的横向滚动和 Claude 删除中间附件后的顺序核对",
     "paths": [
       "project/terminal/"
     ],
@@ -187,7 +187,7 @@
   {
     "id": "control",
     "title": "管理 CLI、只读操作、会话控制和权限边界",
-    "method": "隔离实例的 CLI 探针",
+    "method": "隔离实例的 CLI 探针，含重复启动恢复原窗口和原 PTY",
     "paths": [],
     "checks": [
       "tests/control.rs",

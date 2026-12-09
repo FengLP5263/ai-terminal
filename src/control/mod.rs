@@ -4,7 +4,7 @@ pub mod cli;
 mod instance;
 mod transport;
 mod workspace;
-pub use instance::ManagerLease;
+pub use instance::{ManagerLease, focus_existing};
 
 use crate::model::{Agent, SessionColor};
 use serde::{Deserialize, Serialize};

@@ -505,18 +505,20 @@ impl Previews {
         let locale = crate::i18n::locale(ctx);
         let mut open = true;
         let size = texture.size_vec2();
-        let available = ctx.content_rect().size() - Vec2::splat(64.0);
-        let scale = (available.x / size.x)
-            .min(available.y / size.y)
-            .clamp(0.05, 2.0);
+        let available = (ctx.content_rect().size() - Vec2::splat(64.0)).max(Vec2::splat(1.0));
         egui::Window::new(locale.text("图片预览", "Image preview"))
             .id(egui::Id::new("clipboard-image-expanded"))
             .open(&mut open)
             .collapsible(false)
-            .resizable(false)
+            .fixed_size(available)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.image((texture.id(), size * scale));
+                let (canvas, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+                let scale = (canvas.width() / size.x)
+                    .min(canvas.height() / size.y)
+                    .min(2.0);
+                let rect = egui::Rect::from_center_size(canvas.center(), size * scale);
+                egui::Image::new(texture).paint_at(ui, rect);
             });
         if !open {
             self.expanded = None;
@@ -911,6 +913,68 @@ mod tests {
                         .eq((first + 1..=n).map(|i| i as u64))
                 );
             }
+        }
+    }
+
+    #[test]
+    fn expanded_image_stays_centered_across_aspects_and_viewport_sizes() {
+        let ctx = egui::Context::default();
+        let mut previews = Previews::default();
+        for (size, viewport) in [
+            ([600, 120], [900.0, 550.0]),
+            ([120, 600], [900.0, 550.0]),
+            ([600, 120], [350.0, 420.0]),
+            ([12, 30], [350.0, 420.0]),
+        ] {
+            previews.push(&ctx, ColorImage::filled(size, egui::Color32::RED));
+            let id = previews.items.back().unwrap().texture.id();
+            previews.expanded = Some(id);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, viewport.into());
+            let mut frame = || {
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        previews.show_expanded(ui.ctx());
+                    },
+                )
+            };
+            // Allow the anchored window to settle after its contents change.
+            frame();
+            frame();
+            let output = frame();
+            let image = ctx
+                .tessellate(output.shapes, output.pixels_per_point)
+                .into_iter()
+                .find_map(|shape| match shape.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == id => {
+                        Some(mesh.calc_bounds())
+                    }
+                    _ => None,
+                })
+                .expect("expanded image must be painted");
+            let offset = image.center() - screen.center();
+            assert!(
+                offset.x.abs() <= 2.0 && (0.0..=24.0).contains(&offset.y),
+                "{size:?}: {image:?} in {screen:?}"
+            );
+            assert!(screen.contains_rect(image));
+            let source = egui::vec2(size[0] as f32, size[1] as f32);
+            let space = screen.size() - Vec2::splat(64.0);
+            // Outer window dimensions include its frame and title bar.
+            let min_content = space - egui::vec2(20.0, 56.0);
+            let min_fit = (min_content.x / source.x)
+                .min(min_content.y / source.y)
+                .min(2.0);
+            let max_fit = (space.x / source.x).min(space.y / source.y).min(2.0);
+            let largest = source.max_elem();
+            assert!(
+                (largest * min_fit - 2.0..=largest * max_fit + 2.0)
+                    .contains(&image.size().max_elem())
+            );
+            assert!((image.size() - source * (image.size().max_elem() / largest)).length() < 2.0);
         }
     }
 
