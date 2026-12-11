@@ -196,7 +196,7 @@ cargo build --offline --locked --release --bins --example terminal_output_probe
 target/release/examples/terminal_output_probe.exe output/<unique-terminal-output>
 ```
 
-可选图片粘贴预览：cargo test --offline --locked --lib pasted_images 检查自身 DIB／PNG、限额、Qoder 稳定编号及中间删除与重排、Codex 重编号歧义、真实 ConPTY 合成输入区与历史隔离；cargo test --offline --locked -p egui_term --lib preview_observer 核对关闭回调不查询及原生字节不变。examples/pasted_images_probe.rs 只使用合成图片、自身 PowerShell PTY、自身 egui 点击，截图关闭、纯缩略图、放大与设置状态。实机在已信任 CLI 输入框依次粘贴三张固定样例，删除中间图并确认其对应预览消失、剩余顺序一致，清空输入确认预览消失；不自动改写剪贴板、发送提示或接受信任。
+可选图片粘贴预览：cargo test --offline --locked --lib pasted_images 检查自身 DIB／PNG、限额、Qoder 稳定编号及中间删除与重排、Codex 重编号歧义、真实 ConPTY 合成输入区与历史隔离；cargo test --offline --locked -p egui_term --lib preview_observer 核对关闭回调不查询及原生字节不变。examples/pasted_images_probe.rs 只使用合成图片、自身 PowerShell PTY、自身 egui 点击，截图关闭、纯缩略图、放大与设置状态。追加参数 many 生成 96 个复制图片文件的原生预览；回归检查 128 张原生标记、40 张位图加 80 个图片文件、跨会话保留、字节预算降级及从末张滚回首张，不能用固定张数淘汰。实机在已信任 CLI 输入框依次粘贴三张固定样例，删除中间图并确认其对应预览消失、剩余顺序一致，清空输入确认预览消失；不自动改写剪贴板、发送提示或接受信任。
 
 Qoder 虚拟光标实机补查：仅在用户已信任的隔离样例目录设置 AI_TERMINAL_QODER_PROBE_DIR，再运行 cargo test --offline --locked --lib live_qoder_cn_composer_is_recognized_without_physical_caret -- --ignored --nocapture。仅新开自身 Qoder CN 进程，不发送任何输入、图片或模型请求，不自动通过信任；输出仅解析是否成功、光标形状、行号和标记数量。另用真实 ConPTY 的三分隔线／隐藏物理光标合成场景检验图片删除、非附件文本与重排序。
 

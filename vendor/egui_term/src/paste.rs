@@ -1,4 +1,4 @@
-//! Clipboard formats are read only on paste. Files become paths; image bytes stay owned by the CLI.
+//! Clipboard formats are read only on paste. Files become paths; the host may observe the exact pasted paths.
 #[cfg(windows)]
 pub(crate) fn has_image() -> bool {
     use windows_sys::Win32::System::DataExchange::{
@@ -18,7 +18,7 @@ pub(crate) fn has_image() -> bool {
 
 /// Explorer copies CF_HDROP instead of Unicode text. Never read file contents or alter the clipboard.
 #[cfg(windows)]
-pub(crate) fn files() -> Option<String> {
+pub(crate) fn files() -> Option<Vec<String>> {
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     };
@@ -45,13 +45,13 @@ pub(crate) fn files() -> Option<String> {
     drop_files(drop)
 }
 #[cfg(not(windows))]
-pub(crate) fn files() -> Option<String> {
+pub(crate) fn files() -> Option<Vec<String>> {
     None
 }
 
 // Callers keep the borrowed HDROP valid for this call; ownership is never transferred.
 #[cfg(windows)]
-pub(crate) fn drop_files(drop: windows_sys::Win32::UI::Shell::HDROP) -> Option<String> {
+pub(crate) fn drop_files(drop: windows_sys::Win32::UI::Shell::HDROP) -> Option<Vec<String>> {
     use windows_sys::Win32::UI::Shell::DragQueryFileW;
     collect_files(|index, buffer| unsafe {
         match buffer {
@@ -62,7 +62,7 @@ pub(crate) fn drop_files(drop: windows_sys::Win32::UI::Shell::HDROP) -> Option<S
 }
 
 #[cfg(any(windows, test))]
-fn collect_files(mut query: impl FnMut(u32, Option<&mut [u16]>) -> u32) -> Option<String> {
+fn collect_files(mut query: impl FnMut(u32, Option<&mut [u16]>) -> u32) -> Option<Vec<String>> {
     // Bound allocation and terminal input; reject the whole list rather than silently dropping files.
     const MAX_FILES: u32 = 1024;
     const MAX_UNITS: usize = 64 * 1024;
@@ -86,9 +86,17 @@ fn collect_files(mut query: impl FnMut(u32, Option<&mut [u16]>) -> u32) -> Optio
         if path.chars().any(|c| c.is_control() || c == '"') {
             return None;
         }
-        paths.push(format!("\"{path}\""));
+        paths.push(path);
     }
-    Some(paths.join(" "))
+    Some(paths)
+}
+
+pub(crate) fn format_files(paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|path| format!("\"{path}\""))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(crate) fn bytes(
@@ -151,6 +159,7 @@ mod file_tests {
             }
             path.len() as u32
         })
+        .map(|paths| format_files(&paths))
     }
     #[test]
     fn files_preserve_unicode_spaces_unc_and_order_without_enter_or_image_shortcut() {
@@ -222,7 +231,7 @@ mod file_tests {
             ptr.add(16).cast::<i32>().write(1);
             std::ptr::copy_nonoverlapping(units.as_ptr(), ptr.add(20).cast::<u16>(), units.len());
             GlobalUnlock(memory);
-            let result = drop_files(memory);
+            let result = drop_files(memory).map(|paths| format_files(&paths));
             GlobalFree(memory);
             assert_eq!(result, Some(format!("\"{path}\"")));
         }

@@ -277,4 +277,4 @@ cargo build --offline --locked --release --bins --example terminal_output_probe
 target/release/examples/terminal_output_probe.exe output/<unique-terminal-output>
 ```
 
-图片粘贴预览的原生核查（Windows）：在项目工具链下运行 cargo build --offline --locked --release --bins --example pasted_images_probe，随后运行 target/release/examples/pasted_images_probe.exe output/<unique-pasted-images>。只用合成图片、自身 PowerShell ConPTY 与自身 egui 点击，捕获关闭、开启、放大和设置四图并核对 result.json、退出码、PTY 回收；不读取或改写剪贴板、不启动 Agent 或模型。
+图片粘贴预览的原生核查（Windows）：在项目工具链下运行 cargo build --offline --locked --release --bins --example pasted_images_probe，随后运行 target/release/examples/pasted_images_probe.exe output/<unique-pasted-images>。追加参数 many 可将 14 个样例扩展至 96 个。只用合成 PNG 文件、正式后台图片文件解码、自身 PowerShell ConPTY 模拟原生占位符与自身 egui 点击，捕获关闭、开启、放大和设置四图并核对 result.json、退出码、PTY 回收；不读取或改写剪贴板、不启动 Agent 或模型。

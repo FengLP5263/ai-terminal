@@ -133,3 +133,5 @@ Unreleased. Retain at most one bounded OSC 0/2 title for the identified Codex or
 Unreleased: optional host observer receives the pre-paste viewport when an image is routed, including native Alt+V. The per-CLI image route can explicitly select Ctrl+V (ZCode); ordinary text/file paste and shell behavior remain unchanged. The vendor reads no image pixels and adds no extra keystrokes.
 
 未发布：宿主注册可选回调时通知已路由的原生图片粘贴及直接 Alt+V，并提供现有粘贴前 viewport 快照。egui_term 不读取图像像素，不替换或新增输入字节；禁用时路径不变。
+
+The opt-in paste observer now distinguishes a native bitmap from the exact raw CF_HDROP paths. Paths are still quoted and written unchanged; the vendor never opens file contents.

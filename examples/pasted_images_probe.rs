@@ -1,10 +1,10 @@
 //! Native preview strip capture with synthetic images and an owned ConPTY. No clipboard or Agent.
 use ai_terminal::{
     appearance,
-    model::UiSettings,
+    model::{Agent, UiSettings},
     pasted_images::{Previews, ROW_HEIGHT},
 };
-use egui_term::{BackendSettings, TerminalBackend, TerminalView};
+use egui_term::{BackendCommand, BackendSettings, ImagePasteSource, TerminalBackend, TerminalView};
 use std::{
     path::PathBuf,
     sync::mpsc,
@@ -15,7 +15,8 @@ struct Probe {
     renderer: egui_term::TextRendererSession,
     terminal: TerminalBackend,
     output: PathBuf,
-    image_size: [usize; 2],
+    paths: Vec<String>,
+    capture_started: bool,
     previews: Previews,
     preferences: UiSettings,
     stage: usize,
@@ -38,7 +39,11 @@ impl eframe::App for Probe {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         assert!(
             self.started.elapsed() < Duration::from_secs(45),
-            "preview probe timed out"
+            "preview probe timed out at stage {} (captured={}, visible={}, count={})",
+            self.stage,
+            self.capture_started,
+            self.previews.has_visible(),
+            self.previews.len()
         );
         ctx.request_repaint_after(Duration::from_millis(80));
     }
@@ -95,40 +100,11 @@ impl eframe::App for Probe {
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         if self.stage == 4 {
-            std::fs::write(self.output.join("result.json"), serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"synthetic_images":true,"clipboard_access":false,"model_request":false,"pty_pid":self.terminal.pty_id(),"screenshots":self.records})).unwrap()).unwrap();
+            std::fs::write(self.output.join("result.json"), serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"synthetic_images":true,"copied_file_fixtures":true,"preview_count":self.paths.len(),"clipboard_access":false,"model_request":false,"pty_pid":self.terminal.pty_id(),"screenshots":self.records})).unwrap()).unwrap();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
         self.preferences.pasted_image_preview = self.stage != 0;
-        if self.stage == 1 && self.previews.is_empty() {
-            let [width, height] = self.image_size;
-            for n in 0..14 {
-                let pixels = (0..width * height)
-                    .map(|i| {
-                        let x = i % width;
-                        let y = i / width;
-                        if n == 0 {
-                            if (x / 60 + y / 40) % 2 == 0 {
-                                egui::Color32::from_rgb(60, 175, 224)
-                            } else {
-                                egui::Color32::from_rgb(26, 62, 107)
-                            }
-                        } else {
-                            egui::Color32::from_rgb(
-                                (x * 255 / width) as u8,
-                                (y * 255 / height) as u8,
-                                18 * n as u8,
-                            )
-                        }
-                    })
-                    .collect();
-                self.previews
-                    .push(ui.ctx(), egui::ColorImage::new(self.image_size, pixels));
-            }
-        }
-        if self.stage == 1 {
-            assert_eq!(self.previews.len(), 14);
-        }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -146,6 +122,22 @@ impl eframe::App for Probe {
                     .set_size(size);
                 ui.add(view);
                 if self.preferences.pasted_image_preview {
+                    if !self.capture_started
+                        && self.previews.observe_paste(
+                            ui.ctx(),
+                            Agent::Codex,
+                            self.terminal.last_content(),
+                            ImagePasteSource::Files(&self.paths),
+                        )
+                    {
+                        self.capture_started = true;
+                        // The owned synthetic PowerShell fixture interprets this
+                        // as a draw command, not a real Agent submission.
+                        self.terminal
+                            .process_command(BackendCommand::Write(vec![b'\r']));
+                    }
+                    self.previews
+                        .reconcile(ui.ctx(), Agent::Codex, self.terminal.last_content());
                     let top = ui.cursor().min;
                     if self.stage == 1 {
                         self.point = Some(top + egui::vec2(35.0, 35.0));
@@ -163,6 +155,8 @@ impl eframe::App for Probe {
         if self.frames >= 9
             && !self.pending
             && self.terminal.plain_text().contains("PREVIEW_FIXTURE_READY")
+            && (self.stage == 0
+                || (self.previews.has_visible() && self.previews.len() == self.paths.len()))
         {
             if self.stage == 2 {
                 assert!(self.previews.expanded(), "thumbnail did not open");
@@ -180,13 +174,43 @@ fn main() -> eframe::Result {
             .nth(1)
             .expect("unique output directory required"),
     );
-    let image_size = if std::env::args().nth(2).as_deref() == Some("portrait") {
-        [200, 360]
+    let mode = std::env::args().nth(2);
+    let count = if mode.as_deref() == Some("many") {
+        96u8
+    } else {
+        14u8
+    };
+    let image_size = if mode.as_deref() == Some("portrait") {
+        [200usize, 360usize]
     } else {
         [360, 200]
     };
     assert!(!output.exists());
     std::fs::create_dir_all(&output).unwrap();
+    let [width, height] = image_size;
+    let paths: Vec<_> = (0..count)
+        .map(|n| {
+            let pixels = image::RgbImage::from_fn(width as u32, height as u32, |x, y| {
+                let rgb = if n == 0 {
+                    if (x / 60 + y / 40) % 2 == 0 {
+                        [60, 175, 224]
+                    } else {
+                        [26, 62, 107]
+                    }
+                } else {
+                    [
+                        (x * 255 / width as u32) as u8,
+                        (y * 255 / height as u32) as u8,
+                        18u8.wrapping_mul(n),
+                    ]
+                };
+                image::Rgb(rgb)
+            });
+            let path = output.join(format!("sample image {n}.png"));
+            pixels.save(&path).unwrap();
+            path.canonicalize().unwrap().display().to_string()
+        })
+        .collect();
     eframe::run_native(
         "AI Terminal image preview verification",
         eframe::NativeOptions {
@@ -203,14 +227,32 @@ fn main() -> eframe::Result {
             let (tx, _) = mpsc::channel();
             let terminal = TerminalBackend::new(995, cc.egui_ctx.clone(), tx, BackendSettings {
             shell: "powershell.exe".into(),
-            args: vec!["-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), "[Console]::WriteLine('PREVIEW_FIXTURE_READY'); [Console]::WriteLine((-join (1..14 | ForEach-Object { '[Image #' + $_ + ']' }))); [Console]::ReadLine()".into()],
+            args: vec!["-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $e=[char]27; $bg=$e+'[48;2;48;48;48m'; $reset=$e+'[0m'; $count=__COUNT__;
+function draw([bool]$filled) {
+    [Console]::Write($e+'[2J'+$e+'[HPREVIEW_FIXTURE_READY'+$e+'[3;1H'+$bg+(' '*90)+$reset);
+    $row=4;$caret=3;
+    if($filled){
+        for($n=1;$n -le $count;$n+=7){
+            $end=[Math]::Min($count,$n+6);
+            $labels=-join($n..$end | ForEach-Object {'[Image #'+$_+']'});
+            $prefix=if($n -eq 1){[string][char]0x203a+' '}else{''};
+            $caret=1+$prefix.Length+$labels.Length;
+            [Console]::Write($e+'['+$row+';1H'+$bg+$prefix+$e+'[36m'+$labels+$e+'[39m'+(' '*(90-$prefix.Length-$labels.Length))+$reset);
+            $row++;
+        }
+    }else{
+        [Console]::Write($e+'[4;1H'+$bg+[char]0x203a+' '+(' '*88)+$reset);$row++;
+    }
+    [Console]::Write($e+'['+$row+';1H'+$bg+(' '*90)+$reset+$e+'['+($row+1)+';1HGPT-Sample context'+$e+'['+($row-1)+';'+$caret+'H');
+}; draw $false; [void][Console]::ReadLine(); draw $true; [void][Console]::ReadLine()"#.replace("__COUNT__", &count.to_string())],
             ..Default::default()
         }).unwrap();
             Ok(Box::new(Probe {
                 renderer: egui_term::TextRendererSession::new(&cc.egui_ctx),
                 terminal,
                 output,
-                image_size,
+                paths,
+                capture_started: false,
                 previews: Default::default(),
                 preferences: Default::default(),
                 stage: 0,

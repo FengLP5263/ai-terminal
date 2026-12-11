@@ -4,6 +4,23 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.23.1] - 2026-12-11
+
+### Fixed
+
+- Restore previews when image files are copied directly in Explorer and pasted. Recognize native attachment placeholders and exact image paths retained by the CLI, preserving draft order and synchronizing removals.
+- Fix recognition of wrapped file paths and attachment numbers, and prevent slow file decoding from blocking subsequent bitmap previews in mixed pastes.
+- Remove fixed-count eviction of earlier previews when continued pasting or switching sessions crosses the former 32/48 thresholds.
+
+### Improved
+
+- Keep small thumbnail textures and upload enlarged detail on demand. Use a pixel-byte budget, favoring reduced resolution for new previews rather than discarding old ones under memory pressure. Native CLI attachment and submission behavior are unchanged; pasted-image previews remain off by default.
+
+### Verification
+
+- User interaction acceptance passed; isolated real Codex, Claude Code, Qoder CN and ZCode file-paste checks passed. International Qoder was blocked at login; signed-in verification for Kimi Code and TRAE CLI remains pending.
+- Offline regression covers 30 mixed long-path pastes, 128 native labels, 40 bitmaps plus 80 copied image files, cross-session retention, synchronized deletion and byte-budget fallback. Native Windows thumbnails and enlarged preview screenshots were checked with 96 synthetic image files.
+
 ## [0.23.0] - 2026-12-11
 
 ### Added

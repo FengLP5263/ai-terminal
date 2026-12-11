@@ -44,13 +44,21 @@ pub struct TerminalViewState {
     current_mouse_position_on_grid: TerminalGridPoint,
 }
 
+/// The exact clipboard source selected for a terminal paste.
+type ImagePasteObserver<'a> = dyn FnMut(&RenderableContent, ImagePasteSource<'_>) + 'a;
+
+pub enum ImagePasteSource<'a> {
+    Clipboard,
+    Files(&'a [String]),
+}
+
 pub struct TerminalView<'a> {
     widget_id: Id,
     has_focus: bool,
     focus_requested: bool,
     native_image_paste: bool,
     native_image_ctrl_v: bool,
-    image_paste_observer: Option<&'a mut dyn FnMut(&RenderableContent)>,
+    image_paste_observer: Option<&'a mut ImagePasteObserver<'a>>,
     drag_selection: bool,
     snapshot_only: bool,
     size: Vec2,
@@ -178,7 +186,7 @@ impl<'a> TerminalView<'a> {
     }
 
     /// Observe a native image paste before forwarding it, without taking ownership of input.
-    pub fn observe_image_paste(mut self, observer: &'a mut dyn FnMut(&RenderableContent)) -> Self {
+    pub fn observe_image_paste(mut self, observer: &'a mut ImagePasteObserver<'a>) -> Self {
         self.image_paste_observer = Some(observer);
         self
     }
@@ -832,7 +840,7 @@ fn process_keyboard_event(
     modifiers: Modifiers,
     native_image_paste: bool,
     native_image_ctrl_v: bool,
-    observer: &mut Option<&mut dyn FnMut(&RenderableContent)>,
+    observer: &mut Option<&mut ImagePasteObserver<'_>>,
 ) -> InputAction {
     match event {
         egui::Event::Text(text) => observe_native_image_key(
@@ -852,7 +860,13 @@ fn process_keyboard_event(
                 None
             };
             let image = files.is_none() && native_image_paste && crate::paste::has_image();
-            notify_image_paste(observer, backend.last_content(), || image);
+            if let Some(paths) = files.as_ref() {
+                if let Some(observer) = observer.as_mut() {
+                    observer(backend.last_content(), ImagePasteSource::Files(paths));
+                }
+            } else {
+                notify_image_paste(observer, backend.last_content(), || image);
+            }
             if image && native_image_ctrl_v {
                 return InputAction::BackendCall(BackendCommand::Write(vec![0x16]));
             }
@@ -860,7 +874,7 @@ fn process_keyboard_event(
                 &text,
                 bracketed,
                 image,
-                files.as_deref(),
+                files.as_deref().map(crate::paste::format_files).as_deref(),
             )))
         }
         egui::Event::Copy => {
@@ -898,7 +912,7 @@ fn process_keyboard_event(
 fn observe_native_image_key(
     action: InputAction,
     native_image_paste: bool,
-    observer: &mut Option<&mut dyn FnMut(&RenderableContent)>,
+    observer: &mut Option<&mut ImagePasteObserver<'_>>,
     content: &RenderableContent,
 ) -> InputAction {
     if native_image_paste
@@ -910,13 +924,13 @@ fn observe_native_image_key(
 }
 
 fn notify_image_paste(
-    observer: &mut Option<&mut dyn FnMut(&RenderableContent)>,
+    observer: &mut Option<&mut ImagePasteObserver<'_>>,
     content: &RenderableContent,
     has_image: impl FnOnce() -> bool,
 ) {
     if let Some(observer) = observer.as_mut() {
         if has_image() {
-            observer(content);
+            observer(content, ImagePasteSource::Clipboard);
         }
     }
 }
@@ -929,8 +943,8 @@ fn preview_observer_is_opt_in_and_never_changes_native_input() {
         panic!("disabled must not query image pixels or formats")
     });
     let mut count = 0;
-    let mut observe = |_: &RenderableContent| count += 1;
-    let observer: &mut dyn FnMut(&RenderableContent) = &mut observe;
+    let mut observe = |_: &RenderableContent, _: ImagePasteSource<'_>| count += 1;
+    let observer: &mut ImagePasteObserver<'_> = &mut observe;
     let mut observer = Some(observer);
     notify_image_paste(&mut observer, &content, || false);
     notify_image_paste(&mut observer, &content, || true);
