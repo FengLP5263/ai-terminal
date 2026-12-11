@@ -598,6 +598,7 @@ fn collapsed_toolbar_matches_session_tiles_and_keeps_a_compact_pitch() {
         let tolerance = 1.0 / h.ctx.pixels_per_point() + 0.01;
         let controls = [
             "settings-button",
+            "session-search",
             ai_terminal::chrome::NEW_TERMINAL_ID,
             "sidebar-toggle",
         ]
@@ -609,8 +610,10 @@ fn collapsed_toolbar_matches_session_tiles_and_keeps_a_compact_pitch() {
                 "zoom {zoom}: control {rect:?}, session {session:?}"
             );
         }
-        assert!((controls[1].top() - controls[0].bottom() - 4.0).abs() <= tolerance);
-        assert!((controls[2].top() - controls[1].bottom() - 4.0).abs() <= tolerance);
+        for pair in controls.windows(2) {
+            assert!((pair[1].top() - pair[0].bottom() - 4.0).abs() <= tolerance);
+        }
+        assert!(h.click(controls[1].center(), true).search);
         assert!((h.row("b").top() - session.bottom() - 4.0).abs() <= tolerance);
     }
 }
@@ -663,12 +666,14 @@ fn settings_replaces_title_and_aligns_with_header_controls_at_all_zoom_levels() 
         h.frame(vec![], false);
         let rects = [
             "settings-button",
+            "session-search",
             ai_terminal::chrome::NEW_TERMINAL_ID,
             "sidebar-toggle",
         ]
         .map(|id| h.ctx.read_response(egui::Id::new(id)).unwrap().rect);
         assert!(text_rect(h.output.as_ref().unwrap(), "AI终端").is_none());
         assert!(h.click(rects[0].center(), false).settings);
+        assert!(h.click(rects[1].center(), false).search);
         for rect in rects {
             assert!((rect.center().y - rects[0].center().y).abs() < 0.1);
             assert!((rect.height() - rects[0].height()).abs() < 0.1);

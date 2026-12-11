@@ -43,6 +43,7 @@ Enable the floating bar to see session avatars and status above other windows. C
 | **Agent recognition** | Starting Codex, Claude Code, Qoder / Qoder CN, Kimi Code, ZCode or TRAE CLI shows the corresponding Agent icon by default. Other commands run in ordinary terminal sessions. |
 | **Task status** | See working, needs attention, completed, or failed states for supported Agents in the sidebar and floating bar. Status comes from supported lifecycle notifications and process exits; it is not a universal inference for every CLI. |
 | **Always-on-top bar** | Show only session avatars and status, up to 10 at a time. Swipe across the avatars to see more, or click one to return to its session. Press and hold the primary button briefly anywhere in the bar to move it. Scale it independently in Settings or with Ctrl+wheel over the bar. Background transparency can be adjusted immediately in Settings while avatars and status badges remain clear. |
+| **Switch sessions quickly** | Click the sidebar search icon or press Ctrl + Shift + K. Search names, projects, groups and Agents; filter working, unread or attention-needed sessions. Select with arrows and switch with Enter. |
 | **Your workspace** | Drag to reorder, rename or color sessions, collapse the sidebar, and scale the entire interface with Ctrl + mouse wheel. |
 | **Familiar terminal behavior** | Use Chinese text, ANSI colors, and system color emoji; pass clipboard images to Codex, Claude Code or Qoder CN CLI for the CLI to handle. |
 | **Project files** | Browse the project tree and view files read-only with syntax colors, line numbers and emoji. Files / Git share the right panel and standard icons. See [project files](docs/files.en.md). |
@@ -82,7 +83,7 @@ Zoom images and switch Markdown between rendered content and source. Text above 
 
 ![AI Terminal project files: tree, standard folder icons and read-only syntax highlighting](assets/readme/project-files.en.png)
 
-Switch Markdown between rendered content and source, with syntax-colored code blocks and project-local images.
+Switch Markdown between rendered content and source, with syntax-colored code blocks, project-local images and offline native typesetting for inline `$...$` and display `$$...$$` LaTeX math.
 
 ![Rendered Markdown, tables, code colors and local images](assets/readme/markdown-preview.en.png)
 
@@ -151,7 +152,7 @@ ZCode was tested with the community distribution [zcode-app-cli](https://github.
 
 Choose the Windows x64 installer or portable ZIP from GitHub Releases. For the ZIP, **extract the entire archive**, then run `ai-terminal.exe` and keep the other application files in the same directory. [GitHub downloads](https://github.com/FengLP5263/ai-terminal/releases/latest) · [Gitee ZIP mirror](https://gitee.com/fenglp5263/ai-terminal/releases)
 
-If you already use AI Terminal, click the green arrow in the header when a new version is available, then choose **Update and restart**. [Installation and in-app updates](docs/installation.en.md)
+If you already use AI Terminal, click the green arrow in the header when a new version is available, choose **Download update**, and select **Restart now** after verification. Settings → Runtime diagnostics shows manager memory, CPU, session counts and update state with an optional sanitized report. [Installation and in-app updates](docs/installation.en.md)
 
 ### 2. Open a terminal and start an Agent
 

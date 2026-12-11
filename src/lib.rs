@@ -28,6 +28,7 @@ mod floating_group;
 mod floating_hint;
 mod floating_native;
 pub mod i18n;
+pub mod session_search;
 pub mod settings;
 
 pub mod integration;

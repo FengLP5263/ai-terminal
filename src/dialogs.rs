@@ -12,7 +12,8 @@ pub fn content_width(ctx: &egui::Context) -> f32 {
     (ctx.content_rect().width() - 68.0).clamp(200.0, 360.0)
 }
 
-pub(crate) fn window<'a>(
+#[doc(hidden)]
+pub fn window<'a>(
     ctx: &egui::Context,
     id: egui::Id,
     title: &str,

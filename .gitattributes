@@ -30,3 +30,6 @@ assets/fonts/Codicons-mapping.css -text -whitespace
 # Preserve pinned Tabler SVG streams and the original MIT license on Windows.
 assets/file-icons/*.svg -text -whitespace
 assets/file-icons/LICENSE.txt -text -whitespace
+
+# Preserve upstream KaTeX font and RaTeX renderer license bytes.
+assets/math-fonts/*.txt -text -whitespace

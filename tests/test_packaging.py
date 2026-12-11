@@ -22,6 +22,26 @@ class ArchiveVerification(unittest.TestCase):
             archive.writestr('manifest.json',json.dumps(manifest))
             if unsafe:archive.writestr('../outside.txt',b'never extracted')
 
+    def test_math_font_notices_verify_embedded_font_bytes_and_keep_original_licenses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)/'root'; out=Path(folder)/'package'; fonts=Path(folder)/'fonts'
+            out.mkdir(); fonts.mkdir()
+            source=root/'assets/math-fonts'
+            shutil.copytree(packaging.ROOT/'assets/math-fonts',source)
+            record=json.loads((source/'SOURCE.json').read_text(encoding='utf-8'))
+            glyph=fonts/'KaTeX_Main-Regular.ttf'
+            glyph.write_bytes(b'synthetic font')
+            record['files']={glyph.name:{'bytes':glyph.stat().st_size,'sha256':packaging.sha(glyph)}}
+            (source/'SOURCE.json').write_text(json.dumps(record),encoding='utf-8')
+            for name in ['OFL.txt','FONT_NOTICE.txt']:shutil.copy2(source/name,fonts/name)
+            result=packaging.math_font_notices(out,fonts,root)
+            self.assertEqual(result['crate_version'],record['crate_version'])
+            self.assertEqual((out/'KaTeX-FONT-LICENSE.txt').read_bytes(),(source/'OFL.txt').read_bytes())
+            self.assertEqual((out/'RaTeX-LICENSE.txt').read_bytes(),(source/'RaTeX-LICENSE.txt').read_bytes())
+            glyph.write_bytes(b'changed font')
+            with self.assertRaisesRegex(ValueError,'math font identity mismatch'):
+                packaging.math_font_notices(out,fonts,root)
+
     def test_valid_archive_then_program_tampering_is_detected(self):
         with tempfile.TemporaryDirectory() as folder:
             good=Path(folder)/'good.zip';bad=Path(folder)/'bad.zip'

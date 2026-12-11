@@ -4,6 +4,25 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.24.0] - 2026-12-11
+
+### Added
+
+- Sidebar search and Ctrl + Shift + K find sessions by name, project, group and Agent, filter explicit states, and switch with the keyboard without replacing the original terminal. The search field and results layout stay fixed as queries or filters change.
+- Runtime diagnostics in Settings shows manager CPU, working set/private memory, session counts, preview and update states. Copying the report includes only sanitized counts and fixed state labels, with success/failure feedback from the native clipboard write.
+- Markdown preview typesets inline and display LaTeX math offline; invalid, oversized or unsupported expressions remain visible as source.
+- Windows automated checks and an isolated configurable soak probe, with real ConPTY and synthetic task states explicitly distinguished.
+
+### Improved and fixed
+
+- Quit/update first saves session metadata atomically on a worker, then closes owned terminals. Save failures preserve live sessions and allow retry.
+- Download and verification no longer restart automatically. Show source, size, average speed, ETA and live state counts, then require a separate restart decision. Ordinary Quit does not implicitly install.
+- Two bounded file-decoding workers isolate some slow image reads while preserving native attachment matching and preview budgets.
+
+### Verification
+
+- Windows regression tests cover session switching, save failures on quit and update, and image previews. The native smoke test and preview probes verified search field position, copy feedback, and formula layout. The copy-feedback probe simulated the clipboard result, and the user copied a diagnostic report in the interactive preview.
+
 ## [0.23.1] - 2026-12-11
 
 ### Fixed

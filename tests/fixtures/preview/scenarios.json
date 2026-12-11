@@ -27,7 +27,8 @@
       "src/project_files.rs",
       "src/project_files/search.rs",
       "src/project_ui/tabs.rs",
-      "src/project_preview/markdown/emoji.rs"
+      "src/project_preview/markdown/emoji.rs",
+      "src/project_media/math.rs"
     ]
   },
   {
@@ -216,6 +217,23 @@
       "src/updater/tests.rs",
       "src/updater/release.rs",
       "src/updater/http.rs"
+    ]
+  },
+  {
+    "id": "reliability",
+    "title": "退出保存、更新确认、会话快速搜索、脱敏诊断与多会话长时间运行",
+    "method": "隔离真实 CMD ConPTY、合成任务状态、原生截图、失败注入及持续采样；不执行 Agent 或模型请求；8–24 小时结果按独立报告记录",
+    "paths": [
+      "project/验收指南.md"
+    ],
+    "checks": [
+      "src/shutdown.rs",
+      "src/app.rs",
+      "src/updater/tests.rs",
+      "src/session_search.rs",
+      "src/app/diagnostics.rs",
+      "src/pasted_images.rs",
+      "examples/reliability_probe.rs"
     ]
   },
   {

@@ -175,3 +175,41 @@ fn failed_startup_checks_retry_quickly_then_back_off_and_reset_on_success() {
     updater.poll_at(&ctx, now, discover_mock);
     assert_eq!(updater.next_check, now + super::Duration::from_secs(10));
 }
+
+#[test]
+fn verified_download_waits_for_explicit_restart_and_retry_preserves_stage() {
+    let root = tempfile::tempdir().unwrap();
+    let now = super::Instant::now();
+    let ctx = egui::Context::default();
+    let mut updater = updater_at(root.path(), now);
+    let (restart, restarted) = super::mpsc::sync_channel(1);
+    updater.restart = restart;
+    updater.offer = Some(update_offer("0.18.0", &updater.current, false));
+    let staged = updater
+        .install
+        .stage(
+            super::Version::new(0, 18, 0),
+            fixture("0.18.0", b"new", b"new"),
+        )
+        .unwrap();
+    let (tx, rx) = super::mpsc::sync_channel(1);
+    tx.send(Ok(staged)).unwrap();
+    updater.task = Some(super::Task::Prepare(rx, Default::default()));
+    assert!(!updater.poll_at(&ctx, now, discover_mock));
+    assert!(updater.ready());
+    assert!(!updater.poll_at(&ctx, now + super::Duration::from_secs(7200), discover_mock));
+    // Ordinary Quit must never implicitly apply a prepared update.
+    updater.complete_shutdown();
+    assert!(restarted.try_recv().is_err());
+    assert!(updater.ready());
+    updater.request_restart(&ctx);
+    assert!(updater.poll_at(&ctx, now, discover_mock));
+    assert!(updater.cancel_shutdown());
+    assert!(updater.ready());
+    assert!(!updater.poll_at(&ctx, now, discover_mock));
+    updater.request_restart(&ctx);
+    assert!(updater.poll_at(&ctx, now, discover_mock));
+    updater.complete_shutdown();
+    assert!(restarted.try_recv().is_ok());
+    assert!(!updater.ready());
+}

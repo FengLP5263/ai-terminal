@@ -31,7 +31,11 @@ try {
     switch($Action){
         'format-check' {cargo @taskCargoArgs fmt --all -- --check}
         'build' {cargo @taskCargoArgs build --locked -j 4}
-        'test' {cargo @taskCargoArgs test --locked --workspace -j 4}
+        'test' {
+            cargo @taskCargoArgs build --locked --bins -j 4
+            if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+            cargo @taskCargoArgs test --locked --workspace -j 4
+        }
         'check' {cargo @taskCargoArgs fmt --all -- --check; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}; cargo @taskCargoArgs clippy --locked --workspace --all-targets -j 4 -- -D warnings}
         'run' {cargo @taskCargoArgs build --locked -j 4; if($LASTEXITCODE -eq 0){& (Join-Path $taskRoot 'target\debug\ai-terminal.exe')}}
         'release' {cargo @taskCargoArgs build --locked --release -j 4}

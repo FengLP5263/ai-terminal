@@ -23,7 +23,9 @@ description: 验证 ai-terminal 的离线 Rust 回归、治理脚本、Windows �
 使用 `.\scripts\windows\project.ps1 preview` 打开可交互验收项目。指南与覆盖清单联系实际样例、离线回归、原生探针和实机步骤。检查新增套件是否已登记，并在功能改动时更新 `tests/fixtures/preview/`。运行期数据放在独立 `output/preview-*/`。
 
 POSIX 配对入口见 scripts/README.md，macOS/Linux 只验证支持的静态治理／ZIP 校验。
-测试保留现有模块内和 tests/ 布局。常规 test 包括 Rust workspace 与 Python 包校验测试，不调用模型 API。
+测试保留现有模块内和 tests/ 布局。
+
+`test` 和 `ci` 先构建普通 Windows 二进制，确保干净目录中的真实 PTY 回归能找到 `ai-terminal-hook.exe`。常规 test 包括 Rust workspace 与 Python 包校验测试，不调用模型 API。
 Codex 配置测试在 CLI 未安装时可能跳过；Windows 的实际安装／真回合必须另行记录。
 smoke 使用六个真实 PowerShell PTY 和合成生命周期（覆盖六个 Agent 头像），隔离 output/ 唯一目录，验证 JSON、PNG、退出和自身 PTY 回收。
 Git Bash 原生回归使用临时 HOME 和合成启动文件，禁止执行开发者真实启动配置；覆盖登录文件优先级、PS1、别名、补全、标量／数组 PROMPT_COMMAND、目录跟踪和 Agent 入口。发现与回退测试覆盖便携路径、其他 Bash 的拒绝、缺少 Git／PowerShell 以及点击回退后的真实类型和数据保留。Git 未安装时原生 Bash 核查明确记录未运行，不宣称跨设备完全验证。
@@ -203,3 +205,5 @@ Qoder 虚拟光标实机补查：仅在用户已信任的隔离样例目录设�
 真实图片链路验收（额外授权）：必须由用户先复制非敏感测试图并明确允许读取，且指定已信任的隔离样例目录。设置 AI_TERMINAL_QODER_PROBE_DIR 和 AI_TERMINAL_CLIPBOARD_TEST_CONSENT=1 后运行 cargo test --offline --locked --lib live_qoder_cn_native_image_paste_chain -- --ignored --nocapture。只在自身 Qoder CN ConPTY 与自身 egui 事件队列中真实粘贴三次、按原生编辑键删除中间图片并清空。检测剪贴板序列发生变化立即中止；不改写剪贴板、不发送 Enter／提示词、不确认信任、不保存图像或输入正文。记录编号、匹配纹理数量、延时和退出结果；此额外实机测试不纳入常规 CI。
 
 多 CLI 布局和快速粘贴探针（Windows）：设置 AI_TERMINAL_AGENT_PROBE 为 codex、claude、qoder、qodercn、kimi、zcode 或 trae；AI_TERMINAL_QODER_PROBE_DIR 指已信任隔离样例目录。cargo test --offline --locked --lib live_agent_image_layout -- --ignored --nocapture。默认仅检查真实编辑区结构；另有用户明确图片读取授权时设置 AI_TERMINAL_CLIPBOARD_TEST_CONSENT=1 验证短间隔连续四次原生粘贴，缩略图身份与输出编号一致。新 Codex 会话刚出现提示符时即粘贴第一张，核验完整输入框确认后显示、栏位首次出现只触发一次稳定重排，迟到启动通知及未提交的 Working 状态不丢图；冷启动未知布局跨 15 秒软超时且 45 秒硬限内出现原生标记应正确关联，确认未接受则释放旧槽；滚动历史立即隐藏，正常删除仍及时同步。剪贴板无图、登录、信任界面或不识别明确记录阻挡；不发送模型请求、不改剪贴板、不确认信任。仅输出结构和计数，不输出路径、正文或像素。指定 claude 并设置 AI_TERMINAL_CLAUDE_FIXTURE_PASTE=1 时，探针在自身进程中粘贴三张合成 PNG 的路径，依次核对原生删除后的 #1、#3 和单独 #3 的原始缩略图，无需剪贴板。
+
+退出、导航和长期运行：先运行 shutdown、verified_download_waits 和 session_search 离线回归，再依照 scripts/README.md 构建并运行 Release 的 reliability_probe（新输出目录；90 秒/12 会话用于短测，28800 秒用于八小时持续测试）。真实无 profile CMD ConPTY 与合成状态分开，检查搜索/诊断截图、5 秒采样、切换至绘制 P95、原 PID 与资源回收；只管理自己的探针窗口和进程，不发送模型请求。长测、实际中文 IME、真实 Agent 兼容性不能由短测或合成事件替代。

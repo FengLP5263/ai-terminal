@@ -41,6 +41,8 @@ Windows builds compile embedded icon resources through `build.rs` and Windows SD
 - Errors return nonzero. Default checks do not upgrade dependencies, modify user data, or access remotes. Packages use unique directories under `output/packages/` and do not overwrite running previews.
 - Legacy scripts (`dev.ps1`, `smoke.ps1`, `measure-idle.ps1`, `verify-claude.py`) remain compatible and use the same safety boundaries.
 
+Windows `test` and `ci` build the regular binaries before the Rust regressions so the native terminal tests can find the companion executable in a clean target directory. Git Bash uses the same path.
+
 ## Local acceptance project
 
 ```powershell
@@ -266,3 +268,11 @@ target/release/examples/terminal_output_probe.exe output/<unique-terminal-output
 ```
 
 Native pasted-image preview verification (Windows): run cargo build --offline --locked --release --bins --example pasted_images_probe, then target/release/examples/pasted_images_probe.exe output/<unique-pasted-images>. Append the argument many to expand the default 14 fixtures to 96. Uses synthetic PNG files, the production background file decoder, simulated native markers in its own PowerShell ConPTY and probe-local egui clicks only; captures disabled, enabled, enlarged and settings screenshots. Check result.json, exit code and PTY cleanup. Does not read or alter the clipboard or start an Agent/model.
+
+### Safe exit and long-running reliability check (Windows)
+
+Build with `cargo build --offline --locked --release --bins --example reliability_probe`, then run `target/release/examples/reliability_probe.exe output/reliability-short 90 12`. Use a fresh directory and arguments `28800 12` for an eight-hour run (20–86400 seconds, 4–20 sessions). Alternate output bursts, switching, quiet periods, minimization and restoration. Only fixed local CMD fixtures run: no user profiles, Agent, clipboard read or model request. Check search.png, diagnostics.png, samples.jsonl, result.json, exit code, unchanged PTY IDs and owned-process cleanup. Switch P95 measures probe-triggered activation to completion of the UI draw, not end-to-end physical click or CLI response. Samples every five seconds measure the manager only; treat the first minute as warm-up. A short run does not substitute for the soak. The floating bar is disabled; real multi-monitor and Agent login checks are separate.
+
+GitHub Windows validation pins Rust 1.99.1 to match the release build. Cargo 1.100 changes the internal build paths used by the native regression setup. The workflow runs governance, fmt, Clippy and offline regressions only. An optional manual workflow_dispatch verifies a local ZIP without uploading release assets, using model credentials, merging or publishing. Interactive visual, installed CLI and installer checks remain separate isolated Windows desktop acceptance.
+
+Markdown math checks use the existing Release `markdown_probe` captures of emoji-and-math.md in rendered, source and narrow/zoomed views. `project_media` and `project_ui` regressions cover worker preparation, code exclusion, raw-source fallback and inline image placement. Package verifies all 20 locked-crate original TTF SHA-256 identities and bundles the assets/math-fonts record, OFL, font notice and RaTeX MIT; governance statically verifies the record and notice hashes. Old ZIPs remain verifiable.

@@ -27,10 +27,21 @@ pub(super) fn show(
             0,
         )
     };
+    let math_document = document.clone();
+    let math = move |ui: &mut egui::Ui, tex: &str, inline: bool| {
+        show_math(
+            ui,
+            math_document.markdown.as_ref().unwrap(),
+            tex,
+            inline,
+            None,
+        )
+    };
     emoji::paint_labels(ui, md.has_emoji, |ui| {
         CommonMarkViewer::new()
             .explicit_image_uri_scheme(true)
             .render_html_fn(Some(&html))
+            .render_math_fn(Some(&math))
             .show(ui, cache, &md.text);
     });
     let mut result = clicked.borrow_mut().drain(..).collect::<Vec<_>>();
@@ -42,6 +53,46 @@ pub(super) fn show(
     );
     result
 }
+fn show_math(ui: &mut egui::Ui, md: &Markdown, tex: &str, inline: bool, font_size: Option<f32>) {
+    let Some(picture) = md.math.get(&(inline, tex.to_owned())) else {
+        let delimiter = if inline { "$" } else { "$$" };
+        ui.label(format!("{delimiter}{tex}{delimiter}"))
+            .on_hover_text(i18n::tr(
+                ui.ctx(),
+                "公式暂无法排版，保留原文。",
+                "Formula could not be typeset; showing the source.",
+            ));
+        return;
+    };
+    let em = font_size.unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()).size);
+    let size = picture.em_size * em * if inline { 1.0 } else { 1.18 };
+    let width = if inline {
+        ui.max_rect().width()
+    } else {
+        ui.available_width()
+    }
+    .max(1.0);
+    let scale = (width / size.x).min(1.0);
+    let paint = |ui: &mut egui::Ui| {
+        ui.add(
+            egui::Image::from_uri(&picture.uri)
+                .fit_to_exact_size(size * scale)
+                .tint(ui.visuals().text_color()),
+        )
+        .on_hover_text(tex);
+    };
+    if inline {
+        paint(ui);
+    } else {
+        ui.vertical_centered(|ui| {
+            ui.set_min_width(width);
+            ui.add_space(6.0);
+            paint(ui);
+            ui.add_space(6.0);
+        });
+    }
+}
+
 fn block(
     ui: &mut egui::Ui,
     raw: &str,
@@ -126,7 +177,9 @@ fn centered(
     ui.vertical(|ui| {
         ui.set_min_width(ui.available_width());
         let mut start = None;
-        for (event, span) in Parser::new_ext(body, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
+        for (event, span) in
+            Parser::new_ext(body, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH)
+                .into_offset_iter()
         {
             match event {
                 Event::Start(Tag::Paragraph) => start = Some(span.start),
@@ -136,6 +189,7 @@ fn centered(
                         ui.add_space(12.0);
                     }
                 }
+                Event::DisplayMath(tex) if start.is_none() => show_math(ui, md, &tex, false, None),
                 Event::Html(raw) => block(ui, &raw, md, clicked, anchor, true, depth),
                 Event::Rule => {
                     ui.separator();
@@ -374,8 +428,9 @@ fn inline(
                 }
                 rich
             };
-        for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH) {
+        for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH) {
             let is_code = matches!(&event, Event::Code(_));
+            let inline_math = matches!(&event, Event::InlineMath(_));
             match event {
                 Event::Start(Tag::Strong) => bold = true,
                 Event::End(TagEnd::Strong) => bold = strong,
@@ -425,6 +480,15 @@ fn inline(
                             clicked.borrow_mut().push(target.clone());
                         }
                         response.on_hover_text(alt);
+                    }
+                }
+                Event::InlineMath(tex) | Event::DisplayMath(tex) => {
+                    if let Some((_, alt)) = &mut image {
+                        alt.push_str(&tex);
+                    } else if let Some((_, title)) = &mut link {
+                        title.push_str(&tex);
+                    } else {
+                        show_math(ui, md, &tex, inline_math, font_size);
                     }
                 }
                 Event::Text(value) | Event::Code(value) => {

@@ -64,6 +64,7 @@ def source_identity(root=ROOT):
     inputs += [p for p in (root/'assets/syntaxes').rglob('*') if p.is_file()]
     inputs += [p for p in (root/'assets/file-icons').rglob('*') if p.is_file()]
     inputs += [p for p in (root/'assets/companions').glob('*') if p.is_file()]
+    inputs += [p for p in (root/'assets/math-fonts').glob('*') if p.is_file()]
     for crate in ['alacritty_terminal', 'vte']:
         inputs += [root/f'vendor/{crate}/Cargo.toml']
         inputs += list((root/f'vendor/{crate}/src').rglob('*.rs'))
@@ -125,6 +126,7 @@ def verify_archive(path):
             if skill['version'] != manifest['management_cli']['skill_version'] or skill['minimum_cli_version'] != manifest['management_cli'].get('minimum_cli_version'):raise ValueError('management skill version mismatch')
         if 'fonts' in manifest and not {'Cascadia-LICENSE.txt','FONT-SOURCE.json'}.issubset(expected):raise ValueError('font license/provenance incomplete')
         if any(name not in expected for name in manifest.get('fonts',{}).get('licenses',[])):raise ValueError('declared font license missing')
+        if 'math_fonts' in manifest and not {'KaTeX-FONT-SOURCE.json','KaTeX-FONT-LICENSE.txt','KaTeX-FONT-NOTICE.txt','RaTeX-LICENSE.txt'}.issubset(expected):raise ValueError('math font license/provenance incomplete')
         if 'syntaxes' in manifest and not {'Syntax-LICENSES.json','SYNTAX-SOURCE.json'}.issubset(expected):raise ValueError('syntax license/provenance incomplete')
         if 'file_icons' in manifest and not {'FILE-ICONS-SOURCE.json','Tabler-Icons-LICENSE.txt'}.issubset(expected):raise ValueError('file icon license/provenance incomplete')
         for name,record in manifest['files'].items():
@@ -166,9 +168,32 @@ def write_archive(folder,path):
         for item in sorted(Path(folder).rglob('*')):
             if item.is_file():archive.write(item,item.relative_to(folder).as_posix())
 
+def math_font_notices(folder, font_root, root=ROOT):
+    source=root/'assets/math-fonts'
+    record=json.loads((source/'SOURCE.json').read_text(encoding='utf-8'))
+    if set(record['files'])!={p.name for p in font_root.glob('*.ttf')}:
+        raise ValueError('math font source set mismatch')
+    for name,identity in record['files'].items():
+        file=font_root/name
+        if Path(name).name!=name or file.stat().st_size!=identity['bytes'] or sha(file)!=identity['sha256']:
+            raise ValueError('math font identity mismatch: '+name)
+    destinations={'OFL.txt':'KaTeX-FONT-LICENSE.txt','FONT_NOTICE.txt':'KaTeX-FONT-NOTICE.txt','RaTeX-LICENSE.txt':'RaTeX-LICENSE.txt'}
+    if set(record['notices'])!=set(destinations):raise ValueError('math font notices incomplete')
+    for name,destination in destinations.items():
+        identity=record['notices'][name]
+        file=source/name
+        if file.stat().st_size!=identity['bytes'] or sha(file)!=identity['sha256']:
+            raise ValueError('math font notice identity mismatch: '+name)
+        if name!='RaTeX-LICENSE.txt' and (font_root/name).read_bytes()!=file.read_bytes():
+            raise ValueError('math font original notice mismatch: '+name)
+        shutil.copy2(file,folder/destination)
+    shutil.copy2(source/'SOURCE.json',folder/'KaTeX-FONT-SOURCE.json')
+    return {'crate_version':record['crate_version'],'source_record':'KaTeX-FONT-SOURCE.json','licenses':list(destinations.values())}
+
 def dependencies(cargo,folder):
     metadata=json.loads(command(cargo+['metadata','--locked','--offline','--format-version','1','--filter-platform','x86_64-pc-windows-msvc']).stdout)
     inventory=[]
+    math_fonts=None
     for package in sorted(metadata['packages'],key=lambda p:(p['name'],p['version'])):
         base=Path(package['manifest_path']).parent
         found=set()
@@ -177,6 +202,12 @@ def dependencies(cargo,folder):
             if item.is_file() and item.resolve().is_relative_to(base.resolve()):found.add(item)
         for item in base.iterdir():
             if item.is_file() and item.name.upper().startswith(('LICENSE','COPYING','NOTICE')):found.add(item)
+        if package['name'].startswith('ratex-'):
+            found.add(ROOT/'assets/math-fonts/RaTeX-LICENSE.txt')
+        if package['name']=='ratex-katex-fonts':
+            math_fonts=math_font_notices(folder,base/'fonts')
+            if package['version']!=math_fonts['crate_version']:raise ValueError('math font crate version mismatch')
+            found.update([base/'fonts/OFL.txt',base/'fonts/FONT_NOTICE.txt'])
         if package['name']=='onig_sys':
             native_license=base/'oniguruma/COPYING'
             if not native_license.is_file():raise ValueError('Oniguruma native license missing')
@@ -191,6 +222,7 @@ def dependencies(cargo,folder):
                 copied.append(target.relative_to(folder).as_posix())
         inventory.append({'name':package['name'],'version':package['version'],'license_expression':package.get('license'),'repository':package.get('repository'),'license_files':copied,'license_text_available':bool(found)})
     (folder/'dependencies.json').write_text(json.dumps({'scope':'Cargo locked Windows-target metadata, not a binary-completeness claim','packages':inventory,'license_text_missing':[p['name']+'@'+p['version'] for p in inventory if not p['license_text_available']]},ensure_ascii=False,indent=2),encoding='utf-8')
+    return math_fonts
 
 def syntax_sources(root=ROOT):
     base=root/'assets/syntaxes'
@@ -286,7 +318,8 @@ def build(allow_dirty=False):
     (folder/'README.txt').write_text('ai-terminal '+version+'\n\n请完整解压。ai-terminal.exe、ai-terminal-hook.exe、ai-terminal-cli.exe、conpty.dll 和 OpenConsole.exe 必须放在同一目录。双击 ai-terminal.exe 默认进入 PowerShell；左上角＋可新建 PowerShell、CMD 或 Git Bash，在终端中输入 codex、claude、qoder、qodercn、kimi、zcode 或 traecli。\n会话数据在 %LOCALAPPDATA%/ai-terminal；退出只回收本程序拥有的会话进程。\nCodex 默认使用原生状态与共享 agents 总览；旧版没有原生通知时，可显式运行 codex --no-daemon 并在 /hooks 审查兼容 hook。共享后台任务由 Codex 自身管理。Kimi 使用原生任务状态；TRAE 在 /hooks 审查本次任务 hook；社区 ZCode 使用无凭据基础设置快照接入开始／工具／完成，自定义配置时跳过接入。真实模型回合待用户验收，限制见双语更新日志。版本、源码与原生组件身份见 manifest.json；许可证随包携带。\n\nExtract the complete archive. Keep ai-terminal.exe, ai-terminal-hook.exe, ai-terminal-cli.exe, conpty.dll and OpenConsole.exe together. Double-click ai-terminal.exe for PowerShell; use + for PowerShell, CMD or Git Bash, then run codex, claude, qoder, qodercn, kimi, zcode or traecli.\nSession data: %LOCALAPPDATA%/ai-terminal. Exit closes only owned sessions. Codex uses native lifecycle and the shared agents overview by default. Older CLIs without native events can run codex --no-daemon and review compatibility hooks in /hooks. Codex owns shared background tasks. Kimi uses native task events. Review TRAE session hooks in /hooks. Community ZCode uses a credential-free basic settings snapshot for start/tools/completion and skips injection for custom configuration. Real model-turn acceptance remains with the user; see the bilingual changelog for limitations. See manifest.json and the included licenses for source/runtime identity.\n',encoding='utf-8')
     with (folder/'README.txt').open('a',encoding='utf-8',newline='\n') as guide:
         guide.write('\n原生管理 CLI / Native management CLI: ai-terminal-cli.exe --help\nAgent Skill: skills/ai-terminal/SKILL.md; CLI: docs/cli.md / docs/cli.en.md; docs/skills.md / docs/skills.en.md.\n')
-    dependencies(cargo,folder)
+    math_fonts=dependencies(cargo,folder)
+    if math_fonts is None:raise ValueError('locked math font dependency missing')
     head=command(['git','rev-parse','--verify','HEAD'],check=False)
     manifest={'format_version':2,'version':version,'platform':'windows-x64','git_commit':head.stdout.strip() if head.returncode==0 else None,'dirty':dirty,'rustc':command(['rustc','-V']).stdout.strip(),'source_sha256':source_identity(),'source_scope':'Cargo manifests/lock, build.rs, production Rust, local egui_glow sources/shaders, winit build sources/assets, alacritty_terminal/vte manifests/sources, font/icon/branding/companion/native-console assets','native_console':native,'build':'cargo build --locked --release','published':False,'files':{}}
     manifest['source_scope']+=', bilingual changelog, public management skill and CLI documentation'
@@ -296,6 +329,8 @@ def build(allow_dirty=False):
     manifest['source_scope']+=', syntax license/provenance assets'
     manifest['syntaxes']=syntaxes
     manifest['fonts']=fonts
+    manifest['math_fonts']=math_fonts
+    manifest['source_scope']+=', KaTeX math font identities and RaTeX licenses'
     manifest['file_icons']=file_icon_notices(folder)
     manifest['source_scope']+=', file icon SVG/license/provenance assets'
     for item in sorted(folder.rglob('*')):

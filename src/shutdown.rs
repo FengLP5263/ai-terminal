@@ -10,6 +10,36 @@ use std::{
 
 const MAX_CLOSERS: usize = 4;
 
+/// Saving owns only the metadata snapshot. Live resources remain with App
+/// until this task has reported success.
+pub struct SaveTask(Receiver<Result<(), String>>);
+
+impl SaveTask {
+    pub fn start(
+        save: impl FnOnce() -> Result<(), String> + Send + 'static,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("session-save".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(save))
+                    .unwrap_or_else(|_| Err("Session settings could not be saved".into()));
+                let _ = tx.send(result);
+                wake();
+            })?;
+        Ok(Self(rx))
+    }
+
+    pub fn poll(&self) -> Option<Result<(), String>> {
+        match self.0.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err("Save worker stopped unexpectedly".into())),
+        }
+    }
+}
+
 pub struct ShutdownTask {
     result: Receiver<Result<(), String>>,
     done: Arc<AtomicUsize>,
@@ -17,26 +47,21 @@ pub struct ShutdownTask {
 }
 
 impl ShutdownTask {
-    pub fn start<T, F>(
+    pub fn start<T: Send + 'static>(
         items: Vec<T>,
-        save: F,
         wake: Arc<dyn Fn() + Send + Sync>,
-    ) -> std::io::Result<Self>
-    where
-        T: Send + 'static,
-        F: FnOnce() -> Result<(), String> + Send + 'static,
-    {
+    ) -> std::io::Result<Self> {
         let total = items.len();
         let done = Arc::new(AtomicUsize::new(0));
         let completed = done.clone();
         let (result_tx, result) = mpsc::channel();
         // Wait for the payload on a bounded channel so starting the coordinator
         // never waits for a terminal or its child process.
-        let (work_tx, work_rx) = mpsc::sync_channel::<(Vec<T>, F)>(1);
+        let (work_tx, work_rx) = mpsc::sync_channel::<Vec<T>>(1);
         std::thread::Builder::new()
             .name("session-shutdown".into())
             .spawn(move || {
-                let Ok((items, save)) = work_rx.recv() else {
+                let Ok(items) = work_rx.recv() else {
                     return;
                 };
                 let queue = Arc::new(Mutex::new(VecDeque::from(items)));
@@ -52,9 +77,7 @@ impl ShutdownTask {
                         workers.push(worker);
                     }
                 }
-                // Saving and closing are independent; neither runs on the UI thread.
-                let mut saved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(save))
-                    .unwrap_or_else(|_| Err("Session settings could not be saved".into()));
+                let mut saved = Ok(());
                 // If thread creation failed, the coordinator finishes remaining jobs.
                 close_items(queue, completed, wake.clone());
                 for worker in workers {
@@ -66,7 +89,7 @@ impl ShutdownTask {
                 wake();
             })?;
         work_tx
-            .send((items, save))
+            .send(items)
             .map_err(|_| std::io::Error::other("shutdown worker unavailable"))?;
         Ok(Self {
             result,
@@ -132,7 +155,6 @@ mod tests {
                 entered: entered_tx,
                 release: release_rx,
             }],
-            || Ok(()),
             Arc::new(|| {}),
         )
         .unwrap();
@@ -153,13 +175,8 @@ mod tests {
     }
 
     #[test]
-    fn saving_errors_are_reported_after_all_owned_resources_are_closed() {
-        let task = ShutdownTask::start(
-            vec![(), (), ()],
-            || Err("save failed".into()),
-            Arc::new(|| {}),
-        )
-        .unwrap();
+    fn saving_errors_are_reported_without_owning_resources() {
+        let task = SaveTask::start(|| Err("save failed".into()), Arc::new(|| {})).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         loop {
             if let Some(result) = task.poll() {
@@ -169,6 +186,5 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
-        assert_eq!(task.progress(), (3, 3));
     }
 }

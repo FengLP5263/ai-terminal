@@ -51,3 +51,7 @@ Git 分支、提交、复制和文件图标采用微软 [VS Code Codicons](https
 文件类型使用 [Tabler Icons](https://github.com/tabler/tabler-icons) 的原始 outline SVG（MIT），仅在运行时应用界面配色。固定提交、逐文件 SHA-256 与原始许可见 [SOURCE.json](assets/file-icons/SOURCE.json) 和 [LICENSE.txt](assets/file-icons/LICENSE.txt)。ZIP 携带 `Tabler-Icons-LICENSE.txt` 与 `FILE-ICONS-SOURCE.json`。
 
 本地 SVG 栅格化使用 resvg／usvg 0.45.1（Apache-2.0 OR MIT）与 tiny-skia 0.11.4（BSD-3-Clause），锁定于 Cargo.lock，原始许可随依赖清单归档。不启用文本、系统字体或光栅图像功能；只渲染随程序内嵌的图标，不加载项目 SVG 或浏览器运行时。
+
+## Markdown 数学排版
+
+[RaTeX](https://github.com/erweixin/RaTeX) 的 parser/layout/svg/types 固定为 0.1.15（MIT），只在文档后台线程生成本地 SVG；复用既有 resvg 栅格化，不引入浏览器或 JavaScript 运行时。数学字形来自锁定的 ratex-katex-fonts 0.1.16 所内嵌的 20 个 KaTeX 原始 TTF（SIL OFL 1.1）。逐文件字节数、SHA-256、crate 修订及原始许可见 [数学字体来源](assets/math-fonts/SOURCE.json)、[KaTeX OFL](assets/math-fonts/OFL.txt)、[字体来源声明](assets/math-fonts/FONT_NOTICE.txt) 与 [RaTeX MIT](assets/math-fonts/RaTeX-LICENSE.txt)。不安装系统字体；仅在公式需要中文时按已知 Windows 字体路径读取回退字体。ZIP 收录来源和原始许可并在打包时核对锁定 crate 的字体字节。
