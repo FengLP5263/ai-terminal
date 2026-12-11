@@ -41,6 +41,8 @@ Windows builds compile embedded icon resources through `build.rs` and Windows SD
 - Errors return nonzero. Default checks do not upgrade dependencies, modify user data, or access remotes. Packages use unique directories under `output/packages/` and do not overwrite running previews.
 - Legacy scripts (`dev.ps1`, `smoke.ps1`, `measure-idle.ps1`, `verify-claude.py`) remain compatible and use the same safety boundaries.
 
+Windows `test` and `ci` build the regular binaries before the Rust regressions so the native terminal tests can find the companion executable in a clean target directory. Git Bash uses the same path.
+
 ## Local acceptance project
 
 ```powershell

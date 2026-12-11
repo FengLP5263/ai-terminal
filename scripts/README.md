@@ -46,6 +46,8 @@ Windows 构建由 `build.rs` 编译程序图标资源；需 Windows SDK 的 rc.e
 - 错误返回非零；默认检查不升级依赖、不改用户数据、不操作远端。新包在 output/packages/ 唯一目录，不覆盖运行中的预览。
 - 旧 scripts/dev.ps1、smoke.ps1、measure-idle.ps1、verify-claude.py 保留为兼容实现；使用同一权限和失败边界。
 
+Windows 的 `test` 和 `ci` 在运行 Rust 回归前先构建普通程序与辅助程序，确保干净构建目录的原生终端测试也能找到辅助程序。Git Bash 入口沿用同一流程。
+
 ## 本地验收项目
 
 ```powershell

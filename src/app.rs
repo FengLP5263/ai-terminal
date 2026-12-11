@@ -3047,7 +3047,8 @@ Send-State 'state=clear'; Wait-Step 5
         let backend = TerminalBackend::new(981, ctx.clone(), app.pty_sender.clone(), egui_term::BackendSettings {
             shell: "powershell.exe".into(),
             args: vec!["-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(),
-                "Start-Sleep -Milliseconds 500; $e=[char]27; [Console]::Write($e.ToString()+']7501;state=working:app=codex'+[char]7+$e+']0;Recovered thread | project'+[char]7+$e+']7501;state=done:app=codex'+[char]7); Start-Sleep -Seconds 15".into()],
+                "while (-not [IO.File]::Exists('emit-codex-fixture')) { Start-Sleep -Milliseconds 25 }; $e=[char]27; [Console]::Write($e.ToString()+']7501;state=working:app=codex'+[char]7+$e+']0;Recovered thread | project'+[char]7+$e+']7501;state=done:app=codex'+[char]7); Start-Sleep -Seconds 15".into()],
+            working_directory: Some(root.path().into()),
             ..Default::default()
         }).unwrap();
         backend.set_visible(false);
@@ -3055,12 +3056,15 @@ Send-State 'state=clear'; Wait-Step 5
         let pid = backend.pty_id();
         session.job = Some(crate::platform::ProcessJob::attach(pid).unwrap());
         session.backend = Some(backend);
+        // Release the fixture once notifications are enabled and the child is owned.
+        std::fs::write(root.path().join("emit-codex-fixture"), []).unwrap();
         // Let ConPTY queue its native event before applying a delayed start receipt.
+        let deadline = Instant::now() + Duration::from_secs(20);
         let notice = loop {
             let (id, event) = app
                 .pty_receiver
-                .recv_timeout(Duration::from_secs(8))
-                .unwrap();
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("hidden ConPTY did not report the native lifecycle fixture");
             if id == 981
                 && matches!(&event, PtyEvent::Title(title) if title.starts_with(egui_term::CODEX_PROGRAM_EVENT))
             {
