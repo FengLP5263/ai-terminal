@@ -12,7 +12,9 @@ use std::{
 };
 
 mod markdown;
+mod math;
 pub use markdown::{MarkdownHeading, MarkdownTable, prepare_markdown};
+pub use math::MathPicture;
 
 pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_SOURCE_PIXELS: u64 = 32 * 1024 * 1024;
@@ -58,6 +60,7 @@ pub struct Markdown {
     pub tables: Vec<MarkdownTable>,
     pub centered: Vec<String>,
     pub headings: Vec<MarkdownHeading>,
+    pub math: BTreeMap<(bool, String), MathPicture>,
 }
 fn extension(path: &Path) -> String {
     path.extension()
@@ -118,7 +121,14 @@ pub fn read_image(
 
 /// Only explicitly pasted paths arrive here from the bounded preview worker.
 pub(crate) fn read_pasted_image(path: &Path, max_edge: u32) -> Result<PreviewImage, FileError> {
-    decode_image(path, &image_bytes(path)?, max_edge)
+    // A slow file read must not monopolize the decoder, but full-resolution
+    // raster allocations still have a single decode budget across paste workers.
+    let bytes = image_bytes(path)?;
+    static DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _permit = DECODE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    decode_image(path, &bytes, max_edge)
 }
 
 fn image_bytes(path: &Path) -> Result<Vec<u8>, FileError> {

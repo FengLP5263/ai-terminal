@@ -722,7 +722,6 @@ impl App {
                     let context = ctx.clone();
                     let task = crate::shutdown::ShutdownTask::start(
                         vec![resources],
-                        || Ok(()),
                         Arc::new(move || context.request_repaint_of(egui::ViewportId::ROOT)),
                     )
                     .map_err(|e| ApiError::new("cleanup_failed", e.to_string()))?;

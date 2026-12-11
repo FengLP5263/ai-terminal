@@ -278,3 +278,11 @@ target/release/examples/terminal_output_probe.exe output/<unique-terminal-output
 ```
 
 图片粘贴预览的原生核查（Windows）：在项目工具链下运行 cargo build --offline --locked --release --bins --example pasted_images_probe，随后运行 target/release/examples/pasted_images_probe.exe output/<unique-pasted-images>。追加参数 many 可将 14 个样例扩展至 96 个。只用合成 PNG 文件、正式后台图片文件解码、自身 PowerShell ConPTY 模拟原生占位符与自身 egui 点击，捕获关闭、开启、放大和设置四图并核对 result.json、退出码、PTY 回收；不读取或改写剪贴板、不启动 Agent 或模型。
+
+### 会话安全与长时间运行核查（Windows）
+
+先构建 `cargo build --offline --locked --release --bins --example reliability_probe`，再运行 `target/release/examples/reliability_probe.exe output/reliability-short 90 12`。完整 8 小时核查使用新目录和参数 `28800 12`（允许 20–86400 秒、4–20 个会话）。每轮交替批量输出、切换、静置、最小化和恢复；固定本地 CMD 样例，不加载用户 profile，不启动 Agent、不读取剪贴板或调用模型。检查 search.png、diagnostics.png、samples.jsonl、result.json 及退出码，并核对原 PID 在整个运行中不变、退出后均回收。切换 P95 是探针发起切换至本次 UI 绘制完成的时间，不代表真实物理点击和 CLI 响应的整条链路。采样每 5 秒，仅测管理器自身，首分钟为预热；长跑不能用短测试替代。探针不启动浮窗，真实多屏和 Agent 登录仍另行验收。
+
+GitHub 的 Windows validation 仅执行治理、fmt、Clippy 和离线回归；手动 workflow_dispatch 可选本地 ZIP 核验，不上传发行附件、不使用模型凭据、不自动合并或发布。交互视觉、实际 CLI 和安装验收仍在隔离 Windows 桌面执行。
+
+Markdown 数学公式核查沿用 Release 的 `markdown_probe`，分别检查 emoji-and-math.md 的渲染、源码与窄窗口缩放 PNG；`project_media` 和 `project_ui` 回归核对后台准备、代码不识别为公式、原文回退及行内图片位置。数学字体校验由 package 校验锁定 crate 内 20 个原始 TTF 的 SHA-256，并把 assets/math-fonts 的源记录、OFL、字体声明与 RaTeX MIT 随 ZIP 归档；治理静态校验源记录和许可哈希。旧 ZIP 仍可只读验证。

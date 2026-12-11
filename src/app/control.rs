@@ -244,7 +244,6 @@ impl App {
                     let context = ctx.clone();
                     match crate::shutdown::ShutdownTask::start(
                         vec![resources],
-                        || Ok(()),
                         Arc::new(move || context.request_repaint_of(egui::ViewportId::ROOT)),
                     ) {
                         Ok(task) => self.control_closers.push(task),

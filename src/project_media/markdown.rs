@@ -28,6 +28,7 @@ pub(super) fn options() -> Options {
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_HEADING_ATTRIBUTES
+        | Options::ENABLE_MATH
 }
 fn code_path(info: &str) -> String {
     let language = info.split_whitespace().next().unwrap_or("txt");
@@ -71,6 +72,7 @@ pub fn prepare_markdown(
         tables: vec![],
         centered: vec![],
         headings: vec![],
+        math: BTreeMap::new(),
     };
     let mut depth = 0usize;
     let mut replacements = vec![];
@@ -251,6 +253,9 @@ pub fn prepare_markdown(
     let mut image_uris = vec![];
     let mut seen_images = BTreeSet::new();
     let mut event_count = 0;
+    let mut math_seen = BTreeSet::new();
+    let mut math_requests = Vec::new();
+    let mut math_source_bytes = 0;
     for fragment in std::iter::once(&md.text)
         .chain(md.centered.iter())
         .chain(md.tables.iter().flat_map(|t| t.rows.iter().flatten()))
@@ -275,7 +280,18 @@ pub fn prepare_markdown(
                 Event::End(_) => rendered_depth = rendered_depth.saturating_sub(1),
                 _ => {}
             }
+            let inline_math = matches!(&event, Event::InlineMath(_));
             match event {
+                Event::InlineMath(tex) | Event::DisplayMath(tex) => {
+                    if tex.len() <= math::MAX_FORMULA_BYTES
+                        && math_requests.len() < math::MAX_FORMULAS
+                        && math_source_bytes + tex.len() <= math::MAX_FORMULA_SOURCE_BYTES
+                        && math_seen.insert((inline_math, tex.to_string()))
+                    {
+                        math_source_bytes += tex.len();
+                        math_requests.push((inline_math, tex.to_string()));
+                    }
+                }
                 Event::Start(Tag::Link { dest_url, .. }) => {
                     links.insert(dest_url.to_string());
                 }
@@ -324,6 +340,18 @@ pub fn prepare_markdown(
             return Err(FileError::Cancelled);
         }
         md.images.insert(uri, image);
+    }
+    let mut math_pixels = 0usize;
+    for (inline, tex) in math_requests {
+        if cancelled() {
+            return Err(FileError::Cancelled);
+        }
+        let uri = format!("ai-terminal-math://{marker}/{}", md.math.len());
+        if let Some(picture) = math::render(&tex, inline, uri, math::MAX_MATH_PIXELS - math_pixels)
+        {
+            math_pixels += picture.pixels.pixels.len();
+            md.math.insert((inline, tex), picture);
+        }
     }
     md.links = links.into_iter().collect();
     Ok(Some(md))

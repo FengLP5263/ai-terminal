@@ -10,8 +10,7 @@ use semver::Version;
 use std::{
     io,
     sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
+        Arc, Mutex,
         mpsc::{self, Receiver, SyncSender, TryRecvError},
     },
     time::{Duration, Instant},
@@ -108,10 +107,20 @@ impl Offer {
         matches!(&self.payload, Payload::Remote(release) if release.incomplete)
     }
 
-    fn prepare(self, install: Install, progress: &AtomicU32) -> io::Result<Staged> {
+    pub fn package_bytes(&self) -> Option<usize> {
+        match &self.payload {
+            Payload::Remote(release) => Some(release.size()),
+            #[cfg(feature = "update-preview")]
+            Payload::Local(_) => None,
+        }
+    }
+
+    fn prepare(self, install: Install, progress: &Mutex<DownloadProgress>) -> io::Result<Staged> {
         let bytes = match &self.payload {
-            Payload::Remote(release) => release.download(|fraction| {
-                progress.store((fraction * 100.0) as u32, Ordering::Relaxed);
+            Payload::Remote(release) => release.download(|source, received, total| {
+                if let Ok(mut progress) = progress.lock() {
+                    progress.report(source, received, total);
+                }
             })?,
             #[cfg(feature = "update-preview")]
             Payload::Local(archive) => {
@@ -128,14 +137,63 @@ impl Offer {
                 bytes
             }
         };
-        progress.store(100, Ordering::Relaxed);
+        if let Ok(mut progress) = progress.lock() {
+            progress.verifying = true;
+            progress.received = bytes.len();
+            progress.total = bytes.len();
+        }
         install.stage(self.version, bytes)
+    }
+}
+
+/// Progress contains only a fixed source label and byte counts.
+#[derive(Clone, Debug)]
+pub struct DownloadProgress {
+    pub source: &'static str,
+    pub received: usize,
+    pub total: usize,
+    pub verifying: bool,
+    began: Instant,
+}
+
+impl Default for DownloadProgress {
+    fn default() -> Self {
+        Self {
+            source: "",
+            received: 0,
+            total: 0,
+            verifying: false,
+            began: Instant::now(),
+        }
+    }
+}
+
+impl DownloadProgress {
+    fn report(&mut self, source: &'static str, received: usize, total: usize) {
+        if source != self.source || received < self.received {
+            self.began = Instant::now();
+        }
+        self.source = source;
+        self.received = received.min(total);
+        self.total = total;
+    }
+
+    pub fn bytes_per_second(&self) -> f64 {
+        self.received as f64 / self.began.elapsed().as_secs_f64().max(0.1)
+    }
+
+    pub fn fraction(&self) -> f32 {
+        if self.total == 0 {
+            0.0
+        } else {
+            self.received as f32 / self.total as f32
+        }
     }
 }
 
 enum Task {
     Check(Receiver<io::Result<Option<Offer>>>),
-    Prepare(Receiver<io::Result<Staged>>, Arc<AtomicU32>),
+    Prepare(Receiver<io::Result<Staged>>, Arc<Mutex<DownloadProgress>>),
 }
 
 type Discover = fn(Source, &Version) -> io::Result<Option<Offer>>;
@@ -151,6 +209,7 @@ pub struct Updater {
     retry_step: usize,
     task: Option<Task>,
     staged: Option<Staged>,
+    restart_requested: bool,
     activate: bool,
     restart: SyncSender<Staged>,
 }
@@ -176,6 +235,7 @@ impl Updater {
             retry_step: 0,
             task: None,
             staged: None,
+            restart_requested: false,
         }
     }
 
@@ -190,6 +250,9 @@ impl Updater {
     }
 
     fn poll_at(&mut self, ctx: &egui::Context, now: Instant, discover: Discover) -> bool {
+        if self.staged.is_some() {
+            return self.restart_requested;
+        }
         match self.task.as_ref() {
             Some(Task::Check(receiver)) => match receiver.try_recv() {
                 Ok(offer) => {
@@ -243,7 +306,13 @@ impl Updater {
                 Ok(Ok(staged)) => {
                     self.task = None;
                     self.staged = Some(staged);
-                    return true;
+                    // Downloads never grant permission to terminate a running CLI.
+                    // Only the isolated explicit auto-apply probe is exempt.
+                    #[cfg(feature = "update-preview")]
+                    if matches!(self.source, Source::Preview { apply: true, .. }) {
+                        self.restart_requested = true;
+                    }
+                    return self.restart_requested;
                 }
                 Ok(Err(error)) => {
                     self.task = None;
@@ -274,14 +343,14 @@ impl Updater {
     }
 
     pub fn start(&mut self, ctx: &egui::Context) {
-        if matches!(self.task, Some(Task::Prepare(..))) {
+        if self.staged.is_some() || matches!(self.task, Some(Task::Prepare(..))) {
             return;
         }
         let Some(offer) = self.offer.clone() else {
             return;
         };
         let install = self.install.clone();
-        let progress = Arc::new(AtomicU32::new(0));
+        let progress = Arc::new(Mutex::new(DownloadProgress::default()));
         let report = progress.clone();
         self.error = None;
         match background(ctx, move || offer.prepare(install, &report)) {
@@ -290,21 +359,56 @@ impl Updater {
         }
     }
 
-    pub fn progress(&self) -> Option<u32> {
+    pub fn progress(&self) -> Option<DownloadProgress> {
         match &self.task {
-            Some(Task::Prepare(_, progress)) => Some(progress.load(Ordering::Relaxed)),
+            Some(Task::Prepare(_, progress)) => progress.lock().ok().map(|p| p.clone()),
             _ => None,
         }
     }
 
+    pub fn ready(&self) -> bool {
+        self.staged.is_some()
+    }
+
+    pub fn request_restart(&mut self, ctx: &egui::Context) {
+        if self.ready() {
+            self.restart_requested = true;
+            self.open = false;
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }
+    }
+
     pub fn complete_shutdown(&mut self) {
-        if let Some(staged) = self.staged.take() {
+        if std::mem::take(&mut self.restart_requested)
+            && let Some(staged) = self.staged.take()
+        {
             let _ = self.restart.try_send(staged);
         }
     }
 
-    pub fn cancel_shutdown(&mut self) {
-        self.staged = None;
+    pub fn cancel_shutdown(&mut self) -> bool {
+        let requested = std::mem::take(&mut self.restart_requested);
+        if requested {
+            self.open = true;
+        }
+        requested
+    }
+
+    /// No error strings, paths, URLs or release text enter diagnostics.
+    pub fn diagnostic_state(&self) -> &'static str {
+        if self.ready() {
+            "ready"
+        } else if matches!(self.task, Some(Task::Prepare(..))) {
+            "downloading"
+        } else if self.error.is_some() {
+            "error"
+        } else if self.offer.is_some() {
+            "available"
+        } else if matches!(self.task, Some(Task::Check(..))) {
+            "checking"
+        } else {
+            "idle"
+        }
     }
 
     pub fn first_frame(&mut self, ctx: &egui::Context, frame: u64) -> io::Result<()> {

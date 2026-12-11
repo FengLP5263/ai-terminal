@@ -202,7 +202,14 @@ fn choose(
 }
 
 impl Release {
-    pub(super) fn download(&self, report: impl FnMut(f32)) -> io::Result<Vec<u8>> {
+    pub(super) fn size(&self) -> usize {
+        self.size
+    }
+
+    pub(super) fn download(
+        &self,
+        report: impl FnMut(&'static str, usize, usize),
+    ) -> io::Result<Vec<u8>> {
         self.download_with(report, |mirror, path, limits, progress| {
             http::get(mirror.host(), path, limits, progress)
         })
@@ -210,7 +217,7 @@ impl Release {
 
     fn download_with(
         &self,
-        mut report: impl FnMut(f32),
+        mut report: impl FnMut(&'static str, usize, usize),
         mut fetch: impl FnMut(
             Mirror,
             &str,
@@ -230,7 +237,7 @@ impl Release {
             if remaining.is_zero() {
                 break;
             }
-            report(0.0);
+            report(mirror.host(), 0, self.size);
             // Switch on the first failed transfer when an identical mirror was verified.
             // The last source keeps the existing bounded range-resume behavior.
             let retries = if self.fallback && index == 0 {
@@ -242,7 +249,7 @@ impl Release {
                 mirror,
                 &mirror.attachment(&tag, &self.name),
                 ResponseLimits::archive(self.size).with_budget(remaining, retries),
-                &mut |received| report((received as f32 / self.size as f32).min(1.0)),
+                &mut |received| report(mirror.host(), received.min(self.size), self.size),
             )
             .and_then(|bytes| {
                 if bytes.len() != self.size || package::digest(&bytes)? != self.sha256 {
@@ -360,7 +367,7 @@ mod tests {
         let began = Instant::now();
         let mut progress = 0.0;
         let bytes = release
-            .download(|value| progress = value)
+            .download(|_, received, total| progress = received as f32 / total as f32)
             .expect("download and verify update asset");
         assert_eq!(progress, 1.0);
         let stage = tempfile::tempdir().unwrap();
@@ -388,7 +395,7 @@ mod tests {
         .expect("published Gitee update");
         assert_eq!(release.primary, Mirror::Gitee);
         let bytes = release
-            .download(|_| {})
+            .download(|_, _, _| {})
             .expect("download and verify Gitee ZIP");
         let stage = tempfile::tempdir().unwrap();
         package::extract(bytes, &release.version, stage.path(), false).unwrap();
@@ -438,7 +445,7 @@ mod tests {
             let mut progress = Vec::new();
             let result = release
                 .download_with(
-                    |v| progress.push(v),
+                    |source, received, total| progress.push((source, received, total)),
                     |mirror, path, _, report| {
                         attempts.push(mirror);
                         assert_eq!(path, mirror.attachment("app-v0.22.1", &release.name));
@@ -458,7 +465,15 @@ mod tests {
                 .unwrap();
             assert_eq!(result, zip);
             assert_eq!(attempts, [Mirror::Gitee, Mirror::GitHub]);
-            assert_eq!(progress, [0.0, 5.0 / zip.len() as f32, 0.0, 1.0]);
+            assert_eq!(
+                progress,
+                [
+                    ("gitee.com", 0, zip.len()),
+                    ("gitee.com", 5, zip.len()),
+                    ("github.com", 0, zip.len()),
+                    ("github.com", zip.len(), zip.len())
+                ]
+            );
         }
     }
 
@@ -499,7 +514,7 @@ mod tests {
         // A failed fallback cannot return bytes from either unverified source.
         assert!(
             chosen
-                .download_with(|_| {}, |_, _, _, _| Ok(vec![0; chosen.size]))
+                .download_with(|_, _, _| {}, |_, _, _, _| Ok(vec![0; chosen.size]))
                 .is_err()
         );
     }

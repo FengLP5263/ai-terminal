@@ -228,6 +228,10 @@ impl View {
                         .map_err(|e| crate::project_ui::error_message(e, locale)),
                 );
             }
+            for picture in md.math.values() {
+                self.uris.push(picture.uri.clone());
+                images.insert(picture.uri.clone(), Ok(picture.pixels.clone()));
+            }
         }
     }
     pub fn show(

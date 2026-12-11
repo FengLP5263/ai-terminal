@@ -3,7 +3,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock, Weak,
+        Arc, Mutex, OnceLock, Weak,
         mpsc::{self, Receiver, SyncSender, TryRecvError},
     },
     time::{Duration, Instant},
@@ -32,6 +32,7 @@ const REDRAW_SETTLE: Duration = Duration::from_millis(280);
 // Windows CF_HDROP itself bounds a single file list to 1,024 paths.
 // This bounds concurrent decode work, not how many attachments are retained.
 const FILE_DECODE_QUEUE: usize = 1024;
+const FILE_DECODE_WORKERS: usize = 2;
 pub const ROW_HEIGHT: f32 = 72.0;
 
 struct FilePreviewRequest {
@@ -47,32 +48,50 @@ struct FileDecode {
     _alive: Arc<()>,
 }
 
+fn file_preview_pool(
+    decode: fn(&Path) -> Option<PreparedPreview>,
+) -> Option<SyncSender<FilePreviewRequest>> {
+    let (sender, receiver) = mpsc::sync_channel::<FilePreviewRequest>(FILE_DECODE_QUEUE);
+    let receiver = Arc::new(Mutex::new(receiver));
+    let mut workers = 0;
+    for index in 0..FILE_DECODE_WORKERS {
+        let receiver = receiver.clone();
+        if std::thread::Builder::new()
+            .name(format!("pasted-file-preview-{index}"))
+            .spawn(move || {
+                loop {
+                    // Only hold the lock when taking a job, never during file IO or decoding.
+                    let request = receiver.lock().ok().and_then(|rx| rx.recv().ok());
+                    let Some(request) = request else {
+                        break;
+                    };
+                    if request.alive.strong_count() == 0 {
+                        continue;
+                    }
+                    let image = decode(&request.path);
+                    if request.reply.send(image).is_ok() {
+                        request.context.request_repaint();
+                    }
+                }
+            })
+            .is_ok()
+        {
+            workers += 1;
+        }
+    }
+    (workers > 0).then_some(sender)
+}
+
+fn decode_file(path: &Path) -> Option<PreparedPreview> {
+    crate::project_media::read_pasted_image(path, MAX_EDGE)
+        .ok()
+        .and_then(|image| PreparedPreview::new(Arc::unwrap_or_clone(image.pixels)))
+}
+
 fn queue_file_preview(ctx: &egui::Context, path: PathBuf) -> Option<FileDecode> {
     static WORKER: OnceLock<Option<SyncSender<FilePreviewRequest>>> = OnceLock::new();
     let worker = WORKER
-        .get_or_init(|| {
-            let (sender, receiver) = mpsc::sync_channel::<FilePreviewRequest>(FILE_DECODE_QUEUE);
-            std::thread::Builder::new()
-                .name("pasted-file-preview".into())
-                .spawn(move || {
-                    while let Ok(request) = receiver.recv() {
-                        if request.alive.strong_count() == 0 {
-                            continue;
-                        }
-                        let image =
-                            crate::project_media::read_pasted_image(&request.path, MAX_EDGE)
-                                .ok()
-                                .and_then(|image| {
-                                    PreparedPreview::new(Arc::unwrap_or_clone(image.pixels))
-                                });
-                        if request.reply.send(image).is_ok() {
-                            request.context.request_repaint();
-                        }
-                    }
-                })
-                .ok()?;
-            Some(sender)
-        })
+        .get_or_init(|| file_preview_pool(decode_file))
         .as_ref()?;
     let (reply, receiver) = mpsc::sync_channel(1);
     let alive = Arc::new(());
@@ -141,6 +160,10 @@ pub struct Previews {
 impl Previews {
     pub fn len(&self) -> usize {
         self.items.len() + self.files.len() + self.pending.len()
+    }
+
+    pub fn pending_count(&self) -> usize {
+        self.pending.len()
     }
 
     pub fn has_texture(&self) -> bool {
@@ -2845,5 +2868,58 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
         a.clear();
         assert!(a.is_empty());
         assert_eq!(b.len(), 20);
+    }
+}
+
+#[cfg(test)]
+mod file_pool_tests {
+    use super::*;
+
+    #[test]
+    fn slow_file_read_does_not_block_another_worker() {
+        static ENTERED: OnceLock<mpsc::Sender<()>> = OnceLock::new();
+        static RELEASE: OnceLock<Mutex<mpsc::Receiver<()>>> = OnceLock::new();
+        let (entered, wait_entered) = mpsc::channel();
+        let (release, wait_release) = mpsc::channel();
+        assert!(ENTERED.set(entered).is_ok());
+        assert!(RELEASE.set(Mutex::new(wait_release)).is_ok());
+        fn decode(path: &Path) -> Option<PreparedPreview> {
+            if path == Path::new("slow-fixture") {
+                ENTERED.get().unwrap().send(()).unwrap();
+                RELEASE
+                    .get()
+                    .unwrap()
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+            }
+            None // completion is enough; no real file read or texture needed.
+        }
+        let pool = file_preview_pool(decode).unwrap();
+        let ctx = egui::Context::default();
+        let guard = Arc::new(());
+        let submit = |path: &str| {
+            let (reply, receiver) = mpsc::sync_channel(1);
+            pool.send(FilePreviewRequest {
+                path: PathBuf::from(path),
+                reply,
+                context: ctx.clone(),
+                alive: Arc::downgrade(&guard),
+            })
+            .ok()
+            .unwrap();
+            receiver
+        };
+        let slow = submit("slow-fixture");
+        wait_entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        let fast = submit("fast-fixture");
+        let fast_result = fast.recv_timeout(Duration::from_secs(2));
+        let _ = release.send(());
+        assert!(
+            fast_result.is_ok(),
+            "the fast request was blocked behind the slow read"
+        );
+        assert!(slow.recv_timeout(Duration::from_secs(2)).is_ok());
     }
 }

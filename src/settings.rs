@@ -51,6 +51,15 @@ fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui, f32) 
     }
 }
 pub fn show(ctx: &egui::Context, open: &mut bool, preferences: &mut UiSettings) -> bool {
+    show_with_diagnostics(ctx, open, preferences, None)
+}
+
+pub fn show_with_diagnostics(
+    ctx: &egui::Context,
+    open: &mut bool,
+    preferences: &mut UiSettings,
+    diagnostics: Option<&mut bool>,
+) -> bool {
     if !*open {
         return false;
     }
@@ -199,6 +208,12 @@ pub fn show(ctx: &egui::Context, open: &mut bool, preferences: &mut UiSettings) 
                 .color(Color32::from_gray(178)),
             );
         });
+        if let Some(diagnostics) = diagnostics {
+            ui.add(egui::Separator::default().spacing(12.0));
+            if ui.button(locale.text("运行诊断", "Runtime diagnostics")).clicked() {
+                *diagnostics = true;
+            }
+        }
     });
     before != *preferences
 }

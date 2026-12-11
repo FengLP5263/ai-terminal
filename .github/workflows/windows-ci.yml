@@ -1,0 +1,45 @@
+name: Windows validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      verify_package:
+        description: Build and verify an unpublished local ZIP
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare locked Rust dependencies
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy
+          cargo +stable-x86_64-pc-windows-msvc fetch --locked
+      - name: Governance, format, Clippy and offline regressions
+        shell: pwsh
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          RUST_TEST_THREADS: '4'
+          RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+        run: .\scripts\windows\project.ps1 ci
+      - name: Optional local ZIP verification (no publishing)
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_package
+        shell: pwsh
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+        run: .\scripts\windows\project.ps1 package

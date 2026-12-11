@@ -30,6 +30,7 @@ pub struct Entry<'a> {
 pub struct Actions {
     pub create: Option<Agent>,
     pub settings: bool,
+    pub search: bool,
     pub toggle: bool,
     pub select: Option<String>,
     pub rename: Option<String>,
@@ -619,6 +620,17 @@ pub fn show_with_groups(
             )
             .clicked();
             if !collapsed {
+                actions.search = chrome::icon_button(
+                    ui,
+                    egui::Id::new("session-search"),
+                    chrome::ActionIcon::Search,
+                    crate::i18n::tr(
+                        ui.ctx(),
+                        "搜索会话 (Ctrl+Shift+K)",
+                        "Search sessions (Ctrl+Shift+K)",
+                    ),
+                )
+                .clicked();
                 let space = (ui.available_width()
                     - 2.0 * chrome::CONTROL
                     - 2.0 * ui.spacing().item_spacing.x)
@@ -635,6 +647,17 @@ pub fn show_with_groups(
             }
         });
         if collapsed {
+            actions.search = chrome::rail_button(
+                ui,
+                egui::Id::new("session-search"),
+                chrome::ActionIcon::Search,
+                crate::i18n::tr(
+                    ui.ctx(),
+                    "搜索会话 (Ctrl+Shift+K)",
+                    "Search sessions (Ctrl+Shift+K)",
+                ),
+            )
+            .clicked();
             actions.create =
                 new_session_menu_inner(ui, egui::Id::new(chrome::NEW_TERMINAL_ID), true);
             actions.toggle = chrome::rail_button(

@@ -72,6 +72,14 @@ def check():
     for name,expected in source['files'].items():
         data=(ROOT/'assets/fonts'/name).read_bytes()
         if len(data)!=expected['bytes'] or hashlib.sha256(data).hexdigest()!=expected['sha256']:errors.append('font identity mismatch: '+name)
+    math_source=ROOT/'assets/math-fonts'
+    math_fonts=json.loads((math_source/'SOURCE.json').read_text(encoding='utf-8'))
+    if len(math_fonts['files'])!=20 or any(Path(name).name!=name or not name.endswith('.ttf') or not re.fullmatch('[0-9a-f]{64}',entry['sha256']) or entry['bytes']<=0 for name,entry in math_fonts['files'].items()):
+        errors.append('invalid math font source identities')
+    if set(math_fonts['notices'])!={'OFL.txt','FONT_NOTICE.txt','RaTeX-LICENSE.txt'}:errors.append('math font notices incomplete')
+    for name,entry in math_fonts['notices'].items():
+        data=(math_source/name).read_bytes()
+        if len(data)!=entry['bytes'] or hashlib.sha256(data).hexdigest()!=entry['sha256']:errors.append('math font notice identity mismatch: '+name)
     file_icons=json.loads((ROOT/'assets/file-icons/SOURCE.json').read_text(encoding='utf-8'))
     for name,expected in file_icons['files'].items():
         data=(ROOT/'assets/file-icons'/name).read_bytes()

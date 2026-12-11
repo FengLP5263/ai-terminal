@@ -43,6 +43,7 @@ AI 任务可能运行很久。打开多个窗口后，来回确认哪个会话�
 | **Agent 会话识别** | 启动 Codex、Claude Code、Qoder／Qoder CN、Kimi Code、ZCode 或 TRAE CLI 后默认显示对应 Agent 图标，其他命令可作为普通终端使用。 |
 | **任务状态** | 在侧栏和浮窗中查看支持的 Agent 的进行中、需要处理、完成或失败状态。状态来自支持的生命周期通知和进程退出，并非对所有 CLI 的通用推断。 |
 | **置顶浮窗** | 只显示会话头像和状态，一次最多显示 10 个；在头像上直接横拖可查看更多会话，点击头像返回会话；在浮窗内按住左键片刻后拖动可移动浮窗；缩放独立于主窗口，可在设置或浮窗上的 Ctrl + 滚轮调整；背景透明度可在设置中即时调节，头像和状态标记保持清晰。 |
+| **快速切换会话** | 点击侧栏搜索图标或 Ctrl + Shift + K，按名称、项目、分组和 Agent 搜索，筛选运行中、未读或需要处理的会话；方向键选择、Enter 切换。 |
 | **整理自己的工作区** | 拖动会话排序、重命名、设置颜色、收起侧栏；使用 Ctrl + 滚轮调整整个界面大小。 |
 | **熟悉的终端体验** | 支持中文、ANSI 颜色和系统彩色 emoji；Codex／Claude Code／Qoder CN CLI 可使用剪贴板图片，具体交互由对应 CLI 处理。 |
 | **项目文件** | 在右侧浏览项目文件树，点击文件只读查看语法高亮、行号与 emoji；与 Git 共用切换页和标准图标。见[项目文件](docs/files.md)。 |
@@ -82,7 +83,7 @@ AI 任务可能运行很久。打开多个窗口后，来回确认哪个会话�
 
 ![AI Terminal 项目文件浏览：文件树、标准文件夹图标与只读语法高亮](assets/readme/project-files.png)
 
-Markdown 支持渲染与源码切换，代码块按语言着色，项目内插图直接展示。
+Markdown 支持渲染与源码切换，代码块按语言着色，项目内插图直接展示；行内 `$...$` 与块级 `$$...$$` LaTeX 数学公式离线原生排版。
 
 ![Markdown 渲染、表格、代码配色与项目插图](assets/readme/markdown-preview.png)
 
@@ -151,7 +152,7 @@ ZCode 本次实测的是社区发行 [zcode-app-cli](https://github.com/kingswor
 
 从 GitHub Releases 选择 Windows x64 安装程序或免安装 ZIP。使用 ZIP 时，**完整解压**后运行 `ai-terminal.exe`，并保留同目录下的其他程序文件。[GitHub 下载](https://github.com/FengLP5263/ai-terminal/releases/latest) · [Gitee ZIP 镜像](https://gitee.com/fenglp5263/ai-terminal/releases)
 
-检测到新版时，点击顶部的绿色箭头查看版本说明，再选择「更新并重启」。[安装和应用内更新说明](docs/installation.md)
+检测到新版时，点击顶部的绿色箭头查看版本说明，选择「下载更新」，校验完成后再选择「立即重启」。设置中的「运行诊断」可查看管理器内存、CPU、会话状态和更新状态，按需复制脱敏报告。[安装和应用内更新说明](docs/installation.md)
 
 ### 2. 创建终端，启动 Agent
 

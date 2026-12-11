@@ -25,10 +25,17 @@ const BG: Color32 = ai_terminal::appearance::TERMINAL_BG;
 mod avatar;
 #[path = "app/control.rs"]
 mod control;
+#[path = "app/diagnostics.rs"]
+mod diagnostics;
 #[path = "app/session_titles.rs"]
 mod session_titles;
 #[path = "app/update_ui.rs"]
 mod update_ui;
+enum ShutdownPhase {
+    Saving(crate::shutdown::SaveTask),
+    Closing(crate::shutdown::ShutdownTask),
+}
+
 const MUTED: Color32 = ai_terminal::chrome::SECONDARY;
 const YELLOW: Color32 = Color32::from_rgb(235, 184, 82);
 
@@ -526,12 +533,14 @@ pub struct App {
     close_session: Option<String>,
     confirm_exit: bool,
     allow_exit: bool,
-    closing: Option<crate::shutdown::ShutdownTask>,
+    closing: Option<ShutdownPhase>,
     shutdown_saved: bool,
     theme: TerminalTheme,
     font: TerminalFont,
     preferences: model::UiSettings,
     settings_open: bool,
+    search: ai_terminal::session_search::Search,
+    diagnostics: diagnostics::Panel,
     pub(crate) updater: Option<ai_terminal::updater::Updater>,
     git: Option<ai_terminal::git::GitClient>,
     git_view: ai_terminal::git_ui::GitView,
@@ -710,6 +719,8 @@ impl App {
             font: ai_terminal::appearance::terminal_font_for(actual_font, 14.0),
             preferences,
             updater: None,
+            search: Default::default(),
+            diagnostics: Default::default(),
             settings_open: !smoke
                 && !idle_benchmark
                 && std::env::args_os().any(|a| a == "--settings"),
@@ -1013,18 +1024,12 @@ impl App {
         // Selection is persisted on exit; switching terminals never writes to disk.
     }
     fn begin_shutdown(&mut self, ctx: &egui::Context) {
-        self.project_view.release_document(ctx);
         if self.closing.is_some() {
             return;
         }
         let workspace = self.workspace_snapshot();
         let path = self.directory.join("sessions.json");
         let skip_save = self.load_failed || self.smoke;
-        let resources: Vec<_> = self
-            .sessions
-            .iter_mut()
-            .filter_map(Session::take_resources)
-            .collect();
         let wake_context = ctx.clone();
         let wake = Arc::new(move || wake_context.request_repaint_of(egui::ViewportId::ROOT));
         let save = move || {
@@ -1034,47 +1039,76 @@ impl App {
                 model::save(&path, &workspace)
             }
         };
-        match crate::shutdown::ShutdownTask::start(resources, save, wake) {
+        match crate::shutdown::SaveTask::start(save, wake) {
             Ok(task) => {
                 self.confirm_exit = false;
-                self.dirty = false;
-                self.closing = Some(task);
+                self.closing = Some(ShutdownPhase::Saving(task));
+                self.sync_visibility();
                 ctx.request_repaint();
             }
-            Err(error) => {
-                self.save_error = Some(format!(
-                    "{}: {error}",
-                    tr(ctx, "无法启动退出任务", "Unable to start shutdown")
-                ));
-                self.confirm_exit = true;
-            }
+            Err(error) => self.shutdown_error(ctx, error.to_string()),
         }
+    }
+
+    fn shutdown_error(&mut self, ctx: &egui::Context, error: String) {
+        self.closing = None;
+        self.save_error = Some(error);
+        // Keep a verified update available, but never apply it from a later
+        // ordinary Quit. A failed save leaves every live terminal owned by App.
+        let updating = self
+            .updater
+            .as_mut()
+            .is_some_and(|updater| updater.cancel_shutdown());
+        self.confirm_exit = !updating;
+        self.terminal_focus_pending = true;
+        self.sync_visibility();
+        ctx.request_repaint();
     }
 
     fn poll_shutdown(&mut self, ctx: &egui::Context) -> bool {
         let Some(task) = &self.closing else {
             return false;
         };
-        if let Some(result) = task.poll() {
-            self.closing = None;
-            match result {
-                Ok(()) => {
-                    if let Some(updater) = &mut self.updater {
-                        updater.complete_shutdown();
+        match task {
+            ShutdownPhase::Saving(task) => {
+                if let Some(result) = task.poll() {
+                    match result {
+                        Ok(()) => {
+                            self.dirty = false;
+                            self.project_view.release_document(ctx);
+                            let resources: Vec<_> = self
+                                .sessions
+                                .iter_mut()
+                                .filter_map(Session::take_resources)
+                                .collect();
+                            let wake_context = ctx.clone();
+                            let wake = Arc::new(move || {
+                                wake_context.request_repaint_of(egui::ViewportId::ROOT)
+                            });
+                            match crate::shutdown::ShutdownTask::start(resources, wake) {
+                                Ok(task) => self.closing = Some(ShutdownPhase::Closing(task)),
+                                Err(error) => self.shutdown_error(ctx, error.to_string()),
+                            }
+                        }
+                        Err(error) => self.shutdown_error(ctx, error),
                     }
-                    self.shutdown_saved = true;
-                    self.dirty = false;
-                    self.allow_exit = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                Err(error) => {
-                    if let Some(updater) = &mut self.updater {
-                        updater.cancel_shutdown();
+            }
+            ShutdownPhase::Closing(task) => {
+                if let Some(result) = task.poll() {
+                    match result {
+                        Ok(()) => {
+                            self.closing = None;
+                            if let Some(updater) = &mut self.updater {
+                                updater.complete_shutdown();
+                            }
+                            self.shutdown_saved = true;
+                            self.dirty = false;
+                            self.allow_exit = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        Err(error) => self.shutdown_error(ctx, error),
                     }
-                    self.save_error = Some(error);
-                    self.dirty = false;
-                    self.confirm_exit = true;
-                    ctx.request_repaint();
                 }
             }
         }
@@ -1096,11 +1130,6 @@ impl App {
                 .is_some_and(|updater| updater.poll(ctx))
         {
             self.begin_shutdown(ctx);
-            if self.closing.is_none()
-                && let Some(updater) = &mut self.updater
-            {
-                updater.cancel_shutdown();
-            }
             return;
         }
         let can_draw = !ctx.input(|input| input.viewport().minimized.unwrap_or(false));
@@ -1141,6 +1170,9 @@ impl App {
         }
         self.receive_events(ctx);
         self.poll_control(ctx);
+        if self.closing.is_some() {
+            return;
+        }
         self.receive_floating_actions(ctx);
         let active_directory = self
             .sessions
@@ -1525,6 +1557,9 @@ impl App {
         if actions.settings {
             self.settings_open = !self.settings_open;
         }
+        if actions.search {
+            self.search.begin();
+        }
         if let Some(shell) = actions.create {
             self.new_shell(shell, ctx);
         }
@@ -1657,6 +1692,11 @@ impl App {
             .frame(egui::Frame::new().fill(BG).inner_margin(12))
             .show(ui, |ui| {
                 let Some(index) = selected else {
+                    if let Some(updater) = self.updater.as_mut().filter(|u| u.offer.is_some()) {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            update_ui::button(ui, updater, 0, 0);
+                        });
+                    }
                     if let Some(shell) = empty_terminal(ui) {
                         self.new_shell(shell, &ctx);
                     }
@@ -1668,6 +1708,8 @@ impl App {
                     && self.delete_avatar.is_none()
                     && !self.confirm_exit
                     && !self.settings_open
+                    && !self.search.open
+                    && !self.diagnostics.open
                     && !ai_terminal::project_ui::search_has_focus(&ctx)
                     && !egui::Popup::is_any_open(&ctx);
                 let session = &self.sessions[index];
@@ -1679,6 +1721,8 @@ impl App {
                     scale: self.preferences.ui_scale,
                     connection: (session.backend.is_some() && !session.display_agent().is_shell()).then_some((session.display_agent(), &session.status)),
                 }, self.git.as_ref(), &mut self.preferences.git_panel_open, &mut self.preferences.project_files_open, self.project_files.root.as_deref());
+                let live = self.sessions.iter().filter(|s| s.backend.is_some()).count();
+                let busy = self.sessions.iter().filter(|s| s.backend.is_some() && matches!(s.status.activity, Activity::Working | Activity::Waiting)).count();
                 let reset = if let Some(updater) = self.updater.as_mut().filter(|updater| updater.offer.is_some()) {
                     ui.horizontal(|ui| {
                         let action_width = ai_terminal::chrome::CONTROL + ui.spacing().item_spacing.x;
@@ -1688,7 +1732,7 @@ impl App {
                             egui::Layout::top_down(egui::Align::Min),
                             header,
                         ).inner;
-                        update_ui::button(ui, updater);
+                        update_ui::button(ui, updater, live, busy);
                         reset
                     }).inner
                 } else {
@@ -1860,7 +1904,12 @@ impl App {
         }
         let previous_font = self.preferences.terminal_font;
         let previous_image_preview = self.preferences.pasted_image_preview;
-        if ai_terminal::settings::show(ctx, &mut self.settings_open, &mut self.preferences) {
+        if ai_terminal::settings::show_with_diagnostics(
+            ctx,
+            &mut self.settings_open,
+            &mut self.preferences,
+            Some(&mut self.diagnostics.open),
+        ) {
             if previous_image_preview != self.preferences.pasted_image_preview {
                 self.clear_disabled_image_previews();
             }
@@ -1872,6 +1921,39 @@ impl App {
             }
             self.preferences_changed(ctx);
             ctx.request_repaint();
+        }
+        if self.diagnostics.open {
+            self.settings_open = false;
+            self.show_diagnostics(ctx);
+        }
+        if self.search.open {
+            let entries = self
+                .sessions
+                .iter()
+                .map(|s| ai_terminal::session_search::Entry {
+                    id: &s.spec.id,
+                    name: &s.spec.name,
+                    project: s
+                        .spec
+                        .directory
+                        .file_name()
+                        .and_then(|p| p.to_str())
+                        .unwrap_or(""),
+                    group: model::session_group(&self.groups, &s.spec.id)
+                        .map_or("", |g| g.name.as_str()),
+                    agent: s.display_agent(),
+                    activity: s.status.activity,
+                    live: s.backend.is_some(),
+                    unread: s.status.unread,
+                    question: s.status.question_unread,
+                })
+                .collect::<Vec<_>>();
+            let chosen = self.search.show(ctx, &entries);
+            if let Some(id) = chosen {
+                self.activate(id, ctx);
+            } else if !self.search.open {
+                self.terminal_focus_pending = true;
+            }
         }
         if let Some(id) = self.rename.clone() {
             let mut open = true;
@@ -2209,22 +2291,25 @@ impl eframe::App for App {
             if ctx.input(|i| i.viewport().close_requested()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
-            let (done, total) = task.progress();
+            let label = match task {
+                ShutdownPhase::Saving(_) => {
+                    tr(&ctx, "正在保存会话设置", "Saving session settings").to_owned()
+                }
+                ShutdownPhase::Closing(task) => {
+                    let (done, total) = task.progress();
+                    format!(
+                        "{} {done}/{total}",
+                        tr(&ctx, "正在关闭会话", "Closing sessions")
+                    )
+                }
+            };
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(BG))
                 .show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
                         ui.vertical_centered(|ui| {
                             ui.spinner();
-                            ui.label(format!(
-                                "{} {done}/{total}",
-                                tr(&ctx, "正在关闭会话", "Closing sessions")
-                            ));
-                            ui.label(tr(
-                                &ctx,
-                                "正在保存会话设置，请稍候。",
-                                "Saving session settings. Please wait.",
-                            ));
+                            ui.label(label);
                         });
                     });
                 });
@@ -2234,13 +2319,15 @@ impl eframe::App for App {
         if self.shutdown_saved {
             return;
         }
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.allow_exit
-            && self.sessions.iter().any(|s| s.backend.is_some())
-        {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm_exit = true;
-            self.sync_visibility();
+            if self.sessions.iter().any(|s| s.backend.is_some()) {
+                self.confirm_exit = true;
+                self.sync_visibility();
+            } else {
+                self.begin_shutdown(&ctx);
+                return;
+            }
             if !self.can_draw {
                 ai_terminal::floating::restore_main(&ctx);
             }
@@ -2251,9 +2338,24 @@ impl eframe::App for App {
         self.monitor_transition.update(&ctx);
         self.frames += 1;
         self.smoke_step(&ctx);
-        if ctx.input_mut(|i| {
-            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
-        }) {
+        if !self.confirm_exit
+            && !self.settings_open
+            && !self.diagnostics.open
+            && self.rename.is_none()
+            && self.group_edit.is_none()
+            && self.close_session.is_none()
+            && ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::K)
+            })
+        {
+            self.search.begin();
+        }
+        if !self.search.open
+            && !self.diagnostics.open
+            && ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
+            })
+        {
             self.new_shell(Agent::Shell, &ctx);
         }
         if let Some(error) = self.avatar_picker.error.as_deref() {
@@ -3062,7 +3164,7 @@ Send-State 'state=clear'; Wait-Step 5
         assert!(
             app.sessions
                 .iter()
-                .all(|s| s.backend.is_none() && s.job.is_none())
+                .all(|s| s.backend.is_some() && s.job.is_some())
         );
         let deadline = Instant::now() + Duration::from_secs(15);
         while app.closing.is_some() {
@@ -3091,8 +3193,34 @@ Send-State 'state=clear'; Wait-Step 5
         std::fs::write(&invalid, b"keep").unwrap();
         let ctx = egui::Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, invalid.clone(), false, false);
+        let mut app = App::new(&creation, directory.path().to_owned(), false, false);
         app.startup_pending = false;
+        let mut session = Session::new(SessionSpec {
+            id: "save-failure".into(),
+            name: "Fixture".into(),
+            directory: directory.path().into(),
+            agent: Agent::Shell,
+            agent_session_id: None,
+            color: None,
+        });
+        let backend = TerminalBackend::new(
+            99_000,
+            ctx.clone(),
+            app.pty_sender.clone(),
+            egui_term::BackendSettings {
+                shell: "cmd.exe".into(),
+                args: vec!["/D".into(), "/Q".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let pid = backend.pty_id();
+        let watch = crate::platform::ProcessWatch::open(pid).unwrap();
+        session.job = Some(crate::platform::ProcessJob::attach(pid).unwrap());
+        session.backend = Some(backend);
+        app.sessions.push(session);
+        app.directory = invalid.clone();
+        app.dirty = true;
         app.confirm_exit = true;
         app.begin_shutdown(&ctx);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -3104,6 +3232,24 @@ Send-State 'state=clear'; Wait-Step 5
         assert!(!app.allow_exit && !app.shutdown_saved);
         assert!(app.confirm_exit && app.save_error.is_some());
         assert_eq!(std::fs::read(&invalid).unwrap(), b"keep");
+        assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
+        assert!(app.sessions[0].job.is_some() && !watch.exited());
+        assert!(app.dirty);
+        app.directory = directory.path().to_owned();
+        app.begin_shutdown(&ctx);
+        while app.closing.is_some() {
+            let _ = ctx.run_ui(egui::RawInput::default(), |_| app.background_tick(&ctx));
+            assert!(Instant::now() < deadline + Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.shutdown_saved && app.allow_exit);
+        assert_eq!(
+            model::load(&directory.path().join("sessions.json"))
+                .unwrap()
+                .sessions
+                .len(),
+            1
+        );
     }
 
     #[test]

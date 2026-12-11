@@ -86,6 +86,63 @@ fn utf16_surrogate_pairs_split_at_the_page_boundary_are_preserved_in_both_byte_o
 }
 
 #[test]
+fn markdown_prepares_inline_and_display_math_without_rendering_code_or_external_requests() {
+    let root = tempfile::tempdir().unwrap();
+    let text = r"# Heading $a^2$
+
+Inline $E=mc^2$ again $E=mc^2$.
+
+$$
+\sum_{k=1}^{n} k = \frac{n(n+1)}{2}
+$$
+
+| Formula |
+| --- |
+| $\alpha+\beta$ |
+
+Code `$literal$` and literal \$5.
+
+```text
+$not_math$
+```
+
+Blocked $\input{secret}$ and invalid $\frac{1}{$.
+";
+    let md = media::prepare_markdown(root.path(), Path::new("README.md"), text, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(md.math.len(), 4);
+    assert!(md.math.contains_key(&(true, "E=mc^2".into())));
+    assert!(md.math.contains_key(&(true, "a^2".into())));
+    assert!(md.math.contains_key(&(true, r"\alpha+\beta".into())));
+    assert!(md.math.iter().any(|((inline, tex), picture)| !inline
+        && tex.contains(r"\sum")
+        && picture.em_size.y > 1.2
+        && picture.pixels.pixels.iter().any(|p| p.a() > 0)));
+    assert!(md.math.keys().all(|(_, tex)| !tex.contains("secret")
+        && !tex.contains("literal")
+        && !tex.contains("not_math")));
+    assert!(
+        md.code_sources
+            .iter()
+            .any(|code| code.contains("$not_math$"))
+    );
+    assert!(md.text.contains(r"$\input{secret}$"));
+    assert!(
+        md.math
+            .values()
+            .map(|p| p.pixels.pixels.len())
+            .sum::<usize>()
+            <= 4 * 1024 * 1024
+    );
+    let many = (0..80).map(|i| format!("$x_{i}$ ")).collect::<String>();
+    let bounded = media::prepare_markdown(root.path(), Path::new("many.md"), &many, &|| false)
+        .unwrap()
+        .unwrap();
+    assert!(bounded.math.len() <= 64);
+}
+
+#[test]
 fn markdown_complexity_and_inline_image_counts_are_bounded() {
     let root = tempfile::tempdir().unwrap();
     let nested = format!("{}deep", "> ".repeat(40));

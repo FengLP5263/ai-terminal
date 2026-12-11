@@ -2,10 +2,16 @@ use ai_terminal::{appearance, chrome, i18n::tr, updater::Updater};
 use egui::{FontFamily, FontId, RichText};
 use std::time::Duration;
 
-pub fn button(ui: &mut egui::Ui, updater: &mut Updater) {
+pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize) {
     let Some(offer) = &updater.offer else { return };
     let ctx = ui.ctx().clone();
-    let label = tr(&ctx, "有新版本可用", "Update available");
+    let label = if updater.ready() {
+        tr(&ctx, "更新已准备好", "Update ready")
+    } else if updater.progress().is_some() {
+        tr(&ctx, "正在下载更新", "Downloading update")
+    } else {
+        tr(&ctx, "有新版本可用", "Update available")
+    };
     let response = ui.add_sized(
         [chrome::CONTROL, chrome::CONTROL],
         egui::Button::new("").frame(false).selected(updater.open),
@@ -30,6 +36,7 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater) {
         response.clone().on_hover_text(label);
     }
     let progress = updater.progress();
+    let ready = updater.ready();
     let width = (ctx.content_rect().width() - 48.0).clamp(210.0, 332.0);
     let confirmed = egui::Popup::from_response(&response)
         .open_bool(&mut updater.open)
@@ -44,10 +51,14 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater) {
             let mut body = egui::TextStyle::Body.resolve(ui.style());
             body.family = FontFamily::Monospace;
             ui.style_mut().override_font_id = Some(body);
-            let title = match progress {
-                Some(100) => tr(&ctx, "正在校验更新", "Verifying update"),
-                Some(_) => tr(&ctx, "正在下载更新", "Downloading update"),
-                None => tr(&ctx, "发现新版本", "Update available"),
+            let title = if ready {
+                tr(&ctx, "更新已准备好", "Update ready")
+            } else if progress.as_ref().is_some_and(|p| p.verifying || p.fraction() >= 1.0) {
+                tr(&ctx, "正在校验更新", "Verifying update")
+            } else if progress.is_some() {
+                tr(&ctx, "正在下载更新", "Downloading update")
+            } else {
+                tr(&ctx, "发现新版本", "Update available")
             };
             ui.label(RichText::new(title).monospace().size(16.0).strong());
             ui.add_space(2.0);
@@ -58,10 +69,23 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater) {
                 ui.label(RichText::new(format!("{} {}", tr(&ctx, "新版", "New"), offer.version)).strong());
             });
             if let Some(progress) = progress {
-                ui.add(egui::ProgressBar::new(progress as f32 / 100.0)
-                    .fill(chrome::WORKING).desired_height(6.0));
-                ctx.request_repaint_after(Duration::from_millis(120));
+                ui.add(egui::ProgressBar::new(progress.fraction())
+                    .fill(chrome::WORKING).desired_height(6.0).show_percentage());
+                if !progress.source.is_empty() {
+                    ui.label(format!("{} · {:.1} / {:.1} MiB", progress.source,
+                        progress.received as f64 / 1048576.0, progress.total as f64 / 1048576.0));
+                    let speed = progress.bytes_per_second();
+                    if !progress.verifying && speed > 0.0 && progress.received < progress.total {
+                        let remaining = ((progress.total - progress.received) as f64 / speed).ceil() as u64;
+                        ui.label(format!("{:.1} KiB/s · {} {} s", speed / 1024.0,
+                            tr(&ctx, "预计剩余", "ETA"), remaining));
+                    }
+                }
+                ctx.request_repaint_after(Duration::from_millis(500));
                 return false;
+            }
+            if let Some(bytes) = offer.package_bytes() {
+                ui.label(format!("{} {:.1} MiB", tr(&ctx, "更新包", "Package"), bytes as f64 / 1048576.0));
             }
             let notes = offer.notes(ai_terminal::i18n::locale(&ctx));
             if !notes.is_empty() {
@@ -69,17 +93,25 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater) {
                 ui.label(notes);
             }
             ui.separator();
-            ui.label(RichText::new(tr(&ctx,
-                "更新后自动重启。运行中的终端会结束，会话和对话历史会保留。",
-                "AI Terminal restarts and ends running terminal processes. Saved sessions and Agent conversation history remain available.",
-            )).monospace().size(13.0).color(chrome::SECONDARY));
+            if ready {
+                ui.label(RichText::new(tr(&ctx,
+                    "重启会关闭运行中的终端。已保存的会话和对话历史保留，未发送输入及正在执行的任务可能中断。",
+                    "Restart closes running terminals. Saved sessions and history remain; unsent input and active tasks may be interrupted.",
+                )).size(13.0).color(chrome::SECONDARY));
+                ui.label(format!("{}: {live} · {}: {busy}", tr(&ctx, "已启动终端", "Open terminals"), tr(&ctx, "运行或等待中", "Working or waiting")));
+            } else {
+                ui.label(RichText::new(tr(&ctx,
+                    "先下载并校验，不会关闭会话。完成后由你决定何时重启。",
+                    "Download and verify first. Your sessions stay open until you choose to restart.",
+                )).size(13.0).color(chrome::SECONDARY));
+            }
             if let Some(error) = &updater.error {
                 ui.colored_label(chrome::FAILED, tr(&ctx, "更新失败，可以重试。", "Update failed. You can retry."))
                     .on_hover_text(error);
             }
             ui.add_space(4.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let confirm = ui.add(egui::Button::new(RichText::new(tr(&ctx, "更新并重启", "Update and restart")).strong())
+                let confirm = ui.add(egui::Button::new(RichText::new(if ready { tr(&ctx, "立即重启", "Restart now") } else { tr(&ctx, "下载更新", "Download update") }).strong())
                     .fill(chrome::WORKING.gamma_multiply(0.27))).clicked();
                 if ui.add(egui::Button::new(tr(&ctx, "稍后", "Later")).frame(false)).clicked() {
                     ui.close();
@@ -89,6 +121,10 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater) {
         })
         .is_some_and(|popup| popup.inner);
     if confirmed {
-        updater.start(&ctx);
+        if ready {
+            updater.request_restart(&ctx);
+        } else {
+            updater.start(&ctx);
+        }
     }
 }

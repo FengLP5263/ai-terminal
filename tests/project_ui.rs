@@ -753,7 +753,26 @@ fn markdown_prose_headings_and_tables_use_native_color_emoji() {
             "Expected one native glyph for the full emoji in {label}"
         );
     }
-    assert!(text_rect(&output, "Math $E=mc^2$.").is_some());
+    assert!(text_rect(&output, "Math $E=mc^2$.").is_none());
+    let label = text_rect(&output, "Math ").expect("the prose surrounding the formula is retained");
+    let math_rects: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|entry| match &entry.shape {
+            egui::Shape::Rect(shape) if shape.fill_texture_id() != egui::TextureId::default() => {
+                Some(shape.rect)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        math_rects
+            .iter()
+            .any(|rect| rect.left() >= label.right() - 1.0
+                && rect.center().y >= label.top()
+                && rect.center().y <= label.bottom() + 8.0),
+        "The native inline math picture must share the prose row: label {label:?}, images {math_rects:?}"
+    );
     f.view.preview_mut().set_source(true);
     let source_view = f.frame(vec![], 900.0);
     assert!(text_rect(&source_view, "# Heading 🧠").is_some());
