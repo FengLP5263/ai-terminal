@@ -149,7 +149,7 @@ ZCode 本次实测的是社区发行 [zcode-app-cli](https://github.com/kingswor
 
 ### 1. 下载并启动
 
-从 GitHub Releases 选择 Windows x64 安装程序或免安装 ZIP。使用 ZIP 时，**完整解压**后运行 `ai-terminal.exe`，并保留同目录下的其他程序文件。[下载最新正式版](https://github.com/FengLP5263/ai-terminal/releases/latest)
+从 GitHub Releases 选择 Windows x64 安装程序或免安装 ZIP。使用 ZIP 时，**完整解压**后运行 `ai-terminal.exe`，并保留同目录下的其他程序文件。[GitHub 下载](https://github.com/FengLP5263/ai-terminal/releases/latest) · [Gitee ZIP 镜像](https://gitee.com/fenglp5263/ai-terminal/releases)
 
 检测到新版时，点击顶部的绿色箭头查看版本说明，再选择「更新并重启」。[安装和应用内更新说明](docs/installation.md)
 

@@ -26,7 +26,7 @@ const CHECK_RETRIES: [Duration; 3] = [
 
 #[derive(Clone)]
 pub enum Source {
-    GitHub,
+    Remote,
     #[cfg(feature = "update-preview")]
     Preview {
         archive: std::path::PathBuf,
@@ -58,7 +58,7 @@ impl Source {
                 apply: _args.iter().any(|arg| arg == "--apply-update-preview"),
             });
         }
-        Ok(Self::GitHub)
+        Ok(Self::Remote)
     }
 }
 
@@ -84,7 +84,7 @@ impl Offer {
 
     fn discover(source: Source, current: &Version) -> io::Result<Option<Self>> {
         match source {
-            Source::GitHub => release::check(current).map(|offer| {
+            Source::Remote => release::check(current).map(|offer| {
                 offer.map(|release| Self {
                     version: release.version.clone(),
                     notes: release.notes.clone(),
@@ -104,6 +104,10 @@ impl Offer {
             })),
         }
     }
+    fn incomplete(&self) -> bool {
+        matches!(&self.payload, Payload::Remote(release) if release.incomplete)
+    }
+
     fn prepare(self, install: Install, progress: &AtomicU32) -> io::Result<Staged> {
         let bytes = match &self.payload {
             Payload::Remote(release) => release.download(|fraction| {
@@ -191,9 +195,23 @@ impl Updater {
                 Ok(offer) => {
                     self.task = None;
                     match offer {
+                        // One reachable mirror may still advertise an older release.
+                        Ok(Some(ref offer))
+                            if offer.incomplete()
+                                && self
+                                    .offer
+                                    .as_ref()
+                                    .is_some_and(|known| known.version > offer.version) =>
+                        {
+                            self.schedule_retry(now);
+                        }
                         Ok(offer) => {
-                            self.next_check = now + CHECK_INTERVAL;
-                            self.retry_step = 0;
+                            if offer.as_ref().is_some_and(Offer::incomplete) {
+                                self.schedule_retry(now);
+                            } else {
+                                self.next_check = now + CHECK_INTERVAL;
+                                self.retry_step = 0;
+                            }
                             let changed = offer.as_ref().map(|offer| &offer.version)
                                 != self.offer.as_ref().map(|offer| &offer.version);
                             if changed {

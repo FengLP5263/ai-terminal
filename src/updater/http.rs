@@ -64,18 +64,24 @@ impl ResponseLimits {
         }
     }
 
+    pub(super) fn with_budget(mut self, duration: Duration, retries: usize) -> Self {
+        self.duration = duration;
+        self.retries = retries;
+        self
+    }
+
     fn check(&self, received: usize, elapsed: Duration) -> io::Result<()> {
         if received > self.bytes {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "The GitHub response exceeds its size limit",
+                "The update response exceeds its size limit",
             ));
         }
         if elapsed >= self.duration {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!(
-                    "The GitHub transfer timed out after {} seconds ({} bytes received)",
+                    "The update transfer timed out after {} seconds ({} bytes received)",
                     self.duration.as_secs(),
                     received
                 ),
@@ -86,12 +92,13 @@ impl ResponseLimits {
 }
 
 pub(super) fn get(
+    host: &str,
     path: &str,
     limits: ResponseLimits,
     mut report: impl FnMut(usize),
 ) -> io::Result<Vec<u8>> {
     receive_all(&limits, |began, bytes| {
-        receive(path, &limits, began, bytes, &mut report)
+        receive(host, path, &limits, began, bytes, &mut report)
     })
 }
 
@@ -110,7 +117,10 @@ fn receive_all(
             Err(error) if error.raw_os_error() == Some(ERROR_WINHTTP_TIMEOUT as i32) => {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    format!("GitHub stopped responding ({} bytes received)", bytes.len()),
+                    format!(
+                        "Update server stopped responding ({} bytes received)",
+                        bytes.len()
+                    ),
                 ));
             }
             Err(error) => return Err(error),
@@ -131,6 +141,7 @@ fn can_resume(error: &io::Error) -> bool {
 }
 
 fn receive(
+    host: &str,
     path: &str,
     limits: &ResponseLimits,
     began: Instant,
@@ -141,7 +152,7 @@ fn receive(
     let range =
         (0 < offset && offset < limits.bytes).then(|| wide(&format!("Range: bytes={offset}-\r\n")));
     let agent = wide(concat!("ai-terminal/", env!("CARGO_PKG_VERSION")));
-    let host = wide("github.com");
+    let host = wide(host);
     let mut status = 0u32;
     let mut status_size = std::mem::size_of::<u32>() as u32;
     let (request, _connection, _session) = unsafe {
@@ -206,8 +217,13 @@ fn receive(
             }
         }
         206 if range.is_some() => verify_content_range(&request, offset, limits.bytes)?,
-        404 => return Err(io::Error::new(io::ErrorKind::NotFound, "GitHub HTTP 404")),
-        _ => return Err(io::Error::other(format!("GitHub HTTP {status}"))),
+        404 => {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Update server HTTP 404",
+            ));
+        }
+        _ => return Err(io::Error::other(format!("Update server HTTP {status}"))),
     }
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -226,7 +242,10 @@ fn receive(
             if limits.retries > 0 && bytes.len() != limits.bytes {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
-                    format!("GitHub stopped sending the ZIP after {} bytes", bytes.len()),
+                    format!(
+                        "Update server stopped sending the ZIP after {} bytes",
+                        bytes.len()
+                    ),
                 ));
             }
             return Ok(());
@@ -253,7 +272,7 @@ fn verify_content_range(request: &Handle, offset: usize, total: usize) -> io::Re
     if !range_matches(&header, offset, total) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "GitHub returned a mismatched range for the interrupted update",
+            "Update server returned a mismatched range for the interrupted update",
         ));
     }
     Ok(())

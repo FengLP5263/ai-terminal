@@ -69,16 +69,17 @@ fn check_result(updater: &mut super::Updater, result: io::Result<Option<super::O
     updater.task = Some(super::Task::Check(receiver));
 }
 
-fn update_offer(version: &str, current: &super::Version) -> super::Offer {
+fn update_offer(version: &str, current: &super::Version, incomplete: bool) -> super::Offer {
     let manifest = serde_json::json!({
         "schema_version": 1, "version": version, "dirty": false,
         "notes": {"zh_cn": "", "en": ""},
         "name": format!("ai-terminal-v{version}-windows-x64-sample.zip"),
         "size": 1024, "sha256": "a".repeat(64)
     });
-    let release = super::release::select(&serde_json::to_vec(&manifest).unwrap(), current)
+    let mut release = super::release::select(&serde_json::to_vec(&manifest).unwrap(), current)
         .unwrap()
         .unwrap();
+    release.incomplete = incomplete;
     super::Offer {
         version: release.version.clone(),
         notes: release.notes.clone(),
@@ -91,7 +92,7 @@ fn updater_at(root: &std::path::Path, now: super::Instant) -> super::Updater {
     let (restart, _) = super::mpsc::sync_channel(1);
     let mut updater = super::Updater::new(
         install,
-        super::Source::GitHub,
+        super::Source::Remote,
         super::Version::new(0, 17, 1),
         false,
         restart,
@@ -101,7 +102,24 @@ fn updater_at(root: &std::path::Path, now: super::Instant) -> super::Updater {
 }
 
 fn discover_mock(_: super::Source, current: &super::Version) -> io::Result<Option<super::Offer>> {
-    Ok(Some(update_offer("0.18.0", current)))
+    Ok(Some(update_offer("0.18.0", current, false)))
+}
+
+#[test]
+fn incomplete_mirror_discovery_keeps_a_newer_pending_offer() {
+    let root = tempfile::tempdir().unwrap();
+    let now = super::Instant::now();
+    let ctx = egui::Context::default();
+    let mut updater = updater_at(root.path(), now);
+    updater.offer = Some(update_offer("0.18.2", &updater.current, false));
+    let older = update_offer("0.18.1", &updater.current, true);
+    check_result(&mut updater, Ok(Some(older)));
+    updater.poll_at(&ctx, now, discover_mock);
+    assert_eq!(
+        updater.offer.as_ref().unwrap().version,
+        super::Version::new(0, 18, 2)
+    );
+    assert_eq!(updater.next_check, now + super::CHECK_RETRIES[0]);
 }
 
 #[test]
@@ -110,7 +128,7 @@ fn pending_update_is_refreshed_and_preserved_during_a_failed_check() {
     let now = super::Instant::now();
     let ctx = egui::Context::default();
     let mut updater = updater_at(root.path(), now);
-    let old_offer = update_offer("0.17.2", &updater.current);
+    let old_offer = update_offer("0.17.2", &updater.current, false);
     check_result(&mut updater, Ok(Some(old_offer)));
     updater.poll_at(&ctx, now, discover_mock);
 
