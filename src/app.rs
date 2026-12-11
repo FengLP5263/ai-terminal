@@ -1653,7 +1653,6 @@ impl App {
             .iter()
             .position(|s| Some(&s.spec.id) == self.active.as_ref());
         let mut fallback = None;
-        let mut captured_preview = false;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(12))
             .show(ui, |ui| {
@@ -1741,8 +1740,8 @@ impl App {
                         size.y -= ai_terminal::pasted_images::ROW_HEIGHT;
                     }
                     let focus = focus && !(show_previews && previews.expanded());
-                    let mut observer = |content: &egui_term::RenderableContent| {
-                        captured_preview |= previews.capture(&ctx, agent, content);
+                    let mut observer = |content: &egui_term::RenderableContent, source: egui_term::ImagePasteSource<'_>| {
+                        previews.observe_paste(&ctx, agent, content, source);
                     };
                     let mut view = TerminalView::new(ui, backend)
                         .set_native_image_paste(coding_cli)
@@ -1780,24 +1779,6 @@ impl App {
                     );
                 }
             });
-        if captured_preview {
-            // Cap texture retention across all sessions without scanning on idle frames.
-            let mut count: usize = self
-                .sessions
-                .iter()
-                .map(|s| s.pasted_images.retained_count())
-                .sum();
-            for (index, session) in self.sessions.iter_mut().enumerate() {
-                if Some(index) == selected {
-                    continue;
-                }
-                while count > ai_terminal::pasted_images::MAX_TOTAL_PREVIEWS
-                    && session.pasted_images.evict_oldest()
-                {
-                    count -= 1;
-                }
-            }
-        }
         if let Some((index, shell)) = fallback {
             self.use_fallback_shell(index, shell, &ctx);
         }

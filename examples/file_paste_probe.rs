@@ -34,7 +34,7 @@ fn paths() -> String {
         ptr.add(16).cast::<i32>().write(1);
         std::ptr::copy_nonoverlapping(units.as_ptr(), ptr.add(20).cast::<u16>(), units.len());
         GlobalUnlock(memory);
-        let value = clipboard::drop_files(memory);
+        let value = clipboard::drop_files(memory).map(|paths| clipboard::format_files(&paths));
         GlobalFree(memory);
         value.unwrap()
     }

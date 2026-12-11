@@ -1,19 +1,25 @@
 //! Transient, opt-in clipboard previews. The terminal never owns the CLI's actual attachments.
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, OnceLock, Weak,
+        mpsc::{self, Receiver, SyncSender, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 
 use egui::{ColorImage, TextureHandle, Vec2};
-use egui_term::RenderableContent;
+use egui_term::{ImagePasteSource, RenderableContent};
 
+mod cache;
 mod draft;
 use crate::model::Agent;
-use draft::Draft;
+use cache::{PreparedPreview, PreviewTexture};
+use draft::{Draft, FileRegion};
 
 const MAX_EDGE: u32 = 640;
 const MAX_SOURCE_PIXELS: u64 = 32_000_000;
-const MAX_SESSION_PREVIEWS: usize = 32;
 const PASTE_TIMEOUT: Duration = Duration::from_secs(15);
 // Cold Codex startup may briefly replace the recognized editor with a blank
 // TUI. Do not discard a captured first image while acknowledgement is hidden.
@@ -23,23 +29,100 @@ const REMOVAL_SETTLE: Duration = Duration::from_millis(40);
 // A single bounded grace period for the ConPTY resize / TUI repaint caused by
 // showing the strip, or a temporary incomplete composer snapshot.
 const REDRAW_SETTLE: Duration = Duration::from_millis(280);
-pub const MAX_TOTAL_PREVIEWS: usize = 48;
+// Windows CF_HDROP itself bounds a single file list to 1,024 paths.
+// This bounds concurrent decode work, not how many attachments are retained.
+const FILE_DECODE_QUEUE: usize = 1024;
 pub const ROW_HEIGHT: f32 = 72.0;
+
+struct FilePreviewRequest {
+    path: PathBuf,
+    reply: SyncSender<Option<PreparedPreview>>,
+    context: egui::Context,
+    alive: Weak<()>,
+}
+
+struct FileDecode {
+    receiver: Receiver<Option<PreparedPreview>>,
+    // Dropping the slot cancels queued, not-yet-started file reads.
+    _alive: Arc<()>,
+}
+
+fn queue_file_preview(ctx: &egui::Context, path: PathBuf) -> Option<FileDecode> {
+    static WORKER: OnceLock<Option<SyncSender<FilePreviewRequest>>> = OnceLock::new();
+    let worker = WORKER
+        .get_or_init(|| {
+            let (sender, receiver) = mpsc::sync_channel::<FilePreviewRequest>(FILE_DECODE_QUEUE);
+            std::thread::Builder::new()
+                .name("pasted-file-preview".into())
+                .spawn(move || {
+                    while let Ok(request) = receiver.recv() {
+                        if request.alive.strong_count() == 0 {
+                            continue;
+                        }
+                        let image =
+                            crate::project_media::read_pasted_image(&request.path, MAX_EDGE)
+                                .ok()
+                                .and_then(|image| {
+                                    PreparedPreview::new(Arc::unwrap_or_clone(image.pixels))
+                                });
+                        if request.reply.send(image).is_ok() {
+                            request.context.request_repaint();
+                        }
+                    }
+                })
+                .ok()?;
+            Some(sender)
+        })
+        .as_ref()?;
+    let (reply, receiver) = mpsc::sync_channel(1);
+    let alive = Arc::new(());
+    worker
+        .try_send(FilePreviewRequest {
+            path,
+            reply,
+            context: ctx.clone(),
+            alive: Arc::downgrade(&alive),
+        })
+        .ok()?;
+    Some(FileDecode {
+        receiver,
+        _alive: alive,
+    })
+}
 
 struct BoundImage {
     label: u64,
-    texture: TextureHandle,
+    texture: PreviewTexture,
+}
+
+struct FileIdentity {
+    path: String,
+    occurrence: usize,
+}
+
+struct BoundFile {
+    identity: FileIdentity,
+    position: usize,
+    texture: PreviewTexture,
 }
 
 struct PendingImage {
-    texture: Option<TextureHandle>,
+    texture: Option<PreviewTexture>,
     // A brief, bounded retry only for the exact user-pasted clipboard sequence.
     retry: Option<(u32, Instant, u8)>,
+    decoded: Option<FileDecode>,
+    file_waiting: bool,
+    file: Option<FileIdentity>,
+    // A visible literal path is not a candidate native attachment, even
+    // while its file decoder is still running.
+    file_confirmed: bool,
 }
 
 #[derive(Default)]
 pub struct Previews {
     items: VecDeque<BoundImage>,
+    files: VecDeque<BoundFile>,
+    file_removal: Option<(Vec<bool>, Instant)>,
     pending: VecDeque<PendingImage>,
     pending_until: Option<Instant>,
     pending_hard_until: Option<Instant>,
@@ -52,33 +135,26 @@ pub struct Previews {
     last_grid: Option<(u16, u16)>,
     visible: bool,
     expanded: Option<egui::TextureId>,
+    expanded_texture: Option<(egui::TextureId, TextureHandle)>,
 }
 
 impl Previews {
     pub fn len(&self) -> usize {
-        self.items.len() + self.pending.len()
-    }
-
-    /// Count allocated textures and slots that can still allocate one on retry.
-    pub fn retained_count(&self) -> usize {
-        self.items.len()
-            + self
-                .pending
-                .iter()
-                .filter(|p| p.texture.is_some() || p.retry.is_some())
-                .count()
+        self.items.len() + self.files.len() + self.pending.len()
     }
 
     pub fn has_texture(&self) -> bool {
-        !self.items.is_empty() || self.pending.iter().any(|p| p.texture.is_some())
+        !self.items.is_empty()
+            || !self.files.is_empty()
+            || self.pending.iter().any(|p| p.texture.is_some())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.pending.is_empty()
+        self.items.is_empty() && self.files.is_empty() && self.pending.is_empty()
     }
 
     pub fn has_visible(&self) -> bool {
-        self.visible && !self.items.is_empty()
+        self.visible && (!self.items.is_empty() || !self.files.is_empty())
     }
 
     /// Called with the actual UI reservation before TerminalView may resize.
@@ -98,31 +174,76 @@ impl Previews {
         *self = Self::default();
     }
 
-    pub fn evict_oldest(&mut self) -> bool {
-        if let Some(image) = self.items.pop_front() {
-            if self.expanded == Some(image.texture.id()) {
-                self.expanded = None;
-            }
-            return true;
-        }
-        // Keep an empty slot so later pastes still map to the correct labels.
-        if let Some(slot) = self
-            .pending
-            .iter_mut()
-            .find(|p| p.texture.is_some() || p.retry.is_some())
-        {
-            slot.texture = None;
-            slot.retry = None;
-            return true;
-        }
-        false
+    fn close_expanded(&mut self) {
+        self.expanded = None;
+        self.expanded_texture = None;
     }
 
-    fn texture(ctx: &egui::Context, image: ColorImage) -> Option<TextureHandle> {
-        if image.size.contains(&0) || image.size.iter().any(|&side| side > MAX_EDGE as usize) {
-            return None;
+    fn texture(ctx: &egui::Context, image: ColorImage) -> Option<PreviewTexture> {
+        PreparedPreview::new(image).map(|image| image.upload(ctx))
+    }
+
+    /// Observe the exact input selected by TerminalView before it is forwarded.
+    pub fn observe_paste(
+        &mut self,
+        ctx: &egui::Context,
+        agent: Agent,
+        content: &RenderableContent,
+        source: ImagePasteSource<'_>,
+    ) -> bool {
+        match source {
+            ImagePasteSource::Clipboard => self.capture(ctx, agent, content),
+            ImagePasteSource::Files(paths) => self.capture_files(ctx, agent, content, paths),
         }
-        Some(ctx.load_texture("clipboard-preview", image, egui::TextureOptions::LINEAR))
+    }
+
+    fn capture_files(
+        &mut self,
+        ctx: &egui::Context,
+        agent: Agent,
+        content: &RenderableContent,
+        paths: &[String],
+    ) -> bool {
+        let images: Vec<_> = paths
+            .iter()
+            .map(Path::new)
+            .filter(|path| path.is_absolute() && crate::project_media::image_path(path))
+            .take(draft::MAX_MARKERS)
+            .collect();
+        if images.is_empty() || !self.prepare_capture(ctx, agent, content) {
+            return false;
+        }
+        let first_fresh = agent == Agent::Codex
+            && content.history_size == 0
+            && self.is_empty()
+            && self.draft.as_ref().is_some_and(|d| d.markers.is_empty());
+        let region = Draft::read(agent, content).map(|d| FileRegion::read(&d, content));
+        if self.pending.len() + images.len() > draft::MAX_MARKERS {
+            return false;
+        }
+        for path in images {
+            let path = path.to_string_lossy().into_owned();
+            let count = region.as_ref().map_or(0, |r| r.positions(&path).len());
+            let occurrence = self
+                .pending
+                .iter()
+                .filter_map(|p| p.file.as_ref())
+                .filter(|f| f.path.eq_ignore_ascii_case(&path))
+                .map(|f| f.occurrence + 1)
+                .max()
+                .unwrap_or(0)
+                .max(count);
+            self.stage(ctx, None);
+            if let Some(slot) = self.pending.back_mut() {
+                slot.decoded = queue_file_preview(ctx, PathBuf::from(&path));
+                slot.file_waiting = slot.decoded.is_none();
+                slot.file = Some(FileIdentity { path, occurrence });
+            }
+        }
+        if first_fresh && !self.pending.is_empty() {
+            self.pending_hard_until = Some(Instant::now() + STARTUP_PASTE_TIMEOUT);
+        }
+        true
     }
 
     /// Called only for an explicitly routed image paste, never on a timer.
@@ -149,7 +270,9 @@ impl Previews {
         } else {
             None
         };
-        self.stage(ctx, if unchanged { image } else { None });
+        if !self.stage(ctx, if unchanged { image } else { None }) {
+            return false;
+        }
         if first_fresh && self.pending.len() == 1 {
             self.pending_hard_until = Some(Instant::now() + STARTUP_PASTE_TIMEOUT);
         }
@@ -194,23 +317,23 @@ impl Previews {
         true
     }
 
-    fn stage(&mut self, ctx: &egui::Context, image: Option<ColorImage>) {
+    fn stage(&mut self, ctx: &egui::Context, image: Option<ColorImage>) -> bool {
         if self.pending.len() >= draft::MAX_MARKERS {
-            // Too many unresolved events. Do not guess which one was accepted.
-            self.clear_pending();
-            return;
-        }
-        if self.retained_count() >= MAX_SESSION_PREVIEWS {
-            self.evict_oldest();
+            // Keep the already staged images intact at the structural bound.
+            return false;
         }
         self.pending.push_back(PendingImage {
             texture: image.and_then(|img| Self::texture(ctx, img)),
             retry: None,
+            decoded: None,
+            file_waiting: false,
+            file: None,
+            file_confirmed: false,
         });
-        let until = *self
-            .pending_until
-            .get_or_insert_with(|| Instant::now() + PASTE_TIMEOUT);
+        let until = Instant::now() + PASTE_TIMEOUT;
+        self.pending_until = Some(until);
         ctx.request_repaint_after(until.saturating_duration_since(Instant::now()));
+        true
     }
 
     /// Reuse the already-rendered viewport. No scans of scrollback or extra PTY locks.
@@ -239,16 +362,18 @@ impl Previews {
             // carry a transient grace period into a scrollback view.
             if self.visible {
                 self.visible = false;
-                self.expanded = None;
+                self.close_expanded();
                 ctx.request_repaint();
             }
             self.unknown_until = None;
             self.removal_candidate = None;
+            self.file_removal = None;
             self.expire_pending_unseen(ctx);
             return;
         }
         let Some(current) = Draft::read(agent, content) else {
             self.removal_candidate = None;
+            self.file_removal = None;
             self.expire_pending_unseen(ctx);
             if self.has_visible() {
                 let now = Instant::now();
@@ -260,7 +385,7 @@ impl Previews {
                     return;
                 }
                 self.visible = false;
-                self.expanded = None;
+                self.close_expanded();
                 ctx.request_repaint();
             }
             return;
@@ -286,12 +411,111 @@ impl Previews {
                 return;
             }
         }
+        self.reconcile_file_paths(ctx, &current, content);
         self.reconcile_draft(ctx, agent, current);
+    }
+
+    fn reconcile_file_paths(
+        &mut self,
+        ctx: &egui::Context,
+        draft: &Draft,
+        content: &RenderableContent,
+    ) {
+        if self.files.is_empty() && !self.pending.iter().any(|p| p.file.is_some()) {
+            return;
+        }
+        let region = FileRegion::read(draft, content);
+        let present: Vec<_> = self
+            .files
+            .iter_mut()
+            .map(|file| {
+                let pos = region
+                    .positions(&file.identity.path)
+                    .get(file.identity.occurrence)
+                    .copied();
+                if let Some(pos) = pos {
+                    file.position = pos;
+                }
+                pos.is_some()
+            })
+            .collect();
+        if present.iter().any(|&exists| !exists) {
+            let now = Instant::now();
+            let until = match &self.file_removal {
+                Some((candidate, until)) if *candidate == present => *until,
+                _ => {
+                    let until = (now + REMOVAL_SETTLE).max(self.layout_settle_until.unwrap_or(now));
+                    self.file_removal = Some((present.clone(), until));
+                    until
+                }
+            };
+            if now >= until {
+                let mut present = present.into_iter();
+                self.files.retain(|_| present.next().unwrap_or(false));
+                self.file_removal = None;
+                ctx.request_repaint();
+            } else {
+                ctx.request_repaint_after(until - now);
+            }
+        } else {
+            self.file_removal = None;
+        }
+        // A file may become a native attachment or remain a literal path.
+        // Acknowledge an exact new occurrence before matching native markers.
+        let mut index = 0;
+        while index < self.pending.len() {
+            let matched = self.pending[index]
+                .file
+                .as_ref()
+                .and_then(|file| region.positions(&file.path).get(file.occurrence).copied());
+            if let Some(position) = matched {
+                self.pending[index].file_confirmed = true;
+                if self.pending[index].decoded.is_some() || self.pending[index].file_waiting {
+                    index += 1;
+                    continue;
+                }
+                let pending = self.pending.remove(index).unwrap();
+                if let (Some(identity), Some(texture)) = (pending.file, pending.texture) {
+                    self.files.push_back(BoundFile {
+                        identity,
+                        position,
+                        texture,
+                    });
+                    ctx.request_repaint();
+                }
+            } else {
+                index += 1;
+            }
+        }
+        if self.pending.is_empty() {
+            self.clear_pending();
+        }
     }
 
     fn retry_pending(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
+        let mut decode_progress = false;
         for slot in &mut self.pending {
+            if slot.file_waiting
+                && let Some(file) = &slot.file
+            {
+                slot.decoded = queue_file_preview(ctx, PathBuf::from(&file.path));
+                slot.file_waiting = slot.decoded.is_none();
+            }
+            if let Some(decoded) = &slot.decoded {
+                match decoded.receiver.try_recv() {
+                    Ok(image) => {
+                        decode_progress = true;
+                        slot.decoded = None;
+                        slot.texture = image.map(|image| image.upload(ctx));
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        decode_progress = true;
+                        slot.decoded = None;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                }
+            }
             let Some((sequence, at, remaining)) = slot.retry else {
                 continue;
             };
@@ -316,12 +540,28 @@ impl Previews {
                 ctx.request_repaint_after(delay);
             }
         }
+        if decode_progress
+            && self
+                .pending
+                .iter()
+                .any(|slot| slot.decoded.is_some() || slot.file_waiting)
+        {
+            let until = now + PASTE_TIMEOUT;
+            self.pending_until = Some(until);
+            ctx.request_repaint_after(PASTE_TIMEOUT);
+        }
     }
 
     fn clear_pending(&mut self) {
         self.pending.clear();
         self.pending_until = None;
         self.pending_hard_until = None;
+    }
+    fn clear_native_pending(&mut self) {
+        self.pending.retain(|slot| slot.file_confirmed);
+        if self.pending.is_empty() {
+            self.clear_pending();
+        }
     }
     fn expire_pending_known(&mut self) {
         if self.pending_until.is_some_and(|t| Instant::now() >= t) {
@@ -350,7 +590,7 @@ impl Previews {
         self.visible = true;
         let Some(previous) = self.draft.take() else {
             self.items.clear();
-            self.expanded = None;
+            self.close_expanded();
             self.clear_pending();
             self.draft = Some(current);
             if was_visible {
@@ -360,6 +600,8 @@ impl Previews {
         };
         let before = previous.ids();
         let after = current.ids();
+        let before_set: HashSet<_> = before.iter().copied().collect();
+        let after_set: HashSet<_> = after.iter().copied().collect();
         // Always reconcile deletion/reordering against the actual visible markers.
         // Qoder keeps stable numbers; compacting CLIs require disambiguation via caret.
         let stable_ids =
@@ -377,11 +619,11 @@ impl Previews {
             } else {
                 self.items.clear();
             }
-            self.clear_pending();
+            self.clear_native_pending();
         } else {
             let mut added: Vec<_> = after
                 .iter()
-                .filter(|id| !before.contains(id))
+                .filter(|id| !before_set.contains(id))
                 .copied()
                 .collect();
             // Numeric native indices are assigned in paste order; opaque Kimi
@@ -389,20 +631,30 @@ impl Previews {
             if added.iter().all(|id| *id < 1u64 << 63) {
                 added.sort_unstable();
             }
-            let removed = before.iter().any(|id| !after.contains(id));
+            let removed = before.iter().any(|id| !after_set.contains(id));
             if !stable_ids && removed {
                 // Replacement or a non-contiguous renumber is not a unique identity mapping.
                 self.items.clear();
-                self.clear_pending();
+                self.clear_native_pending();
             } else {
-                self.items.retain(|item| after.contains(&item.label));
+                self.items.retain(|item| after_set.contains(&item.label));
                 if removed {
-                    self.clear_pending();
+                    self.clear_native_pending();
                 }
-                if !added.is_empty() && !self.pending.is_empty() {
+                let native_count = self
+                    .pending
+                    .iter()
+                    .filter(|slot| !slot.file_confirmed)
+                    .count();
+                if !added.is_empty() && native_count > 0 {
                     if !removed
-                        && (added.len() < self.pending.len()
-                            || self.pending.iter().any(|slot| slot.retry.is_some()))
+                        && (added.len() < native_count
+                            || self.pending.iter().any(|slot| {
+                                !slot.file_confirmed
+                                    && (slot.retry.is_some()
+                                        || slot.decoded.is_some()
+                                        || slot.file_waiting)
+                            }))
                     {
                         // CLI is still rendering the batch. Re-use the original baseline.
                         self.draft = Some(previous);
@@ -412,14 +664,19 @@ impl Previews {
                         }
                         return;
                     }
-                    if !removed && added.len() == self.pending.len() {
-                        for (label, texture) in added.into_iter().zip(self.pending.drain(..)) {
+                    if !removed && added.len() == native_count {
+                        let (literal, native): (VecDeque<_>, VecDeque<_>) =
+                            std::mem::take(&mut self.pending)
+                                .into_iter()
+                                .partition(|slot| slot.file_confirmed);
+                        self.pending = literal;
+                        for (label, texture) in added.into_iter().zip(native) {
                             if let Some(texture) = texture.texture {
                                 self.items.push_back(BoundImage { label, texture });
                             }
                         }
                     }
-                    self.clear_pending();
+                    self.clear_native_pending();
                 }
             }
         }
@@ -432,18 +689,17 @@ impl Previews {
     }
 
     fn order_items(&mut self, order: &[u64]) {
-        self.items.retain(|item| order.contains(&item.label));
-        self.items.make_contiguous().sort_by_key(|item| {
-            order
-                .iter()
-                .position(|id| *id == item.label)
-                .unwrap_or(usize::MAX)
-        });
-        if self
-            .expanded
-            .is_some_and(|id| !self.items.iter().any(|item| item.texture.id() == id))
-        {
-            self.expanded = None;
+        let positions: HashMap<_, _> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        self.items
+            .retain(|item| positions.contains_key(&item.label));
+        self.items
+            .make_contiguous()
+            .sort_by_key(|item| positions[&item.label]);
+        if self.expanded.is_some_and(|id| {
+            !self.items.iter().any(|item| item.texture.id() == id)
+                && !self.files.iter().any(|file| file.texture.id() == id)
+        }) {
+            self.close_expanded();
         }
     }
 
@@ -452,9 +708,6 @@ impl Previews {
         let Some(texture) = Self::texture(ctx, image) else {
             return;
         };
-        if self.retained_count() >= MAX_SESSION_PREVIEWS {
-            self.evict_oldest();
-        }
         let label = self.items.back().map_or(1, |t| t.label + 1);
         self.items.push_back(BoundImage { label, texture });
         self.visible = true;
@@ -474,8 +727,24 @@ impl Previews {
             .max_height(66.0)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for item in &self.items {
-                        let texture = &item.texture;
+                    let positions: HashMap<_, _> =
+                        self.draft.as_ref().map_or_else(HashMap::new, |draft| {
+                            draft.markers.iter().map(|m| (m.id, m.start)).collect()
+                        });
+                    let mut ordered: Vec<_> = self
+                        .items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, item)| {
+                            (
+                                positions.get(&item.label).copied().unwrap_or(i),
+                                &item.texture,
+                            )
+                        })
+                        .chain(self.files.iter().map(|file| (file.position, &file.texture)))
+                        .collect();
+                    ordered.sort_by_key(|(position, _)| *position);
+                    for (_, texture) in ordered {
                         let size = texture.size_vec2();
                         let scale = (100.0 / size.x).min(58.0 / size.y).min(1.0);
                         let response = ui
@@ -497,14 +766,24 @@ impl Previews {
             .items
             .iter()
             .map(|item| &item.texture)
+            .chain(self.files.iter().map(|file| &file.texture))
             .find(|t| Some(t.id()) == self.expanded)
         else {
-            self.expanded = None;
+            self.close_expanded();
             return false;
         };
+        let id = texture.id();
+        let size = texture.size_vec2();
+        if self
+            .expanded_texture
+            .as_ref()
+            .is_none_or(|(key, _)| *key != id)
+        {
+            self.expanded_texture = Some((id, texture.enlarged(ctx)));
+        }
+        let texture = &self.expanded_texture.as_ref().unwrap().1;
         let locale = crate::i18n::locale(ctx);
         let mut open = true;
-        let size = texture.size_vec2();
         let available = (ctx.content_rect().size() - Vec2::splat(64.0)).max(Vec2::splat(1.0));
         egui::Window::new(locale.text("图片预览", "Image preview"))
             .id(egui::Id::new("clipboard-image-expanded"))
@@ -521,7 +800,7 @@ impl Previews {
                 egui::Image::new(texture).paint_at(ui, rect);
             });
         if !open {
-            self.expanded = None;
+            self.close_expanded();
             return true;
         }
         false
@@ -770,6 +1049,7 @@ mod tests {
             cursor,
             width: 80,
             selected: None,
+            rows: vec![],
         };
         let sync = |p: &mut Previews, ids: &[u64]| p.reconcile_draft(&ctx, agent, make(ids, 2));
         sync(&mut previews, &[]);
@@ -835,6 +1115,7 @@ mod tests {
             cursor: 2,
             width: 80,
             selected: None,
+            rows: vec![],
         };
         let img = || ColorImage::filled([8, 8], egui::Color32::GREEN);
         p.reconcile_draft(&ctx, Agent::QoderCn, draft(&[]));
@@ -851,11 +1132,18 @@ mod tests {
     }
 
     fn codex_snapshot(input: &str, complete: bool) -> RenderableContent {
-        let mut content = RenderableContent::default();
         let prompt = format!("› {input}");
         let chars: Vec<_> = prompt.chars().collect();
+        codex_snapshot_rows(chars.chunks(80).map(|row| row.iter().collect()), complete)
+    }
+
+    fn codex_snapshot_rows(
+        rows: impl IntoIterator<Item = String>,
+        complete: bool,
+    ) -> RenderableContent {
+        let mut content = RenderableContent::default();
         let mut lines = vec!["OpenAI Codex".to_owned(), String::new()];
-        lines.extend(chars.chunks(80).map(|row| row.iter().collect()));
+        lines.extend(rows);
         let cursor_row = lines.len() - 1;
         if complete {
             lines.extend([String::new(), "GPT-6.2-Astra xhigh".to_owned()]);
@@ -887,33 +1175,367 @@ mod tests {
         content
     }
 
+    // Codex's composer wraps at words and hyphens, leaving padding on
+    // the right and indenting continuation lines. Reproduce both styles.
+    fn codex_soft_snapshot(input: &str) -> RenderableContent {
+        let prompt = format!("› {input}");
+        let chars: Vec<_> = prompt.chars().collect();
+        let mut rows = vec![];
+        let mut start = 0;
+        while start < chars.len() {
+            let indent = if start == 0 { 0 } else { 2 };
+            let limit = (start + 76 - indent).min(chars.len());
+            let end = if limit < chars.len() {
+                (start + 1..limit)
+                    .rev()
+                    .take(22)
+                    .find(|&i| matches!(chars[i - 1], ' ' | '-'))
+                    .unwrap_or(limit)
+            } else {
+                limit
+            };
+            let mut row = " ".repeat(indent);
+            row.extend(&chars[start..end]);
+            rows.push(row.trim_end().to_owned());
+            start = end;
+            while chars.get(start) == Some(&' ') {
+                start += 1;
+            }
+        }
+        codex_snapshot_rows(rows, true)
+    }
+
     #[test]
-    fn many_native_pastes_keep_order_across_lines_and_evict_only_excess_textures() {
+    fn soft_wrap_matches_exact_paths_and_numbered_labels_without_padding() {
+        let path = r"C:\fixture\resources\word-space and-long-name-2026-12-11.jpg";
+        let rows = [
+            r#"› [Image #15] "C:\fixture\resources\word-space"#,
+            "  and-long-name-2026-",
+            "  12-11.jpg\"[Image",
+            "  #16]",
+        ];
+        let content = codex_snapshot_rows(rows.into_iter().map(str::to_owned), true);
+        let d = Draft::read(Agent::Codex, &content).unwrap();
+        assert_eq!(d.ids(), vec![15, 16]);
+        let region = FileRegion::read(&d, &content);
+        assert_eq!(region.positions(path).len(), 1);
+        assert!(
+            region
+                .positions(r"C:\fixture\resources\word-space and-long-name-2026-12-12.jpg")
+                .is_empty()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fifteen_bitmaps_four_repeated_long_paths_then_eleven_bitmaps_all_survive() {
+        let ctx = egui::Context::default();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder
+            .path()
+            .join("fixture-images-with-long-wrapped-components-2026-12-11")
+            .join("sample-fixture-12345-00000000-1111-2222-3333-444444444444-test picture.jpg");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbImage::from_pixel(40, 80, image::Rgb([10, 140, 220]))
+            .save(&path)
+            .unwrap();
+        let path = path.display().to_string();
+        let paths = vec![path.clone()];
+        let mut p = Previews::default();
+        let mut input = String::new();
+        p.reconcile(&ctx, Agent::Codex, &codex_soft_snapshot(&input));
+        let mut native = vec![];
+        let bitmap = |p: &mut Previews, input: &mut String, label: u64, native: &mut Vec<_>| {
+            assert!(p.prepare_capture(&ctx, Agent::Codex, &codex_soft_snapshot(input)));
+            p.stage(
+                &ctx,
+                Some(ColorImage::filled(
+                    [8, 8],
+                    egui::Color32::from_gray(label as u8),
+                )),
+            );
+            native.push(p.pending.back().unwrap().texture.as_ref().unwrap().id());
+            input.push_str(&format!("[Image #{label}] "));
+            p.reconcile(&ctx, Agent::Codex, &codex_soft_snapshot(input));
+        };
+        for label in 1..=15 {
+            bitmap(&mut p, &mut input, label, &mut native);
+        }
+        assert_eq!(p.items.len(), 15);
+        let before_paths = input.clone();
+        for _ in 0..4 {
+            assert!(p.observe_paste(
+                &ctx,
+                Agent::Codex,
+                &codex_soft_snapshot(&input),
+                ImagePasteSource::Files(&paths)
+            ));
+            input.push_str(&format!("\"{path}\""));
+            p.reconcile(&ctx, Agent::Codex, &codex_soft_snapshot(&input));
+        }
+        let after_paths = input.clone();
+        for label in 16..=26 {
+            bitmap(&mut p, &mut input, label, &mut native);
+        }
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let draft = codex_soft_snapshot(&input);
+        let recognized = Draft::read(Agent::Codex, &draft).unwrap();
+        assert_eq!(recognized.ids(), (1..=26).collect::<Vec<_>>());
+        assert_eq!(
+            FileRegion::read(&recognized, &draft).positions(&path).len(),
+            4
+        );
+        loop {
+            p.reconcile(&ctx, Agent::Codex, &draft);
+            if p.items.len() == 26 && p.files.len() == 4 {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "native={}, literal={}, pending={}",
+                p.items.len(),
+                p.files.len(),
+                p.pending.len()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            p.items
+                .iter()
+                .map(|item| item.texture.id())
+                .collect::<Vec<_>>(),
+            native
+        );
+        assert!(p.files.iter().all(|item| item.texture.size() == [40, 80]));
+        // Removing one of the repeated paths must not delete the later native images.
+        let mut edited = before_paths;
+        for _ in 0..3 {
+            edited.push_str(&format!("\"{path}\""));
+        }
+        edited.push_str(&input[after_paths.len()..]);
+        let edited = codex_soft_snapshot(&edited);
+        p.reconcile(&ctx, Agent::Codex, &edited);
+        p.file_removal.as_mut().unwrap().1 = Instant::now();
+        p.reconcile(&ctx, Agent::Codex, &edited);
+        assert_eq!(p.files.len(), 3);
+        assert_eq!(
+            p.items
+                .iter()
+                .map(|item| item.texture.id())
+                .collect::<Vec<_>>(),
+            native
+        );
+    }
+
+    #[test]
+    fn confirmed_slow_file_decode_does_not_block_following_bitmap() {
+        let ctx = egui::Context::default();
+        let mut p = Previews::default();
+        let empty = codex_soft_snapshot("");
+        assert!(p.prepare_capture(&ctx, Agent::Codex, &empty));
+        p.stage(&ctx, None);
+        let path = r"C:\fixture\long-file-name.jpg".to_owned();
+        let (reply, receiver) = mpsc::sync_channel(1);
+        let slot = p.pending.back_mut().unwrap();
+        slot.file = Some(FileIdentity {
+            path: path.clone(),
+            occurrence: 0,
+        });
+        slot.decoded = Some(FileDecode {
+            receiver,
+            _alive: Arc::new(()),
+        });
+        let input = format!("\"{path}\"");
+        p.reconcile(&ctx, Agent::Codex, &codex_soft_snapshot(&input));
+        assert!(p.pending[0].file_confirmed);
+        p.stage(&ctx, Some(ColorImage::filled([4, 4], egui::Color32::RED)));
+        let native = p.pending.back().unwrap().texture.as_ref().unwrap().id();
+        let complete = codex_soft_snapshot(&format!("{input}[Image #1]"));
+        p.reconcile(&ctx, Agent::Codex, &complete);
+        assert_eq!(p.items.len(), 1);
+        assert_eq!(p.items[0].texture.id(), native);
+        assert_eq!(p.pending.len(), 1);
+        reply
+            .send(PreparedPreview::new(ColorImage::filled(
+                [7, 7],
+                egui::Color32::GREEN,
+            )))
+            .unwrap();
+        p.reconcile(&ctx, Agent::Codex, &complete);
+        assert_eq!(p.files.len(), 1);
+        assert_eq!(p.items[0].texture.id(), native);
+        assert!(p.pending.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copied_files_decode_in_background_and_follow_native_or_literal_draft() {
+        let ctx = egui::Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("sample one.png");
+        let second = directory.path().join("sample-two.jpg");
+        let text = directory.path().join("notes.txt");
+        image::RgbImage::from_pixel(80, 40, image::Rgb([230, 40, 10]))
+            .save(&first)
+            .unwrap();
+        image::RgbImage::from_pixel(30, 60, image::Rgb([10, 180, 240]))
+            .save(&second)
+            .unwrap();
+        std::fs::write(&text, "not an image").unwrap();
+        let paths: Vec<_> = [&first, &text, &second]
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        let empty = codex_snapshot("", true);
+        let draft = codex_snapshot(&format!("[Image #1] \"{}\"", second.display()), true);
+        let mut p = Previews::default();
+        assert!(p.observe_paste(&ctx, Agent::Codex, &empty, ImagePasteSource::Files(&paths)));
+        assert!(!p.has_visible());
+        assert_eq!(p.pending.len(), 2);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            p.reconcile(&ctx, Agent::Codex, &draft);
+            if p.items.len() == 1 && p.files.len() == 1 {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "decoded PNG/JPEG must bind to actual draft"
+            );
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert_eq!(p.items[0].texture.size(), [80, 40]);
+        assert_eq!(p.files[0].texture.size(), [30, 60]);
+        let surviving = p.files[0].texture.id();
+        // Native deletion compacts the numeric marker; the literal file survives.
+        let file_only = codex_snapshot(&format!("\"{}\"", second.display()), true);
+        p.reconcile(&ctx, Agent::Codex, &file_only);
+        p.removal_candidate.as_mut().unwrap().1 = Instant::now();
+        p.reconcile(&ctx, Agent::Codex, &file_only);
+        assert!(p.items.is_empty());
+        assert_eq!(p.files[0].texture.id(), surviving);
+        p.reconcile(&ctx, Agent::Codex, &empty);
+        p.file_removal.as_mut().unwrap().1 = Instant::now();
+        p.reconcile(&ctx, Agent::Codex, &empty);
+        assert!(p.is_empty());
+        // Non-image file paths never enter the worker.
+        assert!(!p.observe_paste(
+            &ctx,
+            Agent::Codex,
+            &empty,
+            ImagePasteSource::Files(&paths[1..2])
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copied_file_baseline_and_invalid_file_never_create_phantom_previews() {
+        let ctx = egui::Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("broken.png");
+        std::fs::write(&path, "not PNG bytes").unwrap();
+        let path = path.display().to_string();
+        let original = codex_snapshot(&format!("\"{path}\""), true);
+        let mut p = Previews::default();
+        assert!(p.observe_paste(
+            &ctx,
+            Agent::Codex,
+            &original,
+            ImagePasteSource::Files(std::slice::from_ref(&path))
+        ));
+        assert_eq!(p.pending[0].file.as_ref().unwrap().occurrence, 1);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while p.pending[0].decoded.is_some() {
+            p.reconcile(&ctx, Agent::Codex, &original);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(!p.has_visible());
+        let twice = codex_snapshot(&format!("\"{path}\" \"{path}\""), true);
+        p.reconcile(&ctx, Agent::Codex, &twice);
+        assert!(p.is_empty());
+    }
+
+    #[test]
+    fn many_native_pastes_keep_all_128_images_in_order() {
         let ctx = egui::Context::default();
         let mut p = Previews::default();
         let mut input = String::new();
         p.reconcile(&ctx, Agent::Codex, &codex_snapshot(&input, true));
         let mut textures = Vec::new();
-        for n in 1..=MAX_SESSION_PREVIEWS + 3 {
+        for n in 1..=128 {
             let image = ColorImage::filled([8, 8], egui::Color32::from_gray(n as u8));
-            p.stage(&ctx, Some(image));
+            assert!(p.stage(&ctx, Some(image)));
             textures.push(p.pending.back().unwrap().texture.as_ref().unwrap().id());
             input.push_str(&format!("[Image #{n}]"));
-            if matches!(n, 14 | MAX_SESSION_PREVIEWS) || n == MAX_SESSION_PREVIEWS + 3 {
+            if matches!(n, 14 | 32 | 33 | 64 | 65 | 96 | 128) {
                 p.reconcile(&ctx, Agent::Codex, &codex_snapshot(&input, true));
-                let first = n.saturating_sub(MAX_SESSION_PREVIEWS);
                 assert_eq!(
                     p.items.iter().map(|i| i.texture.id()).collect::<Vec<_>>(),
-                    textures[first..]
+                    textures
                 );
-                assert!(
-                    p.items
-                        .iter()
-                        .map(|i| i.label)
-                        .eq((first + 1..=n).map(|i| i as u64))
-                );
+                assert!(p.items.iter().map(|i| i.label).eq(1..=n as u64));
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn more_than_64_copied_images_preserve_earlier_bitmaps_and_all_file_ids() {
+        let ctx = egui::Context::default();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("fixture.png");
+        image::RgbImage::from_pixel(32, 24, image::Rgb([10, 150, 200]))
+            .save(&path)
+            .unwrap();
+        let mut p = Previews::default();
+        let mut input = String::new();
+        p.reconcile(&ctx, Agent::Codex, &codex_snapshot("", true));
+        for label in 1..=40 {
+            assert!(p.stage(&ctx, Some(ColorImage::filled([8, 8], egui::Color32::RED))));
+            input.push_str(&format!("[Image #{label}]"));
+        }
+        p.reconcile(&ctx, Agent::Codex, &codex_snapshot(&input, true));
+        let original: Vec<_> = p.items.iter().map(|item| item.texture.id()).collect();
+        let paths = vec![path.display().to_string(); 80];
+        assert!(p.observe_paste(
+            &ctx,
+            Agent::Codex,
+            &codex_snapshot(&input, true),
+            ImagePasteSource::Files(&paths)
+        ));
+        for label in 41..=120 {
+            input.push_str(&format!("[Image #{label}]"));
+        }
+        let draft = codex_snapshot(&input, true);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            p.reconcile(&ctx, Agent::Codex, &draft);
+            if p.items.len() == 120 {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected all 120 previews: {}",
+                p.items.len()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(p.items.iter().map(|item| item.label).eq(1..=120));
+        assert_eq!(
+            p.items
+                .iter()
+                .take(40)
+                .map(|item| item.texture.id())
+                .collect::<Vec<_>>(),
+            original
+        );
+        assert!(
+            p.items
+                .iter()
+                .skip(40)
+                .all(|item| item.texture.size() == [32, 24])
+        );
     }
 
     #[test]
@@ -945,11 +1567,12 @@ mod tests {
             frame();
             frame();
             let output = frame();
+            let painted_id = previews.expanded_texture.as_ref().unwrap().1.id();
             let image = ctx
                 .tessellate(output.shapes, output.pixels_per_point)
                 .into_iter()
                 .find_map(|shape| match shape.primitive {
-                    egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == id => {
+                    egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == painted_id => {
                         Some(mesh.calc_bounds())
                     }
                     _ => None,
@@ -979,10 +1602,10 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_strip_scrolls_from_the_fourteenth_thumbnail_back_to_the_first() {
+    fn a_narrow_strip_scrolls_from_the_ninety_sixth_thumbnail_back_to_the_first() {
         let ctx = egui::Context::default();
         let mut p = Previews::default();
-        for n in 1..=14 {
+        for n in 1..=96 {
             p.push(
                 &ctx,
                 ColorImage::filled([100, 58], egui::Color32::from_gray(n)),
@@ -1019,7 +1642,7 @@ mod tests {
             egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 phase: egui::TouchPhase::Move,
-                delta: egui::vec2(2000.0, 0.0),
+                delta: egui::vec2(30000.0, 0.0),
                 modifiers: egui::Modifiers::NONE,
             },
         ]);
@@ -1031,21 +1654,26 @@ mod tests {
     }
 
     #[test]
-    fn evicted_pending_pastes_do_not_shift_the_following_thumbnails() {
+    fn missing_pending_pixels_do_not_shift_any_of_100_native_labels() {
         let ctx = egui::Context::default();
         let mut p = Previews::default();
         p.reconcile(&ctx, Agent::Codex, &codex_snapshot("", true));
         let mut input = String::new();
-        let count = MAX_SESSION_PREVIEWS + 2;
-        for n in 1..=count {
-            p.stage(&ctx, Some(ColorImage::filled([2, 2], egui::Color32::RED)));
+        for n in 1..=100 {
+            assert!(p.stage(
+                &ctx,
+                (n != 1 && n != 50).then(|| ColorImage::filled([2, 2], egui::Color32::RED))
+            ));
             input.push_str(&format!("[Image #{n}]"));
         }
-        assert_eq!(p.retained_count(), MAX_SESSION_PREVIEWS);
-        assert_eq!(p.pending.len(), count);
-        assert!(p.evict_oldest());
+        assert_eq!(p.pending.len(), 100);
         p.reconcile(&ctx, Agent::Codex, &codex_snapshot(&input, true));
-        assert!(p.items.iter().map(|i| i.label).eq(4..=count as u64));
+        assert!(
+            p.items
+                .iter()
+                .map(|i| i.label)
+                .eq((1..=100).filter(|n| *n != 1 && *n != 50))
+        );
     }
 
     #[test]
@@ -1172,6 +1800,7 @@ mod tests {
             cursor,
             width: 80,
             selected: None,
+            rows: vec![],
         };
         p.reconcile_draft(&ctx, Agent::Codex, make(&[], 2));
         for _ in 0..3 {
@@ -1465,52 +2094,53 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
         let mut calls = 0;
         let mut accepted = 0;
         let mut captured = 0;
-        let mut frame =
-            |events: Vec<egui::Event>, backend: &mut TerminalBackend, previews: &mut Previews| {
-                let mut input = egui::RawInput {
-                    focused: true,
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1380., 730.),
-                    )),
-                    events,
-                    ..Default::default()
-                };
-                input
-                    .viewports
-                    .entry(egui::ViewportId::ROOT)
-                    .or_default()
-                    .focused = Some(true);
-                let _ = ctx.run_ui(input, |ui| {
-                    let show_previews = previews.has_visible();
-                    previews.set_layout_reserved(show_previews);
-                    let mut size = ui.available_size();
-                    if show_previews {
-                        size.y -= ROW_HEIGHT;
-                    }
-                    let mut observer = |content: &RenderableContent| {
-                        calls += 1;
-                        if previews.capture(&ctx, Agent::QoderCn, content) {
-                            accepted += 1;
-                        }
-                        if previews.has_texture() {
-                            captured += 1;
-                        }
-                    };
-                    let view = TerminalView::new(ui, backend)
-                        .set_native_image_paste(true)
-                        .set_focus(true)
-                        .request_focus(true)
-                        .set_font(crate::appearance::current_terminal_font(&ctx, 14.))
-                        .observe_image_paste(&mut observer)
-                        .set_size(size);
-                    ui.add(view);
-                    previews.reconcile(&ctx, Agent::QoderCn, backend.last_content());
-                    if show_previews {
-                        previews.show(ui);
-                    }
-                });
+        let mut frame = |events: Vec<egui::Event>,
+                         backend: &mut TerminalBackend,
+                         previews: &mut Previews| {
+            let mut input = egui::RawInput {
+                focused: true,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1380., 730.),
+                )),
+                events,
+                ..Default::default()
             };
+            input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .focused = Some(true);
+            let _ = ctx.run_ui(input, |ui| {
+                let show_previews = previews.has_visible();
+                previews.set_layout_reserved(show_previews);
+                let mut size = ui.available_size();
+                if show_previews {
+                    size.y -= ROW_HEIGHT;
+                }
+                let mut observer = |content: &RenderableContent, source: ImagePasteSource<'_>| {
+                    calls += 1;
+                    if previews.observe_paste(&ctx, Agent::QoderCn, content, source) {
+                        accepted += 1;
+                    }
+                    if previews.has_texture() {
+                        captured += 1;
+                    }
+                };
+                let view = TerminalView::new(ui, backend)
+                    .set_native_image_paste(true)
+                    .set_focus(true)
+                    .request_focus(true)
+                    .set_font(crate::appearance::current_terminal_font(&ctx, 14.))
+                    .observe_image_paste(&mut observer)
+                    .set_size(size);
+                ui.add(view);
+                previews.reconcile(&ctx, Agent::QoderCn, backend.last_content());
+                if show_previews {
+                    previews.show(ui);
+                }
+            });
+        };
         let wait = Instant::now() + Duration::from_secs(20);
         loop {
             frame(vec![], &mut backend, &mut previews);
@@ -1736,46 +2366,47 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
         )
         .unwrap();
         let mut previews = Previews::default();
-        let frame =
-            |events: Vec<egui::Event>, backend: &mut TerminalBackend, previews: &mut Previews| {
-                let mut input = egui::RawInput {
-                    focused: true,
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1380., 730.),
-                    )),
-                    events,
-                    ..Default::default()
-                };
-                input
-                    .viewports
-                    .entry(egui::ViewportId::ROOT)
-                    .or_default()
-                    .focused = Some(true);
-                let _ = ctx.run_ui(input, |ui| {
-                    let has = previews.has_visible();
-                    let mut size = ui.available_size();
-                    if has {
-                        size.y -= ROW_HEIGHT;
-                    }
-                    let mut observer = |content: &RenderableContent| {
-                        previews.capture(&ctx, agent, content);
-                    };
-                    let view = TerminalView::new(ui, backend)
-                        .set_native_image_paste(true)
-                        .set_native_image_ctrl_v(agent == Agent::ZCode)
-                        .set_focus(true)
-                        .request_focus(true)
-                        .set_font(crate::appearance::current_terminal_font(&ctx, 14.))
-                        .observe_image_paste(&mut observer)
-                        .set_size(size);
-                    ui.add(view);
-                    previews.reconcile(&ctx, agent, backend.last_content());
-                    if has {
-                        previews.show(ui);
-                    }
-                });
+        let frame = |events: Vec<egui::Event>,
+                     backend: &mut TerminalBackend,
+                     previews: &mut Previews| {
+            let mut input = egui::RawInput {
+                focused: true,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1380., 730.),
+                )),
+                events,
+                ..Default::default()
             };
+            input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .focused = Some(true);
+            let _ = ctx.run_ui(input, |ui| {
+                let has = previews.has_visible();
+                let mut size = ui.available_size();
+                if has {
+                    size.y -= ROW_HEIGHT;
+                }
+                let mut observer = |content: &RenderableContent, source: ImagePasteSource<'_>| {
+                    previews.observe_paste(&ctx, agent, content, source);
+                };
+                let view = TerminalView::new(ui, backend)
+                    .set_native_image_paste(true)
+                    .set_native_image_ctrl_v(agent == Agent::ZCode)
+                    .set_focus(true)
+                    .request_focus(true)
+                    .set_font(crate::appearance::current_terminal_font(&ctx, 14.))
+                    .observe_image_paste(&mut observer)
+                    .set_size(size);
+                ui.add(view);
+                previews.reconcile(&ctx, agent, backend.last_content());
+                if has {
+                    previews.show(ui);
+                }
+            });
+        };
         let dump = |content: &RenderableContent| {
             println!(
                 "{}: cursor={:?}@{}:{}, size={:?}, draft={:?}",
@@ -1879,6 +2510,67 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
         recognized &=
             Draft::read(agent, backend.last_content()).is_some_and(|d| d.markers.is_empty());
         dump(backend.last_content());
+        if std::env::var_os("AI_TERMINAL_FILE_FIXTURE_PASTE").is_some() {
+            if !recognized {
+                println!(
+                    "{}: blocked by login/trust or unrecognized layout",
+                    agent.label()
+                );
+                return;
+            }
+            let fixtures = tempfile::tempdir().unwrap();
+            let repeat = std::env::var_os("AI_TERMINAL_FILE_FIXTURE_REPEAT").is_some();
+            let path = if repeat {
+                fixtures
+                    .path()
+                    .join("long-copied-images-resource-2026-01-01")
+                    .join("fixture-file-00000000-1111-2222-3333-444444444444-with spaces.png")
+            } else {
+                fixtures.path().join("sample file.png")
+            };
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            image::RgbImage::from_pixel(80, 40, image::Rgb([30, 140, 220]))
+                .save(&path)
+                .unwrap();
+            let paths = vec![path.display().to_string()];
+            for expected in 1..=if repeat { 4 } else { 1 } {
+                assert!(previews.observe_paste(
+                    &ctx,
+                    agent,
+                    backend.last_content(),
+                    ImagePasteSource::Files(&paths)
+                ));
+                let input = format!("\x1b[200~\"{}\"\x1b[201~", paths[0]);
+                backend.process_command(egui_term::BackendCommand::Write(input.into_bytes()));
+                let deadline = Instant::now() + Duration::from_secs(8);
+                loop {
+                    frame(vec![], &mut backend, &mut previews);
+                    if previews.has_visible()
+                        && previews.items.len() + previews.files.len() == expected
+                    {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        dump(backend.last_content());
+                        panic!(
+                            "{}: expected {expected} previews; native={}, literal={}, pending={}",
+                            agent.label(),
+                            previews.items.len(),
+                            previews.files.len(),
+                            previews.pending.len()
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                println!(
+                    "{}: file preview confirmed; expected={expected}, native={}, literal={}",
+                    agent.label(),
+                    previews.items.len(),
+                    previews.files.len()
+                );
+            }
+            return; // Drop only this owned PTY. Never submit the draft.
+        }
         if agent == Agent::Claude && std::env::var_os("AI_TERMINAL_CLAUDE_FIXTURE_PASTE").is_some()
         {
             use egui_term::BackendCommand;
@@ -2140,14 +2832,18 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
         let ctx = egui::Context::default();
         let mut a = Previews::default();
         let mut b = Previews::default();
-        for _ in 0..MAX_SESSION_PREVIEWS + 1 {
+        for _ in 0..40 {
             a.push(&ctx, preview.clone());
         }
-        b.push(&ctx, preview);
-        assert_eq!(a.len(), MAX_SESSION_PREVIEWS);
-        assert_eq!(b.len(), 1);
+        let first = a.items[0].texture.id();
+        for _ in 0..20 {
+            b.push(&ctx, preview.clone());
+        }
+        assert_eq!(a.len(), 40);
+        assert_eq!(a.items[0].texture.id(), first);
+        assert_eq!(b.len(), 20);
         a.clear();
         assert!(a.is_empty());
-        assert_eq!(b.len(), 1);
+        assert_eq!(b.len(), 20);
     }
 }

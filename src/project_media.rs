@@ -104,31 +104,46 @@ pub fn read_image(
         return Err(FileError::Cancelled);
     }
     let full = resolve(root, path)?;
-    let file = fs::File::open(full)?;
-    if !file.metadata()?.is_file() {
+    let bytes = image_bytes(&full)?;
+    if cancelled() {
+        return Err(FileError::Cancelled);
+    }
+    let max_edge = if inline { 2048 } else { 4096 };
+    let image = decode_image(path, &bytes, max_edge)?;
+    if cancelled() {
+        return Err(FileError::Cancelled);
+    }
+    Ok(image)
+}
+
+/// Only explicitly pasted paths arrive here from the bounded preview worker.
+pub(crate) fn read_pasted_image(path: &Path, max_edge: u32) -> Result<PreviewImage, FileError> {
+    decode_image(path, &image_bytes(path)?, max_edge)
+}
+
+fn image_bytes(path: &Path) -> Result<Vec<u8>, FileError> {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
         return Err(FileError::Binary);
     }
-    if file.metadata()?.len() > MAX_IMAGE_BYTES {
+    if metadata.len() > MAX_IMAGE_BYTES {
         return Err(FileError::TooLarge);
     }
+    let file = fs::File::open(path)?;
     let mut bytes = vec![];
     file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err(FileError::TooLarge);
     }
-    if cancelled() {
-        return Err(FileError::Cancelled);
-    }
-    let max_edge = if inline { 2048 } else { 4096 };
-    let image = if extension(path) == "svg" {
-        decode_svg(&bytes, max_edge)?
+    Ok(bytes)
+}
+
+fn decode_image(path: &Path, bytes: &[u8], max_edge: u32) -> Result<PreviewImage, FileError> {
+    if extension(path) == "svg" {
+        decode_svg(bytes, max_edge)
     } else {
-        decode_raster(&bytes, max_edge)?
-    };
-    if cancelled() {
-        return Err(FileError::Cancelled);
+        decode_raster(bytes, max_edge)
     }
-    Ok(image)
 }
 fn decode_raster(bytes: &[u8], max_edge: u32) -> Result<PreviewImage, FileError> {
     let format = image::guess_format(bytes).map_err(|e| FileError::Image(e.to_string()))?;

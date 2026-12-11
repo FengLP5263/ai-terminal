@@ -7,8 +7,11 @@ use egui_term::{
 
 use crate::model::Agent;
 
-const MAX_ROWS: i32 = 32;
-pub(super) const MAX_MARKERS: usize = 64;
+const MAX_ROWS: i32 = 128;
+const MAX_DRAFT_CELLS: usize = 131_072;
+// A structural bound derived from the largest inspected viewport and the
+// minimum native marker length, not an arbitrary number of images.
+pub(super) const MAX_MARKERS: usize = MAX_DRAFT_CELLS / 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Marker {
@@ -23,6 +26,8 @@ pub(super) struct Draft {
     pub cursor: usize,
     pub width: usize,
     pub selected: Option<u64>,
+    // Viewport row identities, never retained composer text.
+    pub rows: Vec<i32>,
 }
 
 impl Draft {
@@ -55,6 +60,7 @@ impl Draft {
             cursor: usize::MAX,
             width,
             selected: None,
+            rows: vec![],
         })
     }
 
@@ -63,7 +69,7 @@ impl Draft {
             || content.display_offset != 0
             || content.history_size != 0
             || content.cells.is_empty()
-            || content.cells.len() > 131_072
+            || content.cells.len() > MAX_DRAFT_CELLS
         {
             return false;
         }
@@ -196,6 +202,108 @@ impl Draft {
             width,
             (cursor_row - start) * width + cursor.column.0,
         )
+    }
+}
+
+/// An ephemeral projection of the already-recognized editable region. Only
+/// explicitly copied paths are queried; no text is stored in Previews/Draft.
+pub(super) struct FileRegion {
+    text: String,
+    positions: Vec<(usize, usize)>,
+}
+
+impl FileRegion {
+    pub fn read(draft: &Draft, content: &RenderableContent) -> Self {
+        use egui_term::TerminalCellFlags as Flags;
+        let mut text = String::new();
+        let mut positions = Vec::new();
+        for (i, &line) in draft.rows.iter().enumerate() {
+            let start = content
+                .cells
+                .partition_point(|cell| cell.point.line.0 < line);
+            let end = content
+                .cells
+                .partition_point(|cell| cell.point.line.0 <= line);
+            let row = &content.cells[start..end];
+            let first = row
+                .iter()
+                .position(|c| !c.cell.c.is_whitespace())
+                .unwrap_or(row.len());
+            let last = row
+                .iter()
+                .rposition(|c| !c.cell.c.is_whitespace())
+                .map_or(first, |n| n + 1);
+            // A CLI soft-wrap may leave unused columns at a hyphen or
+            // whitespace. Preserve the row boundary, not guessed padding.
+            // Only an explicitly pasted full path may traverse this boundary.
+            if i > 0 {
+                text.push('\n');
+            }
+            for cell in &row[first..last] {
+                if cell
+                    .cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                positions.push((text.len(), i * draft.width + cell.point.column.0));
+                text.push(if cell.cell.c == '\\' {
+                    '/'
+                } else {
+                    cell.cell.c.to_ascii_lowercase()
+                });
+                if let Some(chars) = cell.cell.zerowidth() {
+                    for &ch in chars {
+                        text.push(ch);
+                    }
+                }
+            }
+        }
+        Self { text, positions }
+    }
+
+    pub fn positions(&self, path: &str) -> Vec<usize> {
+        let needle = path.replace('\\', "/").to_ascii_lowercase();
+        let Some(first) = needle.chars().next() else {
+            return vec![];
+        };
+        let boundary = |ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | '@' | '>');
+        self.text
+            .match_indices(first)
+            .filter_map(|(start, _)| {
+                if !self.text[..start].chars().next_back().is_none_or(boundary) {
+                    return None;
+                }
+                let mut display = self.text[start..].chars().peekable();
+                for expected in needle.chars() {
+                    if display.peek() == Some(&'\n') {
+                        display.next();
+                        // Do not join separate paragraphs or blank rows.
+                        if display.peek() == Some(&'\n') {
+                            return None;
+                        }
+                        // Word wrapping may replace a genuine path space; a
+                        // hyphen/path-component wrap does not insert one.
+                        if expected == ' ' {
+                            continue;
+                        }
+                    }
+                    if display.next() != Some(expected) {
+                        return None;
+                    }
+                }
+                if !display.peek().copied().is_none_or(boundary) {
+                    return None;
+                }
+                let index = self
+                    .positions
+                    .binary_search_by_key(&start, |&(byte, _)| byte)
+                    .ok()?;
+                Some(self.positions[index].1)
+            })
+            .take(MAX_MARKERS)
+            .collect()
     }
 }
 
@@ -403,46 +511,52 @@ fn wrapped_number(
     next: &[RenderCell],
     width: usize,
 ) -> Option<(usize, Marker)> {
-    if row.last()?.point.column.0 + 1 != width
-        || next.first()?.point.column.0 != 0
-        || row.last()?.point.line.0 + 1 != next.first()?.point.line.0
-    {
+    if row.last()?.point.line.0 + 1 != next.first()?.point.line.0 {
         return None;
     }
-    // "[Image #" + up to 19 decimal digits + "]".
-    let suffix = &row[row.len().saturating_sub(27)..];
+    // TUI word wrapping can split "[Image #26]" at the space even
+    // several columns before the edge, with continuation indentation.
+    // Padding must not be part of a numbered label.
+    let row_end = row.iter().rposition(|cell| !cell.cell.c.is_whitespace())? + 1;
+    let next_start = next.iter().position(|cell| !cell.cell.c.is_whitespace())?;
+    let suffix = &row[row_end.saturating_sub(27)..row_end];
     let at = suffix.iter().rposition(|cell| cell.cell.c == '[')?;
     let tail = &suffix[at..];
     if tail.iter().any(|cell| cell.cell.c == ']') {
         return None;
     }
-    let end = next
+    let end = next[next_start..]
         .iter()
         .take(28 - tail.len())
-        .position(|cell| cell.cell.c == ']')?;
-    let label: String = tail
+        .position(|cell| cell.cell.c == ']')?
+        + next_start;
+    let head: String = tail.iter().map(|cell| cell.cell.c).collect();
+    let rest: String = next[next_start..=end]
         .iter()
-        .chain(&next[..=end])
         .map(|cell| cell.cell.c)
         .collect();
-    let digits = label.strip_prefix("[Image #")?.strip_suffix(']')?;
-    if !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let id: u64 = digits.parse().ok()?;
-    (id < 1u64 << 63).then(|| {
-        (
-            row.len() - tail.len(),
-            Marker {
-                id,
-                start: tail[0].point.column.0,
-                end: width + next[end].point.column.0 + 1,
-            },
-        )
-    })
+    let parse = |label: &str| {
+        let digits = label.strip_prefix("[Image #")?.strip_suffix(']')?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<u64>().ok().filter(|id| *id < 1u64 << 63)
+    };
+    let id = parse(&format!("{head}{rest}")).or_else(|| parse(&format!("{head} {rest}")))?;
+    Some((
+        row_end - tail.len(),
+        Marker {
+            id,
+            start: tail[0].point.column.0,
+            end: width + next[end].point.column.0 + 1,
+        },
+    ))
 }
 
 fn read_region(rows: &[&[RenderCell]], width: usize, cursor: usize) -> Option<Draft> {
+    if rows.iter().map(|row| row.len()).sum::<usize>() > MAX_DRAFT_CELLS {
+        return None;
+    }
     let mut markers = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         if let Some((split, mut marker)) = rows
@@ -460,11 +574,8 @@ fn read_region(rows: &[&[RenderCell]], width: usize, cursor: usize) -> Option<Dr
             return None;
         }
     }
-    if markers
-        .iter()
-        .enumerate()
-        .any(|(i, m)| markers[..i].iter().any(|old| old.id == m.id))
-    {
+    let mut ids = std::collections::HashSet::with_capacity(markers.len());
+    if markers.iter().any(|marker| !ids.insert(marker.id)) {
         return None;
     }
     Some(Draft {
@@ -472,6 +583,7 @@ fn read_region(rows: &[&[RenderCell]], width: usize, cursor: usize) -> Option<Dr
         cursor,
         width,
         selected: None,
+        rows: rows.iter().map(|row| row[0].point.line.0).collect(),
     })
 }
 
@@ -680,12 +792,21 @@ pub(super) fn compact_removal(before: &Draft, after: &Draft) -> Option<Vec<(u64,
         return None;
     }
     let new_ids = after.ids();
-    let mut candidates = Vec::new();
-    // Contiguous removals in the rendered draft cover backspace, delete, and a selected range.
-    for start in 0..=before.markers.len() - removed {
+    let starts = 0..=before.markers.len() - removed;
+    let caret_matches = |start: usize| {
+        let first = before.markers[start];
+        let last = before.markers[start + removed - 1];
+        (removed == 1 && before.selected == Some(first.id))
+            || (before.width == after.width
+                && before.cursor >= first.start
+                && before.cursor <= last.end
+                && after.cursor == first.start)
+    };
+    let mapping_for = |start: usize| -> Option<Vec<(u64, u64)>> {
         let range = start..start + removed;
-        let deleted: Vec<_> = before.markers[range.clone()].iter().map(|m| m.id).collect();
-        let mapping: Vec<_> = before
+        let mut deleted: Vec<_> = before.markers[range.clone()].iter().map(|m| m.id).collect();
+        deleted.sort_unstable();
+        let mapping = before
             .markers
             .iter()
             .enumerate()
@@ -693,30 +814,30 @@ pub(super) fn compact_removal(before: &Draft, after: &Draft) -> Option<Vec<(u64,
             .map(|(_, m)| {
                 (
                     m.id,
-                    m.id.saturating_sub(deleted.iter().filter(|&&id| id < m.id).count() as u64),
+                    m.id.saturating_sub(deleted.partition_point(|&id| id < m.id) as u64),
                 )
-            })
-            .collect();
-        if mapping
-            .iter()
-            .map(|(_, id)| *id)
+            });
+        if !mapping
+            .clone()
+            .map(|(_, id)| id)
             .eq(new_ids.iter().copied())
         {
-            let first = before.markers[start];
-            let last = before.markers[start + removed - 1];
-            let caret = (removed == 1 && before.selected == Some(first.id))
-                || (before.width == after.width
-                    && before.cursor >= first.start
-                    && before.cursor <= last.end
-                    && after.cursor == first.start);
-            candidates.push((mapping, caret));
+            return None;
         }
+        Some(mapping.collect())
+    };
+    // Usually only the old/new caret identifies a removal; do not construct
+    // every possible mapping for hundreds of sequential labels.
+    let mut matching = starts
+        .clone()
+        .filter(|&start| caret_matches(start))
+        .filter_map(mapping_for);
+    if let Some(mapping) = matching.next() {
+        return matching.next().is_none().then_some(mapping);
     }
-    if candidates.len() == 1 {
-        return candidates.pop().map(|(mapping, _)| mapping);
-    }
-    let mut matching = candidates.into_iter().filter(|(_, caret)| *caret);
-    let (mapping, _) = matching.next()?;
+    // If the caret is unavailable, one unique candidate can still be safe.
+    let mut matching = starts.filter_map(mapping_for);
+    let mapping = matching.next()?;
     matching.next().is_none().then_some(mapping)
 }
 
@@ -870,6 +991,7 @@ mod tests {
             cursor,
             width: 80,
             selected: None,
+            rows: vec![],
         }
     }
 

@@ -9,6 +9,7 @@ mod types;
 mod view;
 
 pub use alacritty_terminal::event::WindowSize;
+pub use alacritty_terminal::term::cell::Flags as TerminalCellFlags;
 pub use alacritty_terminal::vte::ansi::{
     Color as TerminalColor, CursorShape as TerminalCursorShape, NamedColor as TerminalNamedColor,
 };
@@ -20,4 +21,4 @@ pub use backend::{
 pub use bindings::{Binding, BindingAction, InputKind, KeyboardBinding};
 pub use font::{FontSettings, TerminalFont, TextRendererSession};
 pub use theme::{ColorPalette, TerminalTheme};
-pub use view::TerminalView;
+pub use view::{ImagePasteSource, TerminalView};
