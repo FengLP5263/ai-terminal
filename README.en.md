@@ -149,7 +149,7 @@ ZCode was tested with the community distribution [zcode-app-cli](https://github.
 
 ### 1. Download and run
 
-Choose the Windows x64 installer or portable ZIP from GitHub Releases. For the ZIP, **extract the entire archive**, then run `ai-terminal.exe` and keep the other application files in the same directory. [Download the latest stable release](https://github.com/FengLP5263/ai-terminal/releases/latest)
+Choose the Windows x64 installer or portable ZIP from GitHub Releases. For the ZIP, **extract the entire archive**, then run `ai-terminal.exe` and keep the other application files in the same directory. [GitHub downloads](https://github.com/FengLP5263/ai-terminal/releases/latest) · [Gitee ZIP mirror](https://gitee.com/fenglp5263/ai-terminal/releases)
 
 If you already use AI Terminal, click the green arrow in the header when a new version is available, then choose **Update and restart**. [Installation and in-app updates](docs/installation.en.md)
 

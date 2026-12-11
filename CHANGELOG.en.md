@@ -4,6 +4,21 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.23.0] - 2026-12-11
+
+### Added
+
+- In-app updates check GitHub and Gitee concurrently and select the newest stable release. If both mirrors agree on the package, Gitee is preferred and GitHub is used on connection or integrity failure.
+- Both platforms share the same ZIP and SHA-256 update manifest. The updater handles mirror lag, temporary discovery failures, and conflicting identities while retaining package verification, resumable downloads, and safe restart.
+
+### Upgrade
+
+- Upgrading from 0.22.1 or earlier still uses the existing GitHub update entry point. The complete ZIP is also available on Gitee. Version 0.23.0 uses both sources automatically.
+
+### Verification
+
+- Verified real WinHTTP discovery, download, SHA-256, and extraction from the public Gitee mirror, plus regression coverage of dual-source discovery, fallback, and conflicting versions.
+
 ## [0.22.1] - 2026-12-09
 
 ### Fixed

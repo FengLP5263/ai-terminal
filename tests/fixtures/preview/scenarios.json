@@ -200,7 +200,7 @@
   {
     "id": "release",
     "title": "发行包、安装、更新、回退和技能包",
-    "method": "更新发现调度离线回归、慢速 ZIP 下载时限和续传范围离线回归、Windows WinHTTP 公开附件回读及独立安装验收",
+    "method": "GitHub／Gitee 双源版本发现、摘要冲突及自动切换回归、更新发现调度离线回归、慢速 ZIP 下载时限和续传范围离线回归、Windows WinHTTP 公开附件回读及独立安装验收",
     "paths": [],
     "checks": [
       "tests/test_installer.py",
