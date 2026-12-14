@@ -127,6 +127,8 @@ def create_text(project, cases):
             "\x1b[4m下划线\x1b[0m · \x1b[3m斜体\x1b[0m · ┌─┬─┐ █ ▓ ░\r\n"
             + "".join(f"{line:03d} | 日志与换行检查 · {'0123456789' * 11}\r\n"
                       for line in range(1, 151))
+            + "①1②2⑩0 │ ①②⑩ │ ①直接 ②缩放 ⑩完成\r\n"
+            + "① 直接 │ ② 缩放 │ ⑩ 完成  │  1 2 0\r\n"
         ).encode("utf-8"),
         "large/分页示例.txt": "".join(f"{n:05d} · {'分页内容 ABC 0123456789 ' * 5}\n" for n in range(1, 22001)),
         "large/超长一行.txt": "长行 👩🏽‍💻 " * 2500 + "\n末尾\n",

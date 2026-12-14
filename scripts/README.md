@@ -139,7 +139,7 @@ package 另将图标来源清单和可获得的原始许可复制到 ZIP 的 age
 
 Qoder 已信任目录输入核查：`target/release/examples/qoder_cn_probe.exe output/<unique-qoder-input> input`。仅输入固定未提交标记、100%／103%／110% 缩放及一次 Ctrl+C 后重新输入，生成四张原生图与可见性记录；绝不发送 Enter 或确认信任，不能冒充真实任务完成验收。
 
-字体对比：`typography_probe output/<unique-font-check> compare` 打开交互窗口，分别切换三种英文／中文字体及缩放；不保存选择、不改用户工作区。自动截图用第二参数 `hack`／`consolas`／`cascadia`，第三参数可选 `yahei`／`dengxian`（默认微软雅黑 UI），仍捕获五档比例。候选系统字体须已安装；缺少时不能把回退字形冒充该字体。正式 App 仍使用 appearance.rs 默认字体和 0.4.8 原生参数。
+字体对比：`typography_probe output/<unique-font-check> compare` 打开交互窗口，分别切换三种英文／中文字体及缩放；不保存选择、不改用户工作区。自动截图用第二参数 `hack`／`consolas`／`cascadia`，第三参数可选 `yahei`／`dengxian`（默认微软雅黑 UI），自动捕获六档比例。候选系统字体须已安装；缺少时不能把回退字形冒充该字体。正式 App 仍使用 appearance.rs 默认字体和 0.4.8 原生参数。
 
 0.4.9-preview.3 默认内嵌 Cascadia Mono 四种静态字形，中文用系统 Microsoft YaHei UI；不重新启用 preview.1 的 GDI classic 拟合。package 核对 assets/fonts/SOURCE.json 的全部字节与哈希，并复制原始 Cascadia OFL 和字体来源；verify-package 保留旧包兼容，新包声明 fonts 元数据时要求完整来源与许可。Windows／POSIX 入口和参数不变。
 
@@ -162,7 +162,7 @@ POSIX 对应动作与参数相同；`verify-installer` 可跨平台只读运行�
 
 安装版生成 EXE、`.sha256` 和 `.json`；EXE 校验不等于签名或实际安装验收。源清单记录 ZIP／安装脚本／编译器身份及预览状态，不包含个人路径。程序与测试边界见 [安装与字体说明](../docs/installation.md)。
 
-字体原生截图：未指定字体时使用正式默认 JetBrains Mono。构建 `typography_probe` 后，以 `cascadia`、`hack`、`consolas`、`courier_new`、`jetbrains_mono` 作为第二参数，分别捕获 100%／103%／110%／150%／200%。第四参数可用 `settings-zh`／`settings-en`（第三参数使用 `default`）捕获正式设置控件。缺失字体明确失败，不冒充回退字体。截图需目视验收，样例仅含本地固定文本。
+字体原生截图：未指定字体时使用正式默认 JetBrains Mono。构建 `typography_probe` 后，以 `cascadia`、`hack`、`consolas`、`courier_new`、`jetbrains_mono` 作为第二参数，分别捕获 100%／103%／110%／114%／150%／200%，样例对照紧邻字符和带空格的圈号。第四参数可用 `settings-zh`／`settings-en`（第三参数使用 `default`）捕获正式设置控件。缺失字体明确失败，不冒充回退字体。截图需目视验收，样例仅含本地固定文本。
 
 会话配色截图：`cargo build --offline --locked --release --example session_color_probe`，然后运行 `target/release/examples/session_color_probe.exe output/<unique-session-colors>`；捕获正式色盘与侧栏的选中／悬停／无颜色／收起状态，覆盖 100%／103%／200%。只使用固定会话和合成指针，不操作用户窗口或启动 Agent；结果 JSON、PNG 及退出码都需核查。
 

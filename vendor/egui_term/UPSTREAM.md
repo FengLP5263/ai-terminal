@@ -135,3 +135,5 @@ Unreleased: optional host observer receives the pre-paste viewport when an image
 未发布：宿主注册可选回调时通知已路由的原生图片粘贴及直接 Alt+V，并提供现有粘贴前 viewport 快照。egui_term 不读取图像像素，不替换或新增输入字节；禁用时路径不变。
 
 The opt-in paste observer now distinguishes a native bitmap from the exact raw CF_HDROP paths. Paths are still quoted and written unchanged; the vendor never opens file contents.
+
+The Windows rasterizer uses DirectWrite ink bounds to fit overflowing non-ASCII glyphs proportionally on a cache miss. Circled numbers scale around their natural vertical center. An isolated one-column circle may extend up to half a column into each adjoining plain, unselected space with the same background and no cursor. Consecutive circles share the same one-column sizing. Columns, cursor placement, selection and copying use the PTY grid, and glyphs retain the ANSI foreground color.

@@ -80,7 +80,7 @@ Codex 直接启动回归使用 App 的真实 Shell／ConPTY 和绝对路径伪 c
 
 Qoder 未提交输入验收：在已确认信任的目录运行 `target/release/examples/qoder_cn_probe.exe output/<unique-qoder-input> input`，仅输入固定标记、切换 100%／103%／110% 并按一次 Ctrl+C 后重新输入，不发送 Enter 或接受信任；记录四张原生截图、可见标记和真实事件名称。
 
-字体对比：`typography_probe output/<unique-font-check> compare` 打开交互窗口，分别切换三种英文／中文字体及缩放；不保存选择、不改用户工作区。自动截图用第二参数 `hack`／`consolas`／`cascadia`，第三参数可选 `yahei`／`dengxian`（默认微软雅黑 UI），仍捕获五档比例。候选系统字体须已安装；缺少时不能把回退字形冒充该字体。正式 App 仍使用 appearance.rs 默认字体和 0.4.8 原生参数。
+字体对比：`typography_probe output/<unique-font-check> compare` 打开交互窗口，分别切换三种英文／中文字体及缩放；不保存选择、不改用户工作区。自动截图用第二参数 `hack`／`consolas`／`cascadia`，第三参数可选 `yahei`／`dengxian`（默认微软雅黑 UI），自动捕获六档比例。候选系统字体须已安装；缺少时不能把回退字形冒充该字体。正式 App 仍使用 appearance.rs 默认字体和 0.4.8 原生参数。
 
 preview.3 的 typography_probe 默认使用正式内嵌 Cascadia Mono，而非本机同名字体；hack 模式明确使用原 Hack 字节，Consolas 仍为系统对比。验证常规／粗体／斜体／粗斜体、中文、emoji、100%／103%／110%／150%／200% 和真实 Qoder 未提交输入；不把用户对系统字体样例的选择冒充当前嵌入版本已经目视验收。
 
@@ -207,3 +207,5 @@ Qoder 虚拟光标实机补查：仅在用户已信任的隔离样例目录设�
 多 CLI 布局和快速粘贴探针（Windows）：设置 AI_TERMINAL_AGENT_PROBE 为 codex、claude、qoder、qodercn、kimi、zcode 或 trae；AI_TERMINAL_QODER_PROBE_DIR 指已信任隔离样例目录。cargo test --offline --locked --lib live_agent_image_layout -- --ignored --nocapture。默认仅检查真实编辑区结构；另有用户明确图片读取授权时设置 AI_TERMINAL_CLIPBOARD_TEST_CONSENT=1 验证短间隔连续四次原生粘贴，缩略图身份与输出编号一致。新 Codex 会话刚出现提示符时即粘贴第一张，核验完整输入框确认后显示、栏位首次出现只触发一次稳定重排，迟到启动通知及未提交的 Working 状态不丢图；冷启动未知布局跨 15 秒软超时且 45 秒硬限内出现原生标记应正确关联，确认未接受则释放旧槽；滚动历史立即隐藏，正常删除仍及时同步。剪贴板无图、登录、信任界面或不识别明确记录阻挡；不发送模型请求、不改剪贴板、不确认信任。仅输出结构和计数，不输出路径、正文或像素。指定 claude 并设置 AI_TERMINAL_CLAUDE_FIXTURE_PASTE=1 时，探针在自身进程中粘贴三张合成 PNG 的路径，依次核对原生删除后的 #1、#3 和单独 #3 的原始缩略图，无需剪贴板。
 
 退出、导航和长期运行：先运行 shutdown、verified_download_waits 和 session_search 离线回归，再依照 scripts/README.md 构建并运行 Release 的 reliability_probe（新输出目录；90 秒/12 会话用于短测，28800 秒用于八小时持续测试）。真实无 profile CMD ConPTY 与合成状态分开，检查搜索/诊断截图、5 秒采样、切换至绘制 P95、原 PID 与资源回收；只管理自己的探针窗口和进程，不发送模型请求。长测、实际中文 IME、真实 Agent 兼容性不能由短测或合成事件替代。
+
+egui_term 的回归核对带圈序号等比绘制、空格扩展边界与光标保护。使用隔离 typography_probe 检查正式 JetBrains Mono 的 114% 截图及其余五档缩放，核对紧邻字符和带空格的圈号、中英文、终端光标与彩色 emoji。

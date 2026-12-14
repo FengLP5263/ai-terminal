@@ -88,3 +88,5 @@ Unreleased scroll/input fix: generated terminal protocol replies, including stan
 Unreleased: optional host observer receives the pre-paste viewport when an image is routed, including native Alt+V. The per-CLI image route can explicitly select Ctrl+V (ZCode); ordinary text/file paste and shell behavior remain unchanged. The vendor reads no image pixels and adds no extra keystrokes.
 
 The opt-in paste observer now distinguishes a native bitmap from the exact raw CF_HDROP paths. Paths are still quoted and written unchanged; the vendor never opens file contents.
+
+The Windows rasterizer uses DirectWrite ink bounds to fit overflowing non-ASCII glyphs proportionally on a cache miss. Circled numbers scale around their natural vertical center. An isolated one-column circle may extend up to half a column into each adjoining plain, unselected space with the same background and no cursor. Consecutive circles share the same one-column sizing. Columns, cursor placement, selection and copying use the PTY grid, and glyphs retain the ANSI foreground color.
