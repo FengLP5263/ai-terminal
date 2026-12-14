@@ -69,8 +69,7 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize
                 ui.label(RichText::new(format!("{} {}", tr(&ctx, "新版", "New"), offer.version)).strong());
             });
             if let Some(progress) = progress {
-                ui.add(egui::ProgressBar::new(progress.fraction())
-                    .fill(chrome::WORKING).desired_height(6.0).show_percentage());
+                download_progress(ui, progress.fraction());
                 if !progress.source.is_empty() {
                     ui.label(format!("{} · {:.1} / {:.1} MiB", progress.source,
                         progress.received as f64 / 1048576.0, progress.total as f64 / 1048576.0));
@@ -125,6 +124,80 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize
             updater.request_restart(&ctx);
         } else {
             updater.start(&ctx);
+        }
+    }
+}
+
+pub(crate) fn download_progress(ui: &mut egui::Ui, fraction: f32) {
+    // Reserve space for the widest percentage at the current text size.
+    let size = egui::WidgetText::from(RichText::new("100%").monospace())
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        )
+        .size();
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), size.y), layout, |ui| {
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let percent = RichText::new(format!("{}%", (fraction * 100.0) as u32)).monospace();
+        ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout))
+            .add(egui::Label::new(percent).extend());
+        ui.add(
+            egui::ProgressBar::new(fraction)
+                .fill(chrome::WORKING)
+                .desired_height(6.0),
+        );
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_percentage_stays_visible_without_resizing_the_track() {
+        for (zoom, width) in [(1.01, 332.0), (2.0, 210.0)] {
+            let ctx = egui::Context::default();
+            appearance::setup(&ctx);
+            ctx.set_zoom_factor(zoom);
+            let mut baseline = None;
+            for (fraction, expected) in [(0.0, "0%"), (0.05, "5%"), (0.61, "61%"), (1.0, "100%")] {
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    ui.allocate_ui(egui::vec2(width, 160.0), |ui| {
+                        let mut body = egui::TextStyle::Body.resolve(ui.style());
+                        body.family = FontFamily::Monospace;
+                        ui.style_mut().override_font_id = Some(body);
+                        download_progress(ui, fraction);
+                    });
+                });
+                let (track, percentage) = (
+                    output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect) if rect.rect.height() == 6.0 => Some(rect.rect),
+                        _ => None,
+                    }),
+                    output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text().trim() == expected => {
+                            Some((text.visual_bounding_rect(), shape.clip_rect))
+                        }
+                        _ => None,
+                    }),
+                );
+                let track = track.expect("download track");
+                assert!(
+                    track.bottom() < 32.0,
+                    "download row consumed the available height"
+                );
+                let (text, clip) = percentage.expect("download percentage");
+                assert!(clip.contains_rect(text), "{expected} is clipped at {zoom}");
+                assert!(
+                    text.left() >= track.right(),
+                    "{expected} overlaps the track"
+                );
+                let baseline = baseline.get_or_insert(track);
+                assert_eq!(track, *baseline, "track moved at {zoom} for {expected}");
+            }
         }
     }
 }
