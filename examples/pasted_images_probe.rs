@@ -14,6 +14,7 @@ use std::{
 struct Probe {
     renderer: egui_term::TextRendererSession,
     terminal: TerminalBackend,
+    agent: Agent,
     output: PathBuf,
     paths: Vec<String>,
     capture_started: bool,
@@ -100,7 +101,7 @@ impl eframe::App for Probe {
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         if self.stage == 4 {
-            std::fs::write(self.output.join("result.json"), serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"synthetic_images":true,"copied_file_fixtures":true,"preview_count":self.paths.len(),"clipboard_access":false,"model_request":false,"pty_pid":self.terminal.pty_id(),"screenshots":self.records})).unwrap()).unwrap();
+            std::fs::write(self.output.join("result.json"), serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"synthetic_images":true,"composer":self.agent.label(),"copied_file_fixtures":true,"preview_count":self.paths.len(),"clipboard_access":false,"model_request":false,"pty_pid":self.terminal.pty_id(),"screenshots":self.records})).unwrap()).unwrap();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -125,7 +126,7 @@ impl eframe::App for Probe {
                     if !self.capture_started
                         && self.previews.observe_paste(
                             ui.ctx(),
-                            Agent::Codex,
+                            self.agent,
                             self.terminal.last_content(),
                             ImagePasteSource::Files(&self.paths),
                         )
@@ -137,7 +138,7 @@ impl eframe::App for Probe {
                             .process_command(BackendCommand::Write(vec![b'\r']));
                     }
                     self.previews
-                        .reconcile(ui.ctx(), Agent::Codex, self.terminal.last_content());
+                        .reconcile(ui.ctx(), self.agent, self.terminal.last_content());
                     let top = ui.cursor().min;
                     if self.stage == 1 {
                         self.point = Some(top + egui::vec2(35.0, 35.0));
@@ -175,10 +176,11 @@ fn main() -> eframe::Result {
             .expect("unique output directory required"),
     );
     let mode = std::env::args().nth(2);
-    let count = if mode.as_deref() == Some("many") {
-        96u8
-    } else {
-        14u8
+    let yolo = mode.as_deref() == Some("qodercn-yolo");
+    let count = match mode.as_deref() {
+        Some("many") => 96u8,
+        Some("qodercn-yolo") => 3u8,
+        _ => 14u8,
     };
     let image_size = if mode.as_deref() == Some("portrait") {
         [200usize, 360usize]
@@ -227,9 +229,16 @@ fn main() -> eframe::Result {
             let (tx, _) = mpsc::channel();
             let terminal = TerminalBackend::new(995, cc.egui_ctx.clone(), tx, BackendSettings {
             shell: "powershell.exe".into(),
-            args: vec!["-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $e=[char]27; $bg=$e+'[48;2;48;48;48m'; $reset=$e+'[0m'; $count=__COUNT__;
+            args: vec!["-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(), "-Command".into(), r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $e=[char]27; $bg=$e+'[48;2;48;48;48m'; $reset=$e+'[0m'; $count=__COUNT__; $yolo=__YOLO__;
 function draw([bool]$filled) {
-    [Console]::Write($e+'[2J'+$e+'[HPREVIEW_FIXTURE_READY'+$e+'[3;1H'+$bg+(' '*90)+$reset);
+    [Console]::Write($e+'[2J'+$e+'[HPREVIEW_FIXTURE_READY');
+    if($yolo){
+        $rule=([string][char]0x2500)*96;
+        $labels=if($filled){-join (0..($count-1) | ForEach-Object {'[Image #'+$_+'] '})}else{''};
+        [Console]::Write($e+'[3;1H'+$rule+$e+'[4;1HYOLO  Shift+Tab to cycle mode'+$e+'[5;1H'+$rule+$e+'[6;1H * '+$e+'[35m'+$labels+$reset+$e+'[7;1H'+$rule+$e+'[8;1HModel context ctx 0%'+$e+'[?25l'+$e+'[6;4H');
+        return;
+    }
+    [Console]::Write($e+'[3;1H'+$bg+(' '*90)+$reset);
     $row=4;$caret=3;
     if($filled){
         for($n=1;$n -le $count;$n+=7){
@@ -244,12 +253,13 @@ function draw([bool]$filled) {
         [Console]::Write($e+'[4;1H'+$bg+[char]0x203a+' '+(' '*88)+$reset);$row++;
     }
     [Console]::Write($e+'['+$row+';1H'+$bg+(' '*90)+$reset+$e+'['+($row+1)+';1HGPT-Sample context'+$e+'['+($row-1)+';'+$caret+'H');
-}; draw $false; [void][Console]::ReadLine(); draw $true; [void][Console]::ReadLine()"#.replace("__COUNT__", &count.to_string())],
+}; draw $false; [void][Console]::ReadLine(); draw $true; [void][Console]::ReadLine()"#.replace("__COUNT__", &count.to_string()).replace("__YOLO__", if yolo { "$true" } else { "$false" })],
             ..Default::default()
         }).unwrap();
             Ok(Box::new(Probe {
                 renderer: egui_term::TextRendererSession::new(&cc.egui_ctx),
                 terminal,
+                agent: if yolo { Agent::QoderCn } else { Agent::Codex },
                 output,
                 paths,
                 capture_started: false,

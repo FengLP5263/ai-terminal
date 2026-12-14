@@ -1849,10 +1849,12 @@ mod tests {
         let ctx = egui::Context::default();
         let (tx, _) = std::sync::mpsc::channel();
         let script = r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $e=[char]27; $r=([string][char]0x2500)*60;
-function draw([string]$draft,[int]$col) {
- [Console]::Write($e+'[2J'+$e+'[H'+$e+'[35m[Image #99]'+$e+'[0m history'+$e+'[2;1H'+$r+$e+'[3;1HDefault Shift+Tab to Accept Edits'+$e+'[4;1H'+$r+$e+'[5;1H> [Image #97] '+$draft+$e+'[6;1H'+$r+$e+'[7;1HModel context ctx 0%'+$e+'[?25l'+$e+'[8;1H')
+function draw([string]$draft,[bool]$yolo) {
+ $header=if($yolo){'YOLO Shift+Tab to cycle mode'}else{'Default Shift+Tab to Accept Edits'}
+ $prompt=if($yolo){' * '}else{' > '}
+ [Console]::Write($e+'[2J'+$e+'[H'+$e+'[35m[Image #99]'+$e+'[0m history'+$e+'[2;1H'+$r+$e+'[3;1H'+$header+$e+'[4;1H'+$r+$e+'[5;1H'+$prompt+'[Image #97] '+$draft+$e+'[6;1H'+$r+$e+'[7;1HModel context ctx 0%'+$e+'[?25l'+$e+'[8;1H')
 }
-draw '' 3; [void][Console]::ReadLine(); draw '[Image #0] [Image #1] [Image #2]' 35; [void][Console]::ReadLine(); draw '[Image #0] [Image #] [Image #2]' 24; [void][Console]::ReadLine(); draw '' 3; Start-Sleep -Seconds 15"#;
+draw '' $true; [void][Console]::ReadLine(); draw '[Image #0] [Image #1] [Image #2]' $true; [void][Console]::ReadLine(); draw '[Image #0] [Image #] [Image #2]' $true; [void][Console]::ReadLine(); draw '' $false; Start-Sleep -Seconds 15"#;
         let mut backend = TerminalBackend::new(
             9407,
             ctx.clone(),
@@ -1885,7 +1887,8 @@ draw '' 3; [void][Console]::ReadLine(); draw '[Image #0] [Image #1] [Image #2]' 
             }
         };
         let mut p = Previews::default();
-        p.reconcile_draft(&ctx, Agent::QoderCn, wait(&mut backend, &[97]));
+        wait(&mut backend, &[97]);
+        assert!(p.prepare_capture(&ctx, Agent::QoderCn, backend.last_content()));
         for _ in 0..3 {
             p.stage(&ctx, Some(ColorImage::filled([8, 8], egui::Color32::GREEN)));
         }
@@ -2349,7 +2352,7 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
             "codex" => Agent::Codex,
             "claude" => Agent::Claude,
             "qoder" => Agent::Qoder,
-            "qodercn" => Agent::QoderCn,
+            "qodercn" | "qodercn-yolo" => Agent::QoderCn,
             "kimi" => Agent::Kimi,
             "zcode" => Agent::ZCode,
             "trae" => Agent::Trae,
@@ -2364,6 +2367,8 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
             .unwrap();
         let args = if agent == Agent::Codex {
             vec!["-c".into(), "check_for_update_on_startup=false".into()]
+        } else if name == "qodercn-yolo" {
+            vec!["--permission-mode".into(), "bypass_permissions".into()]
         } else {
             vec![]
         };
@@ -2457,6 +2462,9 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
                     "TRAE",
                     "Trae",
                     "Shift+Tab",
+                    "YOLO",
+                    "Default",
+                    "Accept Edits",
                     "skills",
                     "MCP",
                     "ctx",
@@ -2497,7 +2505,7 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
                     .chars()
                     .take(36)
                     .map(|ch| {
-                        if " >❯›─━═-│┃┌┐└┘╭╮╰╯[]✨✦●○:|".contains(ch)
+                        if " *>❯›─━═-│┃┌┐└┘╭╮╰╯[]✨✦●○:|".contains(ch)
                         {
                             ch
                         } else {
@@ -2533,6 +2541,22 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
         recognized &=
             Draft::read(agent, backend.last_content()).is_some_and(|d| d.markers.is_empty());
         dump(backend.last_content());
+        if name == "qodercn-yolo" {
+            assert!(recognized, "native Qoder CN YOLO editor was not recognized");
+            assert!(
+                backend
+                    .last_content()
+                    .cells
+                    .chunk_by(|a, b| a.point.line == b.point.line)
+                    .any(|row| row
+                        .iter()
+                        .map(|cell| cell.cell.c)
+                        .skip_while(|c| c.is_whitespace())
+                        .take(5)
+                        .eq("YOLO ".chars())),
+                "the owned CLI must display its YOLO header"
+            );
+        }
         if std::env::var_os("AI_TERMINAL_FILE_FIXTURE_PASTE").is_some() {
             if !recognized {
                 println!(
@@ -2591,6 +2615,64 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
                     previews.items.len(),
                     previews.files.len()
                 );
+            }
+            if name == "qodercn-yolo" {
+                let original = previews
+                    .items
+                    .iter()
+                    .map(|item| (item.label, item.texture.id()))
+                    .collect::<Vec<_>>();
+                assert_eq!(original.len(), if repeat { 4 } else { 1 });
+                let key = |key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(vec![key(egui::Key::End)], &mut backend, &mut previews);
+                std::thread::sleep(Duration::from_millis(150));
+                frame(vec![], &mut backend, &mut previews);
+                frame(vec![key(egui::Key::Backspace)], &mut backend, &mut previews);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut remove_separator = Some(Instant::now() + Duration::from_millis(500));
+                loop {
+                    frame(vec![], &mut backend, &mut previews);
+                    let surviving = &original[..original.len() - 1];
+                    let thumbnails_match = previews
+                        .items
+                        .iter()
+                        .map(|item| (item.label, item.texture.id()))
+                        .eq(surviving.iter().copied());
+                    let native_ids =
+                        Draft::read(agent, backend.last_content()).map(|draft| draft.ids());
+                    if thumbnails_match
+                        && native_ids.as_ref().is_some_and(|ids| {
+                            ids.iter().copied().eq(surviving.iter().map(|item| item.0))
+                        })
+                    {
+                        println!(
+                            "Qoder CN YOLO: native deletion retained {} original thumbnails",
+                            surviving.len()
+                        );
+                        break;
+                    }
+                    // File paste can leave a whitespace separator after the marker.
+                    if remove_separator.is_some_and(|retry| Instant::now() >= retry)
+                        && native_ids.as_ref().is_some_and(|ids| {
+                            ids.iter().copied().eq(original.iter().map(|item| item.0))
+                        })
+                    {
+                        remove_separator = None;
+                        frame(vec![key(egui::Key::Backspace)], &mut backend, &mut previews);
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "Qoder CN YOLO native deletion did not synchronize: native IDs={native_ids:?}, thumbnails={}",
+                        previews.items.len()
+                    );
+                    std::thread::sleep(Duration::from_millis(40));
+                }
             }
             return; // Drop only this owned PTY. Never submit the draft.
         }
