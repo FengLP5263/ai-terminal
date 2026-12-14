@@ -96,16 +96,18 @@ pub fn icon_at(
     icon: ActionIcon,
     label: &str,
 ) -> Response {
-    action_button(ui, rect, id, icon, label, false)
+    action_button(ui, rect, id, label, false, |painter, glyph, color| {
+        paint_action(painter, glyph, icon, color);
+    })
 }
 
 fn action_button(
     ui: &mut egui::Ui,
     rect: Rect,
     id: egui::Id,
-    icon: ActionIcon,
     label: &str,
     rail: bool,
+    paint_icon: impl FnOnce(&egui::Painter, Rect, Color32),
 ) -> Response {
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| {
@@ -140,10 +142,9 @@ fn action_button(
         rect.center(),
         Vec2::splat(if rail { AVATAR_ICON } else { ACTION_ICON }),
     );
-    paint_action(
+    paint_icon(
         ui.painter(),
         glyph,
-        icon,
         if ui.is_enabled() {
             Color32::from_gray(210)
         } else {
@@ -158,10 +159,31 @@ pub fn icon_button(ui: &mut egui::Ui, id: egui::Id, icon: ActionIcon, label: &st
     icon_at(ui, rect, id, icon, label)
 }
 
+pub(crate) fn glyph_button(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    glyph: &str,
+    font: egui::FontId,
+    label: &str,
+) -> Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(CONTROL), Sense::hover());
+    action_button(ui, rect, id, label, false, |painter, bounds, color| {
+        painter.text(
+            bounds.center(),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            font,
+            color,
+        );
+    })
+}
+
 /// The collapsed rail uses the same square tile, disc and glyph sizes as sessions.
 pub fn rail_button(ui: &mut egui::Ui, id: egui::Id, icon: ActionIcon, label: &str) -> Response {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(RAIL_ROW), Sense::hover());
-    action_button(ui, rect, id, icon, label, true)
+    action_button(ui, rect, id, label, true, |painter, glyph, color| {
+        paint_action(painter, glyph, icon, color);
+    })
 }
 
 pub fn paint_shell(painter: &egui::Painter, rect: Rect, agent: crate::model::Agent) {

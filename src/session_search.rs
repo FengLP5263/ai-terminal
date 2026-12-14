@@ -133,6 +133,17 @@ impl Search {
             );
             let prior_filter = self.filter;
             ui.horizontal_wrapped(|ui| {
+                // Keep the frame in the layout in every state, including idle.
+                let widgets = &mut ui.visuals_mut().widgets;
+                widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                widgets.inactive.bg_stroke.color = egui::Color32::TRANSPARENT;
+                for visuals in [
+                    &mut widgets.inactive,
+                    &mut widgets.hovered,
+                    &mut widgets.active,
+                ] {
+                    visuals.expansion = 0.0;
+                }
                 for (filter, label) in [
                     (Filter::All, locale.text("全部", "All")),
                     (
@@ -142,7 +153,11 @@ impl Search {
                     (Filter::Unread, locale.text("未读", "Unread")),
                     (Filter::Working, locale.text("运行中", "Working")),
                 ] {
-                    ui.selectable_value(&mut self.filter, filter, label);
+                    let button = egui::Button::selectable(self.filter == filter, label)
+                        .frame_when_inactive(true);
+                    if ui.add(button).clicked() {
+                        self.filter = filter;
+                    }
                 }
             });
             let query = self.query.to_lowercase();
@@ -266,6 +281,88 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hovering_filters_keeps_every_label_in_place() {
+        for (language, zoom, size, labels) in [
+            (
+                i18n::Language::ZhCn,
+                1.14,
+                egui::vec2(1160.0, 760.0),
+                ["全部", "需要处理", "未读", "运行中"],
+            ),
+            (
+                i18n::Language::En,
+                1.42,
+                egui::vec2(470.0, 600.0),
+                ["All", "Needs attention", "Unread", "Working"],
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            crate::appearance::setup(&ctx);
+            i18n::apply(&ctx, language);
+            ctx.set_zoom_factor(zoom);
+            let _renderer = egui_term::TextRendererSession::new(&ctx);
+            let mut search = Search::default();
+            search.begin();
+            let mut frame = |event: egui::Event| {
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        events: vec![event],
+                        ..Default::default()
+                    },
+                    |_| {
+                        assert!(search.show(&ctx, &[]).is_none());
+                    },
+                );
+                let positions = labels.map(|label| {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) if text.galley.text() == label => {
+                                Some(text.visual_bounding_rect())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(egui::Rect::NOTHING)
+                });
+                let hovered = output.shapes.iter().any(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == egui::Color32::from_gray(48) => {
+                        positions
+                            .iter()
+                            .any(|label| rect.rect.contains(label.center()))
+                    }
+                    _ => false,
+                });
+                (positions, hovered)
+            };
+            for _ in 0..5 {
+                frame(egui::Event::PointerGone);
+            }
+            let (baseline, _) = frame(egui::Event::PointerGone);
+            assert!(
+                baseline.iter().all(|rect| rect.is_finite()),
+                "missing filters: {baseline:?}"
+            );
+            for target in [1, 2, 3] {
+                let mut hovered = false;
+                for _ in 0..4 {
+                    let (positions, active) =
+                        frame(egui::Event::PointerMoved(baseline[target].center()));
+                    assert_eq!(
+                        positions, baseline,
+                        "hovering {:?} at {zoom}",
+                        labels[target]
+                    );
+                    hovered |= active;
+                }
+                assert!(hovered, "hover did not paint for {:?}", labels[target]);
+                assert_eq!(frame(egui::Event::PointerGone).0, baseline);
+            }
+        }
+    }
+
     #[test]
     fn query_and_filter_changes_keep_the_search_field_in_place() {
         for (language, zoom, size) in [

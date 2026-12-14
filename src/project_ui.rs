@@ -32,15 +32,11 @@ fn font(ui: &egui::Ui) -> FontId {
 fn glyph_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("codicons".into()))
 }
-pub fn icon_button(ui: &mut egui::Ui, glyph: &str, label: &str, selected: bool) -> egui::Response {
-    ui.add_sized(
-        [chrome::CONTROL, chrome::CONTROL],
-        egui::Button::new(RichText::new(glyph).font(glyph_font(font(ui).size)))
-            .selected(selected)
-            .frame(false),
-    )
-    .on_hover_text(label)
+fn toolbar_icon(ui: &mut egui::Ui, id: &str, glyph: &str, label: &str) -> egui::Response {
+    let font = glyph_font(font(ui).size);
+    chrome::glyph_button(ui, egui::Id::new(id), glyph, font, label)
 }
+
 pub fn project_name(root: &Path) -> std::borrow::Cow<'_, str> {
     root.file_name()
         .unwrap_or(root.as_os_str())
@@ -745,19 +741,24 @@ pub fn panel(
                         *files_open = false;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(
+                        if toolbar_icon(
                             ui,
+                            "project-panel-close",
                             "\u{ea76}",
                             locale.text("收起面板", "Close panel"),
-                            false,
                         )
                         .clicked()
                         {
                             *git_open = false;
                             *files_open = false;
                         }
-                        if icon_button(ui, "\u{eb37}", locale.text("刷新", "Refresh"), false)
-                            .clicked()
+                        if toolbar_icon(
+                            ui,
+                            "project-panel-refresh",
+                            "\u{eb37}",
+                            locale.text("刷新", "Refresh"),
+                        )
+                        .clicked()
                         {
                             if *files_open {
                                 client.refresh();
@@ -766,11 +767,11 @@ pub fn panel(
                             }
                         }
                         if *files_open {
-                            let collapse = icon_button(
+                            let collapse = toolbar_icon(
                                 ui,
-                                "\u{eac5}",
+                                "project-file-collapse-all",
+                                "\u{eaf5}",
                                 locale.text("全部收起", "Collapse all folders"),
-                                false,
                             );
                             if collapse.clicked() {
                                 view.collapse_all(client);

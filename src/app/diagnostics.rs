@@ -1,6 +1,6 @@
 //! Opt-in snapshot of the manager itself; never enumerate processes or read terminal contents.
 use super::{Activity, App, Duration, Instant};
-use ai_terminal::{dialogs, i18n::tr};
+use ai_terminal::{chrome, dialogs, i18n::tr};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -119,6 +119,167 @@ impl Panel {
     }
 }
 
+fn segmented_meter(ui: &mut egui::Ui, fraction: f64, color: egui::Color32) {
+    const SEGMENTS: usize = 10;
+    const SEGMENT_WIDTH: f32 = 6.0;
+    const GAP: f32 = 2.0;
+    let size = egui::vec2(SEGMENTS as f32 * (SEGMENT_WIDTH + GAP) - GAP, 10.0);
+    let (track, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let filled = (fraction.clamp(0.0, 1.0) * SEGMENTS as f64) as f32;
+    for index in 0..SEGMENTS {
+        let pos = track.min + egui::vec2(index as f32 * (SEGMENT_WIDTH + GAP), 0.0);
+        let segment = egui::Rect::from_min_size(pos, egui::vec2(SEGMENT_WIDTH, track.height()));
+        ui.painter().rect_filled(segment, 1, chrome::BORDER);
+        let fill = (filled - index as f32).clamp(0.0, 1.0);
+        if fill > 0.0 {
+            let active =
+                egui::Rect::from_min_size(pos, egui::vec2(SEGMENT_WIDTH * fill, track.height()));
+            ui.painter().rect_filled(active, 1, color);
+        }
+    }
+}
+
+fn metric(ui: &mut egui::Ui, value: String, fraction: f64, color: egui::Color32, show_meter: bool) {
+    if !show_meter {
+        ui.colored_label(color, value);
+        return;
+    }
+
+    ui.horizontal(|ui| {
+        // Reserve the same value column for both meters on every sample.
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let value_size = egui::vec2(48.0, ui.spacing().interact_size.y);
+        let (value_rect, _) = ui.allocate_exact_size(value_size, egui::Sense::hover());
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        ui.new_child(egui::UiBuilder::new().max_rect(value_rect).layout(layout))
+            .add(egui::Label::new(egui::RichText::new(value).color(color)).truncate());
+        segmented_meter(ui, fraction, color);
+    });
+}
+
+fn counts(ui: &mut egui::Ui, values: &[(usize, egui::Color32)]) {
+    ui.horizontal(|ui| {
+        for (index, (value, color)) in values.iter().copied().enumerate() {
+            if index > 0 {
+                ui.colored_label(chrome::SECONDARY, "/");
+            }
+            ui.colored_label(
+                if value == 0 { chrome::SECONDARY } else { color },
+                value.to_string(),
+            );
+        }
+    });
+}
+
+fn show_metrics(ui: &mut egui::Ui, report: &Report, width: f32) {
+    let locale = ai_terminal::i18n::locale(ui.ctx());
+    let text = |zh, en| locale.text(zh, en);
+    let show_meters = width >= 360.0;
+    let memory_color = egui::Color32::from_rgb(189, 171, 247);
+    let mib = |bytes: u64| format!("{:.1} MiB", bytes as f64 / 1_048_576.0);
+    let (update, update_color) = match report.update {
+        "ready" => (text("待重启", "Ready to restart"), chrome::COMPLETED),
+        "downloading" => (text("下载中", "Downloading"), chrome::WORKING),
+        "error" => (text("失败", "Failed"), chrome::FAILED),
+        "available" => (text("有新版", "Available"), chrome::WORKING),
+        "checking" => (text("检查中", "Checking"), chrome::WORKING),
+        "disabled" => (text("禁用", "Disabled"), chrome::SECONDARY),
+        _ => (text("空闲", "Idle"), chrome::SECONDARY),
+    };
+    egui::Grid::new("diagnostics-grid")
+        .num_columns(2)
+        .spacing([16.0, 6.0])
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = 20.0;
+            ui.label(text("运行时长", "Uptime"));
+            ui.label(format!("{} s", report.uptime_seconds));
+            ui.end_row();
+
+            for (label, value) in [
+                (
+                    text("工作集内存", "Working set"),
+                    report.manager.map(|p| p.working_set_bytes),
+                ),
+                (
+                    text("私有内存", "Private bytes"),
+                    report.manager.map(|p| p.private_bytes),
+                ),
+            ] {
+                ui.label(label);
+                if let Some(value) = value {
+                    ui.colored_label(memory_color, mib(value));
+                } else {
+                    ui.colored_label(chrome::SECONDARY, "—");
+                }
+                ui.end_row();
+            }
+
+            ui.label(text("CPU（单逻辑核心）", "CPU (one logical core)"));
+            let cpu = report.cpu_percent_one_core;
+            metric(
+                ui,
+                cpu.map_or_else(|| "—".to_owned(), |percent| format!("{percent:.1}%")),
+                cpu.unwrap_or(0.0) / 100.0,
+                if cpu.is_some() {
+                    chrome::WORKING
+                } else {
+                    chrome::SECONDARY
+                },
+                show_meters,
+            );
+            ui.end_row();
+
+            ui.label(text("已启动 / 会话", "Open terminals / sessions"));
+            metric(
+                ui,
+                format!("{} / {}", report.terminals, report.sessions),
+                report.terminals as f64 / report.sessions.max(1) as f64,
+                chrome::COMPLETED,
+                show_meters,
+            );
+            ui.end_row();
+
+            ui.label(text("运行 / 等待 / 未读", "Working / waiting / unread"));
+            counts(
+                ui,
+                &[
+                    (report.working, chrome::WORKING),
+                    (report.waiting, chrome::WAITING),
+                    (report.unread, chrome::COMPLETED),
+                ],
+            );
+            ui.end_row();
+
+            ui.label(text("图片预览 / 待匹配", "Previews / pending"));
+            counts(
+                ui,
+                &[
+                    (report.retained_previews, chrome::TEXT),
+                    (report.pending_previews, chrome::WAITING),
+                ],
+            );
+            ui.end_row();
+
+            ui.label(text("更新状态", "Update status"));
+            ui.colored_label(update_color, update);
+            ui.end_row();
+
+            if let Some(source) = report.download_source {
+                ui.label(text("下载源", "Source"));
+                ui.label(source);
+                ui.end_row();
+            }
+
+            ui.label(text("会话保存异常", "Session save error"));
+            if report.save_error {
+                ui.colored_label(chrome::FAILED, text("有", "Yes"));
+            } else {
+                ui.colored_label(chrome::COMPLETED, text("无", "No"));
+            }
+            ui.end_row();
+        });
+}
+
 impl App {
     pub(super) fn show_diagnostics(&mut self, ctx: &egui::Context) {
         self.diagnostics.sample();
@@ -181,26 +342,7 @@ impl App {
                 ui.label(format!("AI Terminal {} · {}", report.version, report.renderer));
                 ui.label(tr(ctx, "仅统计管理器，不含 Agent 子进程", "Manager only, excluding Agent child processes"));
                 ui.separator();
-                let mib = |bytes: u64| format!("{:.1} MiB", bytes as f64 / 1048576.0);
-                egui::Grid::new("diagnostics-grid").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                    ui.spacing_mut().interact_size.y = 20.0;
-                    let mut row = |label: &str, value: String| { ui.label(label); ui.label(value); ui.end_row(); };
-                    row(tr(ctx, "运行时长", "Uptime"), format!("{} s", report.uptime_seconds));
-                    row(tr(ctx, "工作集内存", "Working set"), report.manager.map_or("—".into(), |p| mib(p.working_set_bytes)));
-                    row(tr(ctx, "私有内存", "Private bytes"), report.manager.map_or("—".into(), |p| mib(p.private_bytes)));
-                    row(tr(ctx, "CPU（单逻辑核心）", "CPU (one logical core)"), report.cpu_percent_one_core.map_or("—".into(), |n| format!("{n:.1}%")));
-                    row(tr(ctx, "会话 / 已启动", "Sessions / open terminals"), format!("{} / {}", report.sessions, report.terminals));
-                    row(tr(ctx, "运行 / 等待 / 未读", "Working / waiting / unread"), format!("{} / {} / {}", report.working, report.waiting, report.unread));
-                    row(tr(ctx, "图片预览 / 待匹配", "Previews / pending"), format!("{} / {}", report.retained_previews, report.pending_previews));
-                    row(tr(ctx, "更新状态", "Update status"), match report.update {
-                        "ready" => tr(ctx, "待重启", "Ready"), "downloading" => tr(ctx, "下载中", "Downloading"),
-                        "error" => tr(ctx, "失败", "Failed"), "available" => tr(ctx, "有新版", "Available"),
-                        "checking" => tr(ctx, "检查中", "Checking"), "disabled" => tr(ctx, "禁用", "Disabled"),
-                        _ => tr(ctx, "空闲", "Idle"),
-                    }.to_owned());
-                    if let Some(source) = report.download_source { row(tr(ctx, "下载源", "Source"), source.into()); }
-                    row(tr(ctx, "会话保存异常", "Session save error"), if report.save_error { tr(ctx, "有", "Yes") } else { tr(ctx, "无", "No") }.into());
-                });
+                show_metrics(ui, &report, width);
                 ui.separator();
                 ui.label(egui::RichText::new(tr(ctx, "报告不包含名称、项目路径、账号、终端输入或输出；只在明确复制时写入剪贴板。", "The report excludes names, paths, accounts and terminal input/output. It is copied only on request.")).small());
                 ui.horizontal_wrapped(|ui| {
@@ -215,9 +357,9 @@ impl App {
                         if let Some(remaining) = feedback.expires.checked_duration_since(Instant::now())
                             && !remaining.is_zero() {
                             let (text, color) = if feedback.success {
-                                (tr(ctx, "✓ 已复制到剪贴板", "✓ Copied to clipboard"), ai_terminal::chrome::COMPLETED)
+                                (tr(ctx, "✓ 已复制到剪贴板", "✓ Copied to clipboard"), chrome::COMPLETED)
                             } else {
-                                (tr(ctx, "复制失败，请重试", "Copy failed, try again"), ai_terminal::chrome::FAILED)
+                                (tr(ctx, "复制失败，请重试", "Copy failed, try again"), chrome::FAILED)
                             };
                             ui.colored_label(color, text);
                             ctx.request_repaint_after(remaining);
@@ -241,6 +383,70 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostic_bars_stay_aligned_as_values_change() {
+        let ctx = egui::Context::default();
+        ai_terminal::appearance::setup(&ctx);
+        ctx.set_zoom_factor(1.14);
+        let mut baseline = None;
+        for (cpu, sessions) in [
+            ("—", "0 / 0"),
+            ("9.9%", "1 / 10"),
+            ("100.0%", "12 / 12"),
+            ("1234.5%", "1000 / 10000"),
+            ("1.0%", "18446744073709551615 / 18446744073709551615"),
+        ] {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                dialogs::body(ui);
+                ui.label("446 s");
+                metric(ui, cpu.into(), 0.5, chrome::WORKING, true);
+                metric(ui, sessions.into(), 0.5, chrome::COMPLETED, true);
+            });
+            let segments: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == chrome::BORDER => Some(rect.rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(segments.len(), 20);
+            for (upper, lower) in segments[..10].iter().zip(&segments[10..]) {
+                assert_eq!(
+                    upper.x_range(),
+                    lower.x_range(),
+                    "values: {cpu}, {sessions}"
+                );
+            }
+            let values: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(values.len(), 3);
+            let tolerance = 1.0 / ctx.pixels_per_point();
+            for (value, segment) in values[1..].iter().zip([segments[0], segments[10]]) {
+                assert!((value.pos.x - values[0].pos.x).abs() <= tolerance);
+                let center_y = value.pos.y + value.galley.size().y / 2.0;
+                assert!((center_y - segment.center().y).abs() <= tolerance);
+            }
+            if cpu == "100.0%" {
+                for value in &values[1..] {
+                    assert!(
+                        !value.galley.elided,
+                        "elided value: {}",
+                        value.galley.text()
+                    );
+                }
+            }
+            let baseline = baseline.get_or_insert(segments.clone());
+            assert_eq!(&segments, baseline, "values: {cpu}, {sessions}");
+        }
+    }
+
     #[test]
     fn copy_feedback_reflects_actual_write_and_has_a_bounded_lifetime() {
         let now = Instant::now();

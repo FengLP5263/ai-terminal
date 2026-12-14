@@ -39,6 +39,7 @@ const CASES: &[(Language, f32, Option<&str>)] = &[
 const SEARCH_STAGE: usize = CASES.len() - 1;
 const TABS_STAGE: usize = SEARCH_STAGE - 1;
 const PREVIEW_STAGE: usize = TABS_STAGE - 1;
+const COLLAPSE_BUTTON: &str = "project-file-collapse-all";
 #[path = "../src/platform.rs"]
 #[allow(dead_code)]
 mod platform;
@@ -109,6 +110,15 @@ impl eframe::App for Probe {
         input
             .events
             .retain(|e| matches!(e, egui::Event::Screenshot { .. }));
+        if self.stage == TABS_STAGE
+            && self.frames > 3
+            && let Some(button) = ctx.read_response(egui::Id::new(COLLAPSE_BUTTON))
+        {
+            input.focused = true;
+            input
+                .events
+                .push(egui::Event::PointerMoved(button.rect.center()));
+        }
         if self.stage == SEARCH_STAGE {
             input.focused = true;
             if self.frames == 3 {
@@ -234,9 +244,14 @@ impl eframe::App for Probe {
                     })
                 })
             });
+        let hover_ready = self.stage != TABS_STAGE
+            || ctx
+                .read_response(egui::Id::new(COLLAPSE_BUTTON))
+                .is_some_and(|button| button.hovered());
         if !self.pending
             && ready
             && search_ready
+            && hover_ready
             && self.frames > 8
             && self.since.elapsed() > Duration::from_millis(450)
         {
