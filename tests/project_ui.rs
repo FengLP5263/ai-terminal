@@ -1157,6 +1157,47 @@ fn ignored_rows_mute_names_and_keep_icons_and_read_only_access() {
     assert!(text_rect(&output, "Read only").is_some());
 }
 #[test]
+fn file_toolbar_buttons_share_the_search_hover_surface() {
+    let mut f = Fixture::new();
+    f.frame(vec![], 900.0);
+    f.frame(vec![], 900.0);
+    let mut search_radius = None;
+    for name in [
+        "project-file-search-toggle",
+        "project-file-collapse-all",
+        "project-panel-refresh",
+        "project-panel-close",
+    ] {
+        let id = egui::Id::new(name);
+        let response = f.ctx.read_response(id).unwrap();
+        assert_eq!(
+            response.rect.size(),
+            egui::Vec2::splat(ai_terminal::chrome::CONTROL)
+        );
+        let output = f.frame(vec![Event::PointerMoved(response.rect.center())], 900.0);
+        let hovered = f.ctx.read_response(id).unwrap();
+        assert!(hovered.hovered(), "{name} did not receive hover");
+        let background = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect == hovered.rect && rect.fill == egui::Color32::from_gray(35) =>
+                {
+                    Some(rect)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} did not paint the toolbar hover fill"));
+        let radius = search_radius.get_or_insert(background.corner_radius);
+        assert_eq!(
+            *radius, background.corner_radius,
+            "{name} uses a different radius"
+        );
+    }
+}
+
+#[test]
 fn files_use_shared_type_icons_and_inherited_font_without_scaling_a_painted_layer() {
     let mut f = Fixture::new();
     for zoom in [0.71, 1.0, 1.5, 2.0] {
@@ -1169,7 +1210,7 @@ fn files_use_shared_type_icons_and_inherited_font_without_scaling_a_painted_laye
             "The panel repeats the project name"
         );
         let tabs = text_rect(&output, "\u{ea83} Files").unwrap();
-        let collapse = text_rect(&output, "\u{eac5}").unwrap();
+        let collapse = text_rect(&output, "\u{eaf5}").unwrap();
         let refresh = text_rect(&output, "\u{eb37}").unwrap();
         let close = text_rect(&output, "\u{ea76}").unwrap();
         assert!((tabs.center().y - collapse.center().y).abs() < 2.0);

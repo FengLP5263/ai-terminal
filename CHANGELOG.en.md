@@ -4,6 +4,17 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.24.2] - 2026-12-14
+
+### Improved
+
+- Use inward-facing chevrons for the Collapse all button in the Files panel. Search, Collapse all, Refresh and Close share the same hover background.
+- Color-code memory and status values in runtime diagnostics. Add segmented bars for one-core CPU usage and the proportion of open terminals. Values share a left edge, and the bars stay in place as readings change.
+
+### Fixed
+
+- Keep the quick session switcher filters in place on hover.
+
 ## [0.24.1] - 2026-12-14
 
 ### Fixed
