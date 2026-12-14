@@ -4,6 +4,12 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## Unreleased
+
+### Fixed
+
+- Restore pasted-image thumbnails in Qoder CN YOLO mode and keep them synchronized with the attachment order and removals in the composer.
+
 ## [0.24.0] - 2026-12-11
 
 ### Added

@@ -267,7 +267,7 @@ cargo build --offline --locked --release --bins --example terminal_output_probe
 target/release/examples/terminal_output_probe.exe output/<unique-terminal-output>
 ```
 
-Native pasted-image preview verification (Windows): run cargo build --offline --locked --release --bins --example pasted_images_probe, then target/release/examples/pasted_images_probe.exe output/<unique-pasted-images>. Append the argument many to expand the default 14 fixtures to 96. Uses synthetic PNG files, the production background file decoder, simulated native markers in its own PowerShell ConPTY and probe-local egui clicks only; captures disabled, enabled, enlarged and settings screenshots. Check result.json, exit code and PTY cleanup. Does not read or alter the clipboard or start an Agent/model.
+Native pasted-image preview verification (Windows): run cargo build --offline --locked --release --bins --example pasted_images_probe, then target/release/examples/pasted_images_probe.exe output/<unique-pasted-images>. Append many to expand the default 14 fixtures to 96, or qodercn-yolo to check three fixtures in the YOLO composer with its asterisk prompt. Uses synthetic PNG files, the production background file decoder, simulated native markers in its own PowerShell ConPTY and probe-local egui clicks only; captures disabled, enabled, enlarged and settings screenshots. Check result.json, exit code and PTY cleanup. Does not read or alter the clipboard or start an Agent/model.
 
 ### Safe exit and long-running reliability check (Windows)
 
