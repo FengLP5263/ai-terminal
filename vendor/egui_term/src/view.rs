@@ -609,6 +609,16 @@ impl<'a> TerminalView<'a> {
                     } else {
                         #[cfg(windows)]
                         let native = self.font.native.as_ref().and_then(|font| {
+                            let glyph_rect = if columns == 1
+                                && indexed.cell.zerowidth().is_none()
+                                && !selected
+                                && !hovered
+                                && crate::native_text::is_circled_number(indexed.cell.c)
+                            {
+                                circled_number_rect(content, cell_index, glyph_rect, scale)
+                            } else {
+                                glyph_rect
+                            };
                             crate::native_text::shape(
                                 &layout.ctx,
                                 font,
@@ -813,6 +823,63 @@ fn glyph_cluster(cells: &[crate::backend::RenderCell], index: usize) -> (String,
         columns.min(2)
     };
     (text, end, visual)
+}
+
+#[cfg(windows)]
+fn circled_number_rect(
+    content: &RenderableContent,
+    index: usize,
+    mut rect: Rect,
+    scale: f32,
+) -> Rect {
+    let number = &content.cells[index];
+    let cursor_at =
+        |point| content.cursor_shape != CursorShape::Hidden && content.cursor_point == point;
+    let column = number.point.column.0;
+    let same_row = |index: Option<usize>, column: Option<usize>| {
+        index.and_then(|i| content.cells.get(i)).filter(|cell| {
+            cell.point.line == number.point.line && Some(cell.point.column.0) == column
+        })
+    };
+    let previous = same_row(index.checked_sub(1), column.checked_sub(1));
+    let next = same_row(Some(index + 1), Some(column + 1));
+    if cursor_at(number.point)
+        || number.cell.flags.contains(cell::Flags::INVERSE)
+        || [previous, next]
+            .into_iter()
+            .flatten()
+            .any(|cell| crate::native_text::is_circled_number(cell.cell.c))
+    {
+        return rect;
+    }
+    // Reserve at most half of each adjacent space so two numbers can share it.
+    let extension = (rect.width() * scale * 0.5).floor() / scale;
+    let available = |neighbor: Option<&crate::backend::RenderCell>| {
+        neighbor.is_some_and(|blank| {
+            blank.cell.c == ' '
+                && blank.cell.extra.is_none()
+                && blank.cell.bg == number.cell.bg
+                && !blank.cell.flags.intersects(
+                    cell::Flags::WIDE_CHAR
+                        | cell::Flags::WIDE_CHAR_SPACER
+                        | cell::Flags::LEADING_WIDE_CHAR_SPACER
+                        | cell::Flags::INVERSE
+                        | cell::Flags::ALL_UNDERLINES
+                        | cell::Flags::STRIKEOUT,
+                )
+                && !cursor_at(blank.point)
+                && !content
+                    .selectable_range
+                    .is_some_and(|r| r.contains(blank.point))
+        })
+    };
+    if available(previous) {
+        rect.min.x -= extension;
+    }
+    if available(next) {
+        rect.max.x += extension;
+    }
+    rect
 }
 
 /// Text-default emoji (e.g. pause/play emoji) may occupy a narrow
@@ -1360,6 +1427,52 @@ mod rendering_tests {
             );
         }
     }
+    #[cfg(windows)]
+    #[test]
+    fn circled_numbers_only_expand_into_available_blank_space() {
+        use crate::backend::RenderCell;
+        use alacritty_terminal::index::{Column, Line};
+        let cells = ['①', ' ', '②', '中']
+            .into_iter()
+            .enumerate()
+            .map(|(column, c)| RenderCell {
+                point: TerminalGridPoint::new(Line(0), Column(column)),
+                cell: cell::Cell {
+                    c,
+                    ..Default::default()
+                },
+            })
+            .collect();
+        let mut content = RenderableContent {
+            cells,
+            ..Default::default()
+        };
+        let first = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(13.0, 25.0));
+        let second = first.translate(egui::vec2(26.0, 0.0));
+        let first_expanded = circled_number_rect(&content, 0, first, 1.0);
+        let second_expanded = circled_number_rect(&content, 2, second, 1.0);
+        assert_eq!(first_expanded.right(), 19.0);
+        assert_eq!(second_expanded.left(), 20.0);
+        assert_eq!(second_expanded.right(), second.right());
+
+        content.cursor_point = content.cells[1].point;
+        content.cursor_shape = CursorShape::Block;
+        assert_eq!(circled_number_rect(&content, 0, first, 1.0), first);
+        content.cursor_shape = CursorShape::Hidden;
+        content.cells[1].cell.flags = cell::Flags::WIDE_CHAR_SPACER;
+        assert_eq!(circled_number_rect(&content, 2, second, 1.0), second);
+        content.cells[1].cell.flags = cell::Flags::empty();
+        content.cells[1].cell.bg = Color::Named(NamedColor::Red);
+        assert_eq!(circled_number_rect(&content, 2, second, 1.0), second);
+
+        content.cells[1].cell = cell::Cell {
+            c: '⑩',
+            ..Default::default()
+        };
+        content.cells[3].cell.c = ' ';
+        assert_eq!(circled_number_rect(&content, 2, second, 1.0), second);
+    }
+
     #[test]
     fn terminal_rules_and_blocks_fill_their_cells() {
         let rect = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(9.0, 24.0));

@@ -341,12 +341,42 @@ impl Engine {
                 let top = (key.height as f32 - ink_height * scale) * 0.5 + ink.top * scale;
                 (scale, left, top)
             } else {
-                let left = if key.text.chars().any(|c| c as u32 >= 0x2E80) {
-                    ((key.width as f32 - natural_width) / 2.0).max(0.0).round()
+                let width = f32::from(key.width);
+                let mut left = if key.text.chars().any(|c| c as u32 >= 0x2E80) {
+                    ((width - natural_width) / 2.0).max(0.0).round()
                 } else {
                     0.0
                 };
-                (1.0, left, key.baseline as f32 - baseline)
+                let mut scale = 1.0;
+                let mut top = f32::from(key.baseline) - baseline;
+                if !key.text.is_ascii() {
+                    // A fallback font can paint beyond the PTY's assigned columns.
+                    let ink = layout.GetOverhangMetrics()?;
+                    let start = -ink.left;
+                    let end = layout.GetMaxWidth() + ink.right;
+                    let ink_width = (end - start).max(1.0);
+                    let mut chars = key.text.chars();
+                    if chars.next().is_some_and(is_circled_number) && chars.next().is_none() {
+                        let ink_top = -ink.top;
+                        let ink_bottom = layout.GetMaxHeight() + ink.bottom;
+                        let height = f32::from(key.height);
+                        let ink_height = (ink_bottom - ink_top).max(1.0);
+                        scale = ((width - 1.0).max(1.0) / ink_width)
+                            .min((height - 1.0).max(1.0) / ink_height)
+                            .min(1.0);
+                        left = (width - ink_width * scale) * 0.5 - start * scale;
+                        // Keep the fitted circle centered on its natural text position.
+                        let center = top + (ink_top + ink_bottom) * 0.5;
+                        let fitted_height = ink_height * scale;
+                        top = (center - fitted_height * 0.5).clamp(0.0, height - fitted_height)
+                            - ink_top * scale;
+                    } else if start + left < -0.5 || end + left > width + 0.5 {
+                        scale = ((width - 2.0).max(1.0) / ink_width).min(1.0);
+                        left = (width - ink_width * scale) * 0.5 - start * scale;
+                        top = f32::from(key.baseline) - baseline * scale;
+                    }
+                }
+                (scale, left, top)
             };
             self.target.BeginDraw();
             self.target
@@ -541,6 +571,13 @@ pub fn emoji_shape(
     )
 }
 
+pub(crate) fn is_circled_number(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2460..=0x2473 | 0x24EA..=0x24FF | 0x2776..=0x2793 | 0x3251..=0x325F | 0x32B1..=0x32BF
+    )
+}
+
 fn cached_shape(
     ctx: &Context,
     font: &NativeFont,
@@ -612,6 +649,63 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn circled_numbers_use_the_available_width_without_stretching() {
+        let mut engine = Engine::new(&native()).unwrap();
+        for size in [16, 24, 32] {
+            let (cell, baseline) = engine.measure(size).unwrap();
+            for text in ["①", "②", "⑩"] {
+                let width = cell.width as u16 - 2;
+                let key = Key {
+                    text: text.into(),
+                    pixels: size,
+                    style: 0,
+                    width,
+                    height: cell.height as u16,
+                    baseline: baseline as u16,
+                };
+                let bounds = |rgba: &[u8], width: u16| {
+                    let mut min = (usize::MAX, usize::MAX);
+                    let mut max = (0, 0);
+                    for (i, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
+                        if pixel[3] > 32 {
+                            let (x, y) = (i % usize::from(width), i / usize::from(width));
+                            min = (min.0.min(x), min.1.min(y));
+                            max = (max.0.max(x), max.1.max(y));
+                        }
+                    }
+                    assert!(min.0 <= max.0 && min.1 <= max.1, "missing glyph {text}");
+                    (min, max)
+                };
+                let (min, max) = bounds(&engine.raster(&key).unwrap(), width);
+                let ink_width = max.0 - min.0 + 1;
+                let ink_height = max.1 - min.1 + 1;
+                assert!(
+                    ink_width >= usize::from(width) - 2,
+                    "{text} underfills its cell"
+                );
+                assert!(
+                    ink_width.abs_diff(ink_height) <= 2,
+                    "{text} at {size}px has stretched ink {ink_width}×{ink_height}"
+                );
+                let wide_key = Key {
+                    width: size * 2,
+                    ..key
+                };
+                let (wide_min, wide_max) =
+                    bounds(&engine.raster(&wide_key).unwrap(), wide_key.width);
+                assert!(
+                    wide_max.1 - wide_min.1 + 1 > ink_height,
+                    "{text} should grow into space"
+                );
+                assert!(
+                    (min.1 + max.1).abs_diff(wide_min.1 + wide_max.1) <= 2,
+                    "{text} shifted vertically when fitted"
+                );
+            }
+        }
+    }
+
     #[test]
     fn inline_heart_uses_the_single_column_before_punctuation() {
         let mut engine = Engine::new(&native()).unwrap();

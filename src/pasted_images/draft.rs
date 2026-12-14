@@ -622,10 +622,10 @@ fn qoder_composer(content: &RenderableContent, width: usize) -> Option<Draft> {
             continue;
         }
         for start in (3..bottom).rev().take(MAX_ROWS as usize) {
-            if !prompt(rows[start], Agent::Qoder)
-                || !border(rows[start - 1], width)
-                || !border(rows[start - 3], width)
-            {
+            let Some(glyph @ ('>' | '*')) = prompt_glyph(rows[start]) else {
+                continue;
+            };
+            if !border(rows[start - 1], width) || !border(rows[start - 3], width) {
                 continue;
             }
             let header = rows[start - 2];
@@ -635,9 +635,19 @@ fn qoder_composer(content: &RenderableContent, width: usize) -> Option<Draft> {
             {
                 continue;
             }
-            // Don't allow a historical prompt or an intervening fence to
-            // be interpreted as the editor hidden by a modal panel.
-            if (start + 1..bottom).any(|i| border(rows[i], width) || prompt(rows[i], Agent::Qoder))
+            // YOLO uses '*' instead of '>' in the editor. Tie it to the
+            // mode label in the action header so list bullets are not prompts.
+            let yolo = header
+                .iter()
+                .map(|cell| cell.cell.c)
+                .skip_while(|c| c.is_whitespace())
+                .take(5)
+                .eq("YOLO ".chars());
+            // An asterisk inside an already fenced draft can be a list bullet.
+            // Only the first row is eligible for the YOLO prompt.
+            if (glyph == '*' && !yolo)
+                || (start + 1..bottom)
+                    .any(|i| prompt(rows[i], Agent::Qoder) || border(rows[i], width))
             {
                 continue;
             }
@@ -659,21 +669,22 @@ fn qoder_composer(content: &RenderableContent, width: usize) -> Option<Draft> {
 }
 
 fn prompt(row: &[RenderCell], agent: Agent) -> bool {
-    let Some((i, cell)) = row
-        .iter()
-        .take(5)
-        .enumerate()
-        .find(|(_, c)| !c.cell.c.is_whitespace())
-    else {
-        return false;
-    };
-    let glyph = cell.cell.c;
-    let valid = match agent {
+    prompt_glyph(row).is_some_and(|glyph| match agent {
         Agent::Qoder | Agent::QoderCn => glyph == '>',
         Agent::Codex => matches!(glyph, '›' | '❯'),
         _ => matches!(glyph, '>' | '❯' | '›'),
-    };
-    valid && row.get(i + 1).is_some_and(|c| c.cell.c.is_whitespace())
+    })
+}
+
+fn prompt_glyph(row: &[RenderCell]) -> Option<char> {
+    let (i, cell) = row
+        .iter()
+        .take(5)
+        .enumerate()
+        .find(|(_, c)| !c.cell.c.is_whitespace())?;
+    row.get(i + 1)
+        .filter(|c| c.cell.c.is_whitespace())
+        .map(|_| cell.cell.c)
 }
 
 fn border(row: &[RenderCell], width: usize) -> bool {
@@ -1016,6 +1027,57 @@ mod tests {
         assert!(Draft::startup_baseline(Agent::Codex, &pending).is_none());
         let no_prompt = grid(&["OpenAI Codex", "Loading"], (1, 2), false);
         assert!(Draft::startup_baseline(Agent::Codex, &no_prompt).is_none());
+    }
+
+    #[test]
+    fn qoder_yolo_asterisk_requires_the_current_mode_header() {
+        let rule =
+            "────────────────────────────────────────────────────────────────────────────────";
+        let draft = |header, prompt| {
+            grid(
+                &[
+                    "history [Image #99]",
+                    rule,
+                    header,
+                    rule,
+                    prompt,
+                    rule,
+                    "Model · context ctx 0%",
+                ],
+                (4, 3),
+                true,
+            )
+        };
+        let yolo = draft(
+            "YOLO Shift+Tab to cycle mode       4 MCP servers",
+            " * [Image #0]",
+        );
+        let multiline = grid(
+            &[
+                rule,
+                "YOLO Shift+Tab to cycle mode",
+                rule,
+                " * [Image #0]",
+                " * bullet followed by [Image #1]",
+                rule,
+                "Model · context ctx 0%",
+            ],
+            (3, 3),
+            true,
+        );
+        let ordinary = draft("Default Shift+Tab to Accept Edits", " > [Image #0]");
+        let bullet = draft("Default Shift+Tab to Accept Edits", " * [Image #0]");
+        let misleading = draft(
+            "Default Shift+Tab to Accept Edits · YOLO skill",
+            " * [Image #0]",
+        );
+        for agent in [Agent::QoderCn, Agent::Qoder] {
+            assert_eq!(Draft::read(agent, &yolo).unwrap().ids(), [0]);
+            assert_eq!(Draft::read(agent, &multiline).unwrap().ids(), [0, 1]);
+            assert_eq!(Draft::read(agent, &ordinary).unwrap().ids(), [0]);
+            assert!(Draft::read(agent, &bullet).is_none());
+            assert!(Draft::read(agent, &misleading).is_none());
+        }
     }
 
     #[test]
