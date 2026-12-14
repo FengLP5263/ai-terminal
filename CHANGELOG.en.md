@@ -4,6 +4,12 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.24.3] - 2026-12-14
+
+### Fixed
+
+- Show the full download percentage beside the updater's progress bar and keep the bar width fixed as the value changes.
+
 ## [0.24.2] - 2026-12-14
 
 ### Improved

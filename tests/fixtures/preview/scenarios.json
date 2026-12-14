@@ -213,6 +213,7 @@
       "scripts/installer.py",
       "scripts/package.py",
       "scripts/skill_bundle.py",
+      "src/app/update_ui.rs",
       "src/updater/mod.rs",
       "src/updater/tests.rs",
       "src/updater/release.rs",
