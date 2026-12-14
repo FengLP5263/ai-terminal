@@ -10,6 +10,16 @@ use std::{
 
 const MAX_CLOSERS: usize = 4;
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn fail_next_shutdown_worker_start() {
+    FAIL_NEXT_START.set(true);
+}
+
 /// Saving owns only the metadata snapshot. Live resources remain with App
 /// until this task has reported success.
 pub struct SaveTask(Receiver<Result<(), String>>);
@@ -51,7 +61,20 @@ impl ShutdownTask {
         items: Vec<T>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
-        let total = items.len();
+        Self::start_with(|| items, wake)
+    }
+
+    /// Take ownership of live resources only after the coordinator has started.
+    pub fn start_with<T: Send + 'static>(
+        take_items: impl FnOnce() -> Vec<T>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> std::io::Result<Self> {
+        #[cfg(test)]
+        if FAIL_NEXT_START.replace(false) {
+            return Err(std::io::Error::other(
+                "injected shutdown worker start failure",
+            ));
+        }
         let done = Arc::new(AtomicUsize::new(0));
         let completed = done.clone();
         let (result_tx, result) = mpsc::channel();
@@ -64,6 +87,7 @@ impl ShutdownTask {
                 let Ok(items) = work_rx.recv() else {
                     return;
                 };
+                let total = items.len();
                 let queue = Arc::new(Mutex::new(VecDeque::from(items)));
                 let mut workers = Vec::new();
                 for index in 0..total.min(MAX_CLOSERS - 1) {
@@ -88,6 +112,8 @@ impl ShutdownTask {
                 let _ = result_tx.send(saved);
                 wake();
             })?;
+        let items = take_items();
+        let total = items.len();
         work_tx
             .send(items)
             .map_err(|_| std::io::Error::other("shutdown worker unavailable"))?;

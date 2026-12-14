@@ -4,6 +4,12 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [Unreleased]
+
+### Fixed
+
+- Keep existing terminals usable when the shutdown worker fails to start during Quit or a confirmed update restart, so the operation can be retried.
+
 ## [0.24.3] - 2026-12-14
 
 ### Fixed

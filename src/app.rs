@@ -1103,17 +1103,18 @@ impl App {
                     match result {
                         Ok(()) => {
                             self.dirty = false;
-                            self.project_view.release_document(ctx);
-                            let resources: Vec<_> = self
-                                .sessions
-                                .iter_mut()
-                                .filter_map(Session::take_resources)
-                                .collect();
                             let wake_context = ctx.clone();
                             let wake = Arc::new(move || {
                                 wake_context.request_repaint_of(egui::ViewportId::ROOT)
                             });
-                            match crate::shutdown::ShutdownTask::start(resources, wake) {
+                            let take_resources = || {
+                                self.project_view.release_document(ctx);
+                                self.sessions
+                                    .iter_mut()
+                                    .filter_map(Session::take_resources)
+                                    .collect()
+                            };
+                            match crate::shutdown::ShutdownTask::start_with(take_resources, wake) {
                                 Ok(task) => self.closing = Some(ShutdownPhase::Closing(task)),
                                 Err(error) => self.shutdown_error(ctx, error.to_string()),
                             }
@@ -3196,6 +3197,98 @@ Send-State 'state=clear'; Wait-Step 5
             unrelated.0.try_wait().unwrap().is_none(),
             "unrelated process was stopped"
         );
+    }
+
+    #[test]
+    fn failed_shutdown_worker_start_preserves_live_terminal_for_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, directory.path().to_owned(), false, false);
+        app.startup_pending = false;
+        let mut session = Session::new(SessionSpec {
+            id: "shutdown-worker-retry".into(),
+            name: "Fixture".into(),
+            directory: directory.path().into(),
+            agent: Agent::Shell,
+            agent_session_id: None,
+            color: None,
+        });
+        let backend = TerminalBackend::new(
+            99_001,
+            ctx.clone(),
+            app.pty_sender.clone(),
+            egui_term::BackendSettings {
+                shell: "cmd.exe".into(),
+                args: vec!["/D".into(), "/Q".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let pid = backend.pty_id();
+        let watch = crate::platform::ProcessWatch::open(pid).unwrap();
+        session.job = Some(crate::platform::ProcessJob::attach(pid).unwrap());
+        session.backend = Some(backend);
+        session.status.activity = Activity::Working;
+        app.active = Some(session.spec.id.clone());
+        app.sessions.push(session);
+
+        let wait_for_shutdown = |app: &mut App| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while app.closing.is_some() {
+                let _ = ctx.run_ui(egui::RawInput::default(), |_| app.background_tick(&ctx));
+                assert!(Instant::now() < deadline, "shutdown did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        crate::shutdown::fail_next_shutdown_worker_start();
+        app.begin_shutdown(&ctx);
+        wait_for_shutdown(&mut app);
+
+        assert!(!app.allow_exit && !app.shutdown_saved);
+        assert!(app.confirm_exit);
+        assert_eq!(
+            app.save_error.as_deref(),
+            Some("injected shutdown worker start failure")
+        );
+        assert_eq!(
+            app.sessions[0]
+                .backend
+                .as_ref()
+                .map(TerminalBackend::pty_id),
+            Some(pid),
+            "the same PTY must remain owned after a shutdown worker fails to start"
+        );
+        assert!(app.sessions[0].job.is_some() && !watch.exited());
+        assert_eq!(app.sessions[0].status.activity, Activity::Working);
+        let saved = model::load(&directory.path().join("sessions.json")).unwrap();
+        assert_eq!(saved.active.as_deref(), Some("shutdown-worker-retry"));
+
+        let backend = app.sessions[0].backend.as_mut().unwrap();
+        backend.process_command(BackendCommand::Write(
+            b"echo SHUTDOWN_^WORKER_RETRY_OK\r".to_vec(),
+        ));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !backend.plain_text().contains("SHUTDOWN_WORKER_RETRY_OK") {
+            assert!(
+                Instant::now() < deadline,
+                "preserved PTY did not accept input"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        app.begin_shutdown(&ctx);
+        wait_for_shutdown(&mut app);
+        assert!(app.allow_exit && app.shutdown_saved);
+        assert!(app.sessions[0].backend.is_none());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !watch.exited() {
+            assert!(
+                Instant::now() < deadline,
+                "retried shutdown left the PTY alive"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

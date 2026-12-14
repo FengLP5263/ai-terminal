@@ -282,3 +282,5 @@ Quick search reserves viewport-dependent fixed results height; query/filter chan
 The Windows rasterizer uses DirectWrite ink bounds to fit overflowing non-ASCII glyphs proportionally on a cache miss. Circled numbers scale around their natural vertical center. An isolated one-column circle may extend up to half a column into each adjoining plain, unselected space with the same background and no cursor. Consecutive circles share the same one-column sizing. Columns, cursor placement, selection and copying use the PTY grid, and glyphs retain the ANSI foreground color.
 
 The Qoder image preview accepts the asterisk prompt in the three-rule composer under the YOLO action header. It matches attachment markers in the current visible composer and tracks removals by their native IDs. The CLI manages its own permission mode.
+
+On application exit or a confirmed update restart, the app saves the workspace before starting the shutdown coordinator. Once the coordinator starts, the app releases the project preview and hands session PTYs and Jobs to the background workers. If startup fails, the app retains its sessions and terminals for continued use and retry.
