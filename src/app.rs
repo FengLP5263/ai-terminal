@@ -301,6 +301,34 @@ impl Session {
         self.status.codex_program(event.state, viewing);
         self.last_event = Some(Instant::now());
     }
+    /// Apply an eligible hook event and report changes to saved session metadata.
+    fn receive_hook(
+        &mut self,
+        event: HookEvent,
+        viewing: bool,
+        lookup: &mut session_titles::Lookup,
+    ) -> bool {
+        if self.generation != event.generation
+            || self.backend.is_none()
+            || self.seen.contains(&event.event_id)
+            || !self.event(&event, viewing)
+        {
+            return false;
+        }
+        let mut changed = self.adopt_hook_title(&event);
+        self.request_session_title(&event, lookup);
+        self.last_event = Some(Instant::now());
+        if self.status.session_id.is_some() && self.spec.agent_session_id != self.status.session_id
+        {
+            self.spec.agent_session_id = self.status.session_id.clone();
+            changed = true;
+        }
+        if self.seen.len() >= 128 {
+            self.seen.pop_front();
+        }
+        self.seen.push_back(event.event_id);
+        changed
+    }
     fn event(&mut self, event: &HookEvent, viewing: bool) -> bool {
         if self.spec.agent.is_shell() {
             self.prune_shells();
@@ -1355,28 +1383,8 @@ impl App {
                 else {
                     continue;
                 };
-                if session.generation != event.generation
-                    || session.backend.is_none()
-                    || session.seen.contains(&event.event_id)
-                {
-                    continue;
-                }
                 let viewing = focused && self.active.as_deref() == Some(&session.spec.id);
-                if session.event(&event, viewing) {
-                    self.dirty |= session.adopt_hook_title(&event);
-                    session.request_session_title(&event, &mut self.session_titles);
-                    session.last_event = Some(Instant::now());
-                    if session.status.session_id.is_some()
-                        && session.spec.agent_session_id != session.status.session_id
-                    {
-                        session.spec.agent_session_id = session.status.session_id.clone();
-                        self.dirty = true;
-                    }
-                    if session.seen.len() >= 128 {
-                        session.seen.pop_front();
-                    }
-                    session.seen.push_back(event.event_id);
-                }
+                self.dirty |= session.receive_hook(event, viewing, &mut self.session_titles);
             }
         }
         for (terminal_id, event) in self.pty_receiver.try_iter().take(256) {
@@ -3288,32 +3296,43 @@ Send-State 'state=clear'; Wait-Step 5
         session.backend = Some(backend);
         session.status.activity = Activity::Working;
         app.sessions.push(session);
+        app.startup_pending = false;
+        app.dirty = false;
         let bridge = app.bridge.as_ref().unwrap();
-        ai_terminal::bridge::send(
-            &bridge.endpoint,
-            &bridge.token,
-            HookEvent {
-                invocation: None,
-                process_id: None,
-                parent_invocation: None,
-                console_processes: None,
-                event_id: "completion".into(),
-                local_id: id,
-                generation: "background-generation".into(),
-                name: "Stop".into(),
-                session_id: "main".into(),
-                session_title: None,
-                turn_id: None,
-                tool_name: None,
-                tool_use_id: None,
-                notification_type: None,
-                permission_mode: None,
-                source: None,
-                background_running: false,
-                exit_code: None,
-            },
-        )
-        .unwrap();
+        let completion = HookEvent {
+            invocation: None,
+            process_id: None,
+            parent_invocation: None,
+            console_processes: None,
+            event_id: "completion".into(),
+            local_id: id,
+            generation: "background-generation".into(),
+            name: "Stop".into(),
+            session_id: "main".into(),
+            session_title: None,
+            turn_id: None,
+            tool_name: None,
+            tool_use_id: None,
+            notification_type: None,
+            permission_mode: None,
+            source: None,
+            background_running: false,
+            exit_code: None,
+        };
+        let stale = HookEvent {
+            generation: "previous-generation".into(),
+            session_id: "stale".into(),
+            ..completion.clone()
+        };
+        let duplicate = HookEvent {
+            name: "SessionStart".into(),
+            session_id: "duplicate".into(),
+            source: Some("resume".into()),
+            ..completion.clone()
+        };
+        for event in [stale, completion, duplicate] {
+            ai_terminal::bridge::send(&bridge.endpoint, &bridge.token, event).unwrap();
+        }
         let mut input = egui::RawInput::default();
         let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
         viewport.minimized = Some(true);
@@ -3325,6 +3344,8 @@ Send-State 'state=clear'; Wait-Step 5
         assert_eq!(app.sessions[0].status.activity, Activity::Completed);
         assert!(app.sessions[0].status.unread);
         assert!(!app.can_draw);
+        let saved = model::load(&directory.path().join("sessions.json")).unwrap();
+        assert_eq!(saved.sessions[0].agent_session_id.as_deref(), Some("main"));
     }
 
     #[test]
