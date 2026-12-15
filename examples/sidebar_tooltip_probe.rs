@@ -18,7 +18,12 @@ const CASES: &[(bool, f32)] = &[
     (false, 2.0),
     (true, 1.0), // Header metadata tooltip.
     (false, 2.0),
+    (false, 0.88), // Divider hover at the reported zoom.
+    (true, 0.88),
 ];
+const HEADER_START: usize = 6;
+const DIVIDER_START: usize = 8;
+
 struct Probe {
     renderer: egui_term::TextRendererSession,
     icons: Icons,
@@ -28,6 +33,7 @@ struct Probe {
     requested: bool,
     began: Instant,
     records: Vec<serde_json::Value>,
+    collapse_widths: Vec<f32>,
     header_point: Option<egui::Pos2>,
 }
 impl eframe::App for Probe {
@@ -62,7 +68,13 @@ impl eframe::App for Probe {
                 let name = format!(
                     "tooltip-{}-{}-{}.png",
                     self.stage,
-                    if self.stage >= 6 {
+                    if self.stage >= DIVIDER_START {
+                        if collapsed {
+                            "divider-collapsed"
+                        } else {
+                            "divider-expanded"
+                        }
+                    } else if self.stage >= HEADER_START {
                         "header"
                     } else if collapsed {
                         "collapsed"
@@ -89,14 +101,17 @@ impl eframe::App for Probe {
                             .collect::<Vec<_>>(),
                     )
                     .unwrap();
-                self.records.push(serde_json::json!({"image":name,"collapsed":collapsed,"zoom":zoom,"tooltip_open":true}));
+                self.records.push(serde_json::json!({"image":name,"collapsed":collapsed,"zoom":zoom,"tooltip_open":self.stage < DIVIDER_START,"divider_hovered":self.stage >= DIVIDER_START}));
                 self.stage += 1;
                 self.frames = 0;
                 self.requested = false;
             }
         }
-        if self.frames == 3 {
-            let point = if self.stage >= 6 {
+        if self.frames == 3 || (self.stage >= DIVIDER_START && self.frames > 3) {
+            let point = if self.stage >= DIVIDER_START {
+                ctx.read_response(egui::Id::new("sidebar-resize"))
+                    .map(|response| response.rect.center())
+            } else if self.stage >= HEADER_START {
                 self.header_point
             } else {
                 ctx.read_response(egui::Id::new(("session-row", "leader")))
@@ -112,7 +127,7 @@ impl eframe::App for Probe {
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         if self.stage == CASES.len() {
-            std::fs::write(self.output.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"version":env!("CARGO_PKG_VERSION"),"synthetic_metadata":true,"model_requests":false,"user_configuration":false,"pty_created":false,"system_input_injection":false,"screenshots":self.records})).unwrap()).unwrap();
+            std::fs::write(self.output.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"version":env!("CARGO_PKG_VERSION"),"synthetic_metadata":true,"model_requests":false,"user_configuration":false,"pty_created":false,"system_input_injection":false,"screenshots":self.records,"collapse_widths_at_88_percent":self.collapse_widths})).unwrap()).unwrap();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -120,7 +135,7 @@ impl eframe::App for Probe {
         if self.frames == 0 {
             ui.ctx().set_zoom_factor(zoom);
         }
-        if self.stage >= 6 {
+        if (HEADER_START..DIVIDER_START).contains(&self.stage) {
             egui::CentralPanel::default().show(ui, |ui| {
                 self.header_point = Some(ui.cursor().min + egui::vec2(24.0, 10.0));
                 ai_terminal::git_ui::header(
@@ -165,27 +180,41 @@ impl eframe::App for Probe {
             name: "小队 🇨🇳 1️⃣".into(),
             members: vec!["leader".into()],
         }];
+        let capture_collapse = self.stage == DIVIDER_START + 1;
+        // Start the slide on the frame after the previous PNG has been written.
+        let draw_collapsed = collapsed && !(capture_collapse && self.frames == 0);
         let actions = sidebar::show_with_groups(
             ui,
             &entries,
             Some("leader"),
-            collapsed,
+            draw_collapsed,
             238.0,
             &self.icons,
             &groups,
         );
         assert!(actions.select.is_none() && actions.rename.is_none() && actions.reorder.is_none());
+        if capture_collapse && self.collapse_widths.last() != Some(&actions.width) {
+            self.collapse_widths.push(actions.width);
+        }
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.label("Sidebar tooltip: synthetic Unicode metadata only");
+            ui.label(if self.stage >= DIVIDER_START {
+                "Sidebar resize divider"
+            } else {
+                "Sidebar tooltip: synthetic Unicode metadata only"
+            });
         });
         self.frames += 1;
-        if self.frames >= 12
-            && !self.requested
-            && ui
-                .ctx()
+        let ready = if self.stage >= DIVIDER_START {
+            ui.ctx()
+                .read_response(egui::Id::new("sidebar-resize"))
+                .is_some_and(|response| response.hovered())
+                && (!capture_collapse || actions.width <= ai_terminal::chrome::RAIL_ROW + 16.5)
+        } else {
+            ui.ctx()
                 .read_response(egui::Id::new(("session-row", "leader")))
-                .is_some_and(|r| r.is_tooltip_open())
-        {
+                .is_some_and(|response| response.is_tooltip_open())
+        };
+        if self.frames >= 12 && !self.requested && ready {
             self.requested = true;
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
@@ -222,6 +251,7 @@ fn main() -> eframe::Result {
                 requested: false,
                 began: Instant::now(),
                 records: vec![],
+                collapse_widths: vec![],
                 header_point: None,
             }))
         }),

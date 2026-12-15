@@ -5,24 +5,24 @@ use std::{
     time::{Duration, Instant},
 };
 use syntect::{
-    easy::HighlightLines,
-    highlighting::{Color, StyleModifier, Theme, ThemeItem},
-    parsing::{SyntaxReference, SyntaxSet},
+    easy::ScopeRangeIterator,
+    highlighting::{
+        Color, FontStyle, HighlightState, Highlighter, RangedHighlightIterator, StyleModifier,
+        Theme, ThemeItem,
+    },
+    parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet},
 };
+use two_face::theme::EmbeddedThemeName;
 
-pub const TEXT: [u8; 3] = [225, 225, 225];
-pub const KEY: [u8; 3] = [113, 211, 229];
-pub const STRING: [u8; 3] = [206, 145, 189];
-pub const NUMBER: [u8; 3] = [181, 206, 168];
-pub const KEYWORD: [u8; 3] = [197, 134, 192];
-pub const VARIABLE: [u8; 3] = [156, 220, 254];
-pub const COMMENT: [u8; 3] = [128, 144, 128];
+pub const SOURCE_THEME: EmbeddedThemeName = EmbeddedThemeName::CatppuccinMocha;
 const MAX_TOKENS: usize = 100_000;
 
 #[derive(Debug, Clone)]
 pub struct Token {
     pub end: u32,
     pub color: [u8; 3],
+    pub literal_or_comment: bool,
+    pub italics: bool,
 }
 #[derive(Debug, Clone, Default)]
 pub struct Row {
@@ -39,29 +39,97 @@ pub struct Presentation {
 fn theme() -> &'static Theme {
     static THEME: OnceLock<Theme> = OnceLock::new();
     THEME.get_or_init(|| {
-        let rgb = |c: [u8; 3]| Color {r:c[0],g:c[1],b:c[2],a:255};
-        let mut theme = Theme::default();
-        theme.settings.foreground = Some(rgb(TEXT));
-        for (scope,color) in [
-            ("comment", COMMENT),
-            ("string", STRING),
-            ("constant.numeric", NUMBER),
-            ("constant.language, keyword, storage", KEYWORD),
-            ("variable", VARIABLE),
-            ("entity.name.function, support.function", [220,220,170]),
-            ("entity.name.type, support.type, support.class", [78,201,176]),
-            ("punctuation.section, punctuation.definition", [104,183,255]),
-            ("entity.name.tag, entity.other.attribute-name, support.type.property-name", KEY),
-            ("meta.mapping.key.json string, meta.mapping.key string, meta.structure.dictionary.key.json string", KEY),
-            ("markup.heading, entity.name.section", [104,183,255]),
-            ("markup.bold, markup.italic", [220,220,170]),
-            ("markup.raw, markup.inline.raw, markup.fenced_code", STRING),
-            ("markup.underline.link, markup.list punctuation", KEY),
-        ] {
-            theme.scopes.push(ThemeItem {scope:scope.parse().expect("fixed syntax scope"),style:StyleModifier {foreground:Some(rgb(color)),..Default::default()}});
-        }
+        let mut theme = two_face::theme::extra().get(SOURCE_THEME).clone();
+        // Use Mocha's Subtext 0 for documentation and keep its regular comment color.
+        theme.scopes.push(ThemeItem {
+            scope: "comment.block.documentation, comment.line.documentation, comment.documentation"
+                .parse()
+                .expect("fixed documentation scopes"),
+            style: StyleModifier {
+                foreground: Some(Color {
+                    r: 166,
+                    g: 173,
+                    b: 200,
+                    a: 255,
+                }),
+                ..Default::default()
+            },
+        });
         theme
     })
+}
+
+struct LineSyntax {
+    parser: ParseState,
+    highlight: HighlightState,
+    scopes: ScopeStack,
+}
+
+impl LineSyntax {
+    fn new(syntax: &SyntaxReference, highlighter: &Highlighter<'_>) -> Self {
+        Self {
+            parser: ParseState::new(syntax),
+            highlight: HighlightState::new(highlighter, ScopeStack::new()),
+            scopes: ScopeStack::new(),
+        }
+    }
+
+    fn tokens(
+        &mut self,
+        line: &str,
+        syntaxes: &SyntaxSet,
+        highlighter: &Highlighter<'_>,
+        limit: usize,
+    ) -> Option<Vec<Token>> {
+        static LITERAL_SCOPES: OnceLock<[Scope; 3]> = OnceLock::new();
+        let [comment, string, character] = LITERAL_SCOPES.get_or_init(|| {
+            ["comment", "string", "constant.character"]
+                .map(|scope| Scope::new(scope).expect("fixed literal scopes"))
+        });
+        let operations = self.parser.parse_line(line, syntaxes).ok()?;
+        let mut styles =
+            RangedHighlightIterator::new(&mut self.highlight, &operations, line, highlighter);
+        let mut tokens = Vec::<Token>::new();
+        for (range, operation) in ScopeRangeIterator::new(&operations, line) {
+            self.scopes.apply(operation).ok()?;
+            if range.is_empty() {
+                continue;
+            }
+            let (style, _, styled) = styles.next()?;
+            debug_assert_eq!(range, styled);
+            if tokens.len() > limit {
+                continue;
+            }
+            let color = [style.foreground.r, style.foreground.g, style.foreground.b];
+            let scopes = self.scopes.as_slice();
+            let is_comment = scopes.iter().any(|scope| comment.is_prefix_of(*scope));
+            let italics = is_comment && style.font_style.contains(FontStyle::ITALIC);
+            let literal_or_comment = is_comment
+                || scopes
+                    .iter()
+                    .any(|scope| string.is_prefix_of(*scope) || character.is_prefix_of(*scope));
+            if let Some(last) = tokens.last_mut().filter(|token| {
+                token.color == color
+                    && token.literal_or_comment == literal_or_comment
+                    && token.italics == italics
+            }) {
+                last.end = range.end as u32;
+            } else {
+                tokens.push(Token {
+                    end: range.end as u32,
+                    color,
+                    literal_or_comment,
+                    italics,
+                });
+            }
+        }
+        // Flush scope changes at the end of the line even if no text follows them.
+        let _ = styles.next();
+        if tokens.len() > limit {
+            tokens.clear();
+        }
+        Some(tokens)
+    }
 }
 
 pub fn is_file_line(line: &PatchLine) -> bool {
@@ -99,9 +167,10 @@ pub fn prepare(path: &str, lines: &[PatchLine], cancelled: impl Fn() -> bool) ->
         .to_ascii_lowercase();
     let ext = name.rsplit_once('.').map_or(name.as_str(), |(_, ext)| ext);
     let syntax = syntax_for_path(syntaxes, &name, ext, lines);
+    let highlighter = Highlighter::new(theme());
     let (mut old, mut new) = (
-        HighlightLines::new(syntax, theme()),
-        HighlightLines::new(syntax, theme()),
+        LineSyntax::new(syntax, &highlighter),
+        LineSyntax::new(syntax, &highlighter),
     );
     let mut presentation = Presentation::default();
     let (mut used, mut enabled, mut previous_old, mut previous_new) = (0, true, None, None);
@@ -124,45 +193,26 @@ pub fn prepare(path: &str, lines: &[PatchLine], cancelled: impl Fn() -> bool) ->
             .old
             .is_some_and(|n| previous_old.is_some_and(|p| n != p + 1))
         {
-            old = HighlightLines::new(syntax, theme());
+            old = LineSyntax::new(syntax, &highlighter);
         }
         if line
             .new
             .is_some_and(|n| previous_new.is_some_and(|p| n != p + 1))
         {
-            new = HighlightLines::new(syntax, theme());
+            new = LineSyntax::new(syntax, &highlighter);
         }
         if began.elapsed() > Duration::from_secs(2) || used >= MAX_TOKENS {
             enabled = false;
         }
         let mut tokens = Vec::new();
         if enabled {
-            let mut highlight = |h: &mut HighlightLines<'_>| {
-                h.highlight_line(&line.text, syntaxes)
-                    .ok()
-                    .map(|parts| {
-                        let (mut end, mut tokens) = (0, Vec::<Token>::new());
-                        let limit = 256.min(MAX_TOKENS.saturating_sub(used));
-                        for (style, text) in parts {
-                            end += text.len();
-                            let color =
-                                [style.foreground.r, style.foreground.g, style.foreground.b];
-                            if let Some(last) = tokens.last_mut().filter(|t| t.color == color) {
-                                last.end = end as u32;
-                            } else if tokens.len() < limit {
-                                tokens.push(Token {
-                                    end: end as u32,
-                                    color,
-                                });
-                            } else {
-                                tokens.clear();
-                                break;
-                            }
-                        }
-                        used += tokens.len();
-                        tokens
-                    })
-                    .unwrap_or_default()
+            let mut highlight = |state: &mut LineSyntax| {
+                let limit = 256.min(MAX_TOKENS.saturating_sub(used));
+                let tokens = state
+                    .tokens(&line.text, syntaxes, &highlighter, limit)
+                    .unwrap_or_default();
+                used += tokens.len();
+                tokens
             };
             if line.old.is_some() {
                 let old_tokens = highlight(&mut old);
@@ -245,6 +295,16 @@ fn gcd(mut a: usize, mut b: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TEXT: [u8; 3] = [205, 214, 244];
+    const KEY: [u8; 3] = [137, 180, 250];
+    const STRING: [u8; 3] = [166, 227, 161];
+    const NUMBER: [u8; 3] = [250, 179, 135];
+    const KEYWORD: [u8; 3] = [203, 166, 247];
+    const VARIABLE: [u8; 3] = TEXT;
+    const COMMENT: [u8; 3] = [147, 153, 178];
+    const DOCUMENTATION: [u8; 3] = [166, 173, 200];
+
     fn line(kind: PatchKind, old: Option<u64>, new: Option<u64>, text: &str) -> PatchLine {
         PatchLine {
             kind,
@@ -278,7 +338,7 @@ mod tests {
         assert_eq!(at(new, text, "name"), KEY);
         assert_eq!(at(new, text, "sample"), STRING);
         assert_eq!(at(new, text, "42"), NUMBER);
-        assert_eq!(at(new, text, "true"), KEYWORD);
+        assert_eq!(at(new, text, "true"), NUMBER);
         assert_eq!(p.indent_width, 2);
     }
     #[test]
@@ -350,6 +410,114 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_comments_use_the_same_muted_theme_color_across_grammars() {
+        for (path, text, marker) in [
+            ("example.py", "# 留下说明", "#"),
+            ("example.sh", "# 留下说明", "#"),
+            ("example.ps1", "# 留下说明", "#"),
+            ("example.rb", "# 留下说明", "#"),
+            ("example.rs", "// 留下说明", "//"),
+            ("example.ts", "// 留下说明", "//"),
+            ("example.js", "// 留下说明", "//"),
+            ("example.cpp", "// 留下说明", "//"),
+            ("example.java", "// 留下说明", "//"),
+            ("example.go", "// 留下说明", "//"),
+            ("example.css", "/* 留下说明 */", "/*"),
+            ("example.html", "<!-- 留下说明 -->", "<!--"),
+            ("example.sql", "-- 留下说明", "--"),
+            ("example.yaml", "# 留下说明", "#"),
+            ("example.toml", "# 留下说明", "#"),
+            ("example.ini", "; 留下说明", ";"),
+        ] {
+            let lines = [line(PatchKind::Context, None, Some(1), text)];
+            let p = prepare(path, &lines, || false);
+            assert_eq!(at(&p.rows[0], text, marker), COMMENT, "{path}: {marker}");
+            assert_eq!(at(&p.rows[0], text, "说明"), COMMENT, "{path}: {text}");
+            assert!(
+                p.rows[0]
+                    .tokens
+                    .iter()
+                    .all(|token| token.literal_or_comment && token.italics),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn documentation_comments_and_strings_use_distinct_theme_colors() {
+        let python = [
+            "# Python 注释",
+            "\"\"\"Python 文档字符串",
+            "第二行\"\"\"",
+            "value = 'a # inside a string'  # 行尾注释",
+        ];
+        let rust = [
+            "// Rust 注释",
+            "/* 块注释",
+            "第二行 */",
+            "/// 文档注释",
+            "fn main() {",
+        ];
+        let typescript = ["// 普通注释", "/** 文档注释 */", "const label = 'text';"];
+        for (path, texts, expected) in [
+            (
+                "example.py",
+                python.as_slice(),
+                &[
+                    (0, "#", COMMENT),
+                    (1, "\"\"\"", COMMENT),
+                    (1, "文档", DOCUMENTATION),
+                    (2, "\"\"\"", COMMENT),
+                    (3, "# inside", STRING),
+                    (3, "# 行尾", COMMENT),
+                ][..],
+            ),
+            (
+                "example.rs",
+                rust.as_slice(),
+                &[
+                    (1, "/*", COMMENT),
+                    (2, "*/", COMMENT),
+                    (3, "///", COMMENT),
+                    (3, "文档", DOCUMENTATION),
+                    (4, "{", COMMENT),
+                ][..],
+            ),
+            (
+                "example.ts",
+                typescript.as_slice(),
+                &[
+                    (0, "//", COMMENT),
+                    (1, "文档", DOCUMENTATION),
+                    (2, "text", STRING),
+                ][..],
+            ),
+        ] {
+            let lines = texts
+                .iter()
+                .enumerate()
+                .map(|(idx, text)| line(PatchKind::Context, None, Some(idx as u64 + 1), text))
+                .collect::<Vec<_>>();
+            let p = prepare(path, &lines, || false);
+            for &(row, text, color) in expected {
+                assert_eq!(
+                    at(&p.rows[row], texts[row], text),
+                    color,
+                    "{path}: {text:?}"
+                );
+                let offset = texts[row].find(text).unwrap() as u32;
+                let token = p.rows[row]
+                    .tokens
+                    .iter()
+                    .find(|token| token.end > offset)
+                    .unwrap();
+                // Rust's opening brace uses the same gray as a comment in Mocha.
+                assert_eq!(token.literal_or_comment, text != "{", "{path}: {text:?}");
+            }
+        }
+    }
+
+    #[test]
     fn powershell_distinguishes_keywords_variables_types_commands_strings_and_comments() {
         let texts = [
             "# 注释只作为文字显示，不运行脚本",
@@ -379,7 +547,7 @@ mod tests {
                 (1, "List", VARIABLE),
                 (2, "if", KEYWORD),
                 (2, "USERPROFILE", VARIABLE),
-                (3, "Write-Host", [220, 220, 170]),
+                (3, "Write-Host", KEY),
                 (3, "Hello", STRING),
                 (3, "Item", VARIABLE),
                 (3, "42", NUMBER),

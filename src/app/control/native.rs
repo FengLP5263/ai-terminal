@@ -438,7 +438,12 @@ impl App {
                 Ok(json!({ "path":path,"loading":loading } ))
             }
             Action::FileClose => {
-                self.close_project_document(ctx, false);
+                if !self.close_project_document(ctx, false) {
+                    return Err(ApiError::new(
+                        "unsaved_file",
+                        "Save or discard the file edit before closing the tab",
+                    ));
+                }
                 Ok(json!({ "closed":true } ))
             }
             Action::FileShow {
@@ -747,6 +752,12 @@ impl App {
                 Ok(self.control_session(i))
             }
             Action::Quit { force } => {
+                if self.project_view.has_unsaved_edits() {
+                    return Err(ApiError::new(
+                        "unsaved_file",
+                        "Save or discard the open file edit before quitting",
+                    ));
+                }
                 if !force && self.sessions.iter().any(|s| s.backend.is_some()) {
                     return Err(ApiError::new(
                         "session_running",

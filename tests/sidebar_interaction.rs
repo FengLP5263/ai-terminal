@@ -282,8 +282,8 @@ impl Harness {
             );
         });
         self.output = Some(output);
-        if !collapsed {
-            self.width = actions.width;
+        if let Some(width) = actions.resize_width {
+            self.width = width;
         }
         actions
     }
@@ -491,6 +491,150 @@ fn sidebar_scrollbar_stays_thin_and_clear_of_rows_during_hover_wheel_and_drag() 
 }
 
 #[test]
+fn sidebar_divider_uses_panel_strokes_and_drags_between_both_layouts() {
+    let mut h = Harness::new();
+    for collapsed in [false, true] {
+        for _ in 0..3 {
+            h.frame(vec![Event::PointerGone], collapsed);
+        }
+        let edge = h
+            .ctx
+            .read_response(egui::Id::new("sidebar-resize"))
+            .unwrap()
+            .rect;
+        let divider = |h: &Harness, stroke: egui::Stroke| {
+            h.output.as_ref().unwrap().shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::LineSegment { points, stroke: painted }
+                    if *painted == stroke
+                        && points[0].x == points[1].x
+                        && (points[0].x - edge.left()).abs() <= stroke.width
+                        && points[1].y - points[0].y > h.height - 2.0)
+            })
+        };
+        let style = h.ctx.style_of(egui::Theme::Dark);
+        assert!(divider(&h, style.visuals.widgets.noninteractive.bg_stroke));
+        h.frame(vec![Event::PointerMoved(edge.center())], collapsed);
+        assert!(divider(&h, style.visuals.widgets.hovered.fg_stroke));
+        assert_eq!(
+            h.output.as_ref().unwrap().platform_output.cursor_icon,
+            egui::CursorIcon::ResizeHorizontal
+        );
+        h.frame(Harness::pointer(edge.center(), true), collapsed);
+        assert!(divider(&h, style.visuals.widgets.active.fg_stroke));
+
+        let target = egui::pos2(if collapsed { 303.0 } else { 3.0 }, edge.center().y);
+        h.frame(vec![Event::PointerMoved(target)], collapsed);
+        h.frame(vec![], collapsed);
+        let preview = h.frame(vec![], collapsed);
+        assert_eq!(preview.width < 100.0, !collapsed);
+        assert!(!preview.toggle && preview.resize_width.is_none());
+
+        // Crossing the snap point twice in the same drag keeps the grip captured.
+        h.frame(vec![Event::PointerMoved(edge.center())], collapsed);
+        h.frame(vec![], collapsed);
+        let preview = h.frame(vec![], collapsed);
+        assert_eq!(preview.width < 100.0, collapsed);
+        assert!(!preview.toggle && preview.resize_width.is_none());
+        let updated = h.frame(Harness::pointer(target, false), collapsed);
+        assert!(updated.toggle);
+        assert_eq!(updated.resize_width, collapsed.then_some(300.0));
+        assert_eq!(h.width, if collapsed { 300.0 } else { 238.0 });
+    }
+}
+
+#[test]
+fn sidebar_never_settles_at_an_intermediate_rail_width() {
+    let mut h = Harness::new();
+    let expanded = h.frame(vec![], false).width;
+    let grab = egui::pos2(expanded + 3.0, 350.0);
+    h.frame(Harness::pointer(grab, true), false);
+    let middle = h.frame(vec![Event::PointerMoved(egui::pos2(153.0, grab.y))], false);
+    assert_eq!(
+        middle.width,
+        ai_terminal::model::UiSettings::MIN_SIDEBAR_WIDTH
+    );
+    assert!(!middle.toggle && middle.resize_width.is_none());
+
+    // Holding the divider in the gap still settles on a full-width rail.
+    let snap = egui::pos2(123.0, grab.y);
+    let start = h.frame(vec![Event::PointerMoved(snap)], false).width;
+    let easing = h.frame(vec![], false).width;
+    assert!(easing < start && easing > 60.0);
+    let rail = h.frame(vec![], false);
+    assert_eq!(rail.width, 60.0);
+    assert!(!rail.toggle && rail.resize_width.is_none());
+    let release = h.frame(Harness::pointer(snap, false), false);
+    assert!(release.toggle && release.resize_width.is_none());
+    assert_eq!(release.width, 60.0);
+    assert_eq!(h.frame(vec![], true).width, 60.0);
+    assert_eq!(h.width, expanded);
+
+    let button = h
+        .ctx
+        .read_response(egui::Id::new("sidebar-toggle"))
+        .unwrap();
+    assert!(h.click(button.rect.center(), true).toggle);
+    let start = h.frame(vec![], false).width;
+    let easing = h.frame(vec![], false).width;
+    assert!(start < easing && easing < expanded);
+    assert_eq!(h.frame(vec![], false).width, expanded);
+}
+
+#[test]
+fn sidebar_toolbar_glyphs_match_in_both_orientations() {
+    for zoom in [0.88, 1.14] {
+        let mut h = Harness::new();
+        h.ctx.set_zoom_factor(zoom);
+        let [horizontal, vertical] = [false, true].map(|collapsed| {
+            for _ in 0..3 {
+                h.frame(vec![], collapsed);
+            }
+            let widths =
+                [
+                    "settings-button",
+                    "session-search",
+                    ai_terminal::chrome::NEW_TERMINAL_ID,
+                    "sidebar-toggle",
+                ]
+                .map(|id| {
+                    let button = h.ctx.read_response(egui::Id::new(id)).unwrap().rect;
+                    let area = Rect::from_center_size(button.center(), egui::Vec2::splat(26.0));
+                    let ink = h.output.as_ref().unwrap().shapes.iter().fold(
+                        Rect::NOTHING,
+                        |ink, shape| {
+                            let bounds = shape.shape.visual_bounding_rect();
+                            if bounds.is_positive() && area.contains_rect(bounds) {
+                                ink.union(bounds)
+                            } else {
+                                ink
+                            }
+                        },
+                    );
+                    assert!(
+                        ink.width() >= 10.0,
+                        "zoom {zoom}, rail {collapsed}, {id}: {ink:?} within {area:?}"
+                    );
+                    ink.size()
+                });
+            let min = widths
+                .into_iter()
+                .map(|size| size.x)
+                .fold(f32::INFINITY, f32::min);
+            let max = widths.into_iter().map(|size| size.x).fold(0.0, f32::max);
+            assert!(max <= min * 1.16, "zoom {zoom}: {widths:?}");
+            widths
+        });
+        let pixel = 1.0 / h.ctx.pixels_per_point();
+        for (wide, tall) in horizontal.into_iter().zip(vertical) {
+            assert!(
+                (wide - tall).abs().max_elem() <= pixel,
+                "zoom {zoom}: {wide:?} vs {tall:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn sidebar_resize_uses_the_divider_outside_the_scrollbar_and_preserves_limits() {
     let mut h = Harness::new();
     h.extra = (0..30).map(|i| format!("session-{i}")).collect();
@@ -546,7 +690,9 @@ fn collapsed_rail_keeps_clickable_agent_rows_and_expands_again() {
     h.frame(vec![], false);
     h.frame(vec![], false);
     assert!(h.row("a").width() > 180.0);
-    h.frame(vec![], true);
+    for _ in 0..3 {
+        h.frame(vec![], true);
+    }
     let collapsed = h.frame(vec![], true);
     assert!(
         h.row("a").width() < 55.0,
@@ -560,8 +706,9 @@ fn collapsed_rail_keeps_clickable_agent_rows_and_expands_again() {
         (b.width() - b.height()).abs() < 0.01,
         "collapsed session must be square: {b:?}"
     );
-    h.frame(vec![], false);
-    h.frame(vec![], false);
+    for _ in 0..4 {
+        h.frame(vec![], false);
+    }
     assert!(h.row("a").width() > 180.0);
 }
 
@@ -603,7 +750,24 @@ fn collapsed_toolbar_matches_session_tiles_and_keeps_a_compact_pitch() {
             "sidebar-toggle",
         ]
         .map(|id| h.ctx.read_response(egui::Id::new(id)).unwrap().rect);
+        let output = h.output.as_ref().unwrap();
+        let disc = |rect: Rect| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Circle(circle)
+                    if circle.fill == egui::Color32::from_gray(29)
+                        && rect.contains(circle.center) =>
+                {
+                    Some(circle.radius)
+                }
+                _ => None,
+            })
+        };
+        let avatar_radius = disc(session).expect("session avatar disc");
         for rect in controls {
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(tile) if tile.rect == rect)
+            }));
+            assert!((disc(rect).expect("tool disc") - avatar_radius).abs() < 0.01);
             assert_eq!(rect.size(), session.size());
             assert!(
                 (rect.center().x - session.center().x).abs() <= tolerance,

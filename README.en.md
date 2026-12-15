@@ -46,7 +46,7 @@ Enable the floating bar to see session avatars and status above other windows. C
 | **Switch sessions quickly** | Click the sidebar search icon or press Ctrl + Shift + K. Search names, projects, groups and Agents; filter working, unread or attention-needed sessions. Select with arrows and switch with Enter. |
 | **Your workspace** | Drag to reorder, rename or color sessions, collapse the sidebar, and scale the entire interface with Ctrl + mouse wheel. |
 | **Familiar terminal behavior** | Use Chinese text, ANSI colors, and system color emoji; pass clipboard images to Codex, Claude Code or Qoder CN CLI for the CLI to handle. |
-| **Project files** | Browse the project tree and view files read-only with syntax colors, line numbers and emoji. Files / Git share the right panel and standard icons. See [project files](docs/files.en.md). |
+| **Project files** | Browse the project tree, preview files with syntax colors, line numbers and emoji, and edit project text files. Files / Git share the right panel and standard icons. See [project files](docs/files.en.md). |
 | **Git workspace** | See the current branch and line additions/deletions in the header, with changed files and current-branch history in a collapsible right panel that follows the terminal directory. See [Git panel](docs/git.en.md). |
 | **Locate long output** | Drag the terminal history scrollbar or click its track to revisit earlier output, with up to 5,000 history lines. |
 | **Read-only file diffs** | Click a working or committed file to inspect its complete body, syntax colors and red/green change backgrounds. |
@@ -77,7 +77,7 @@ Click the folder button in the terminal header to browse the current project in 
 
 Click the magnifying glass at the top of the Files tab to search for files and folders by name or path. Search builds its index in the background and reuses it as you type.
 
-Click a file to read its full content in the center with line numbers, syntax colors, indentation guides and color emoji. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Close the last tab to return to the terminal. See [project files](docs/files.en.md) for encoding support and read limits.
+Open a supported text file to edit its source in the current tab with line numbers, syntax colors, indentation guides and color emoji. A dot marks unsaved changes. Press Ctrl+S to save. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Close the last tab to return to the terminal. See [project files](docs/files.en.md) for encoding support and read limits.
 
 Zoom images and switch Markdown between rendered content and source. Text above 2 MiB remains readable through pages. Word and similar Office documents are not previewed, and remote images are not downloaded automatically.
 
@@ -88,6 +88,8 @@ Switch Markdown between rendered content and source, with syntax-colored code bl
 ![Rendered Markdown, tables, code colors and local images](assets/readme/markdown-preview.en.png)
 
 Fit images to the window, view actual size or zoom; a checkerboard shows transparent areas.
+
+Press Esc to exit the preview.
 
 [View the image preview screenshot](assets/readme/image-preview.en.png)
 
@@ -109,7 +111,7 @@ Click a file in Changes to see its net changes against HEAD, combining staged an
 
 ![AI Terminal read-only file diff with syntax highlighting, full line numbers and change backgrounds](assets/readme/git-diff.en.png)
 
-File views are read-only, without editing. See [Git panel](docs/git.en.md) for encoding, binary, size and linked-file boundaries.
+Git diff views are read-only. See [Git panel](docs/git.en.md) for encoding, binary, size and linked-file boundaries.
 
 ## Settings and floating bar
 
@@ -196,7 +198,7 @@ The app restores the session list and interface settings, not running processes 
 
 Use the mouse wheel for history. When a full-screen app takes over the wheel, use <kbd>Shift</kbd> + wheel for local history. When Codex, Claude Code, Qoder / Qoder CN, Kimi Code, ZCode or TRAE CLI is recognized, <kbd>Ctrl</kbd> + <kbd>V</kbd> or <kbd>Shift</kbd> + <kbd>Insert</kbd> passes a clipboard image to the CLI.
 
-Starting with 0.22.0, enable previews in Settings → Terminal → Pasted image previews (off by default). For recognizable CLI composers, thumbnails follow the native image placeholder order and disappear when the corresponding attachments are removed. Previews have no fixed attachment-count cap, and later pastes never evict confirmed earlier previews. Scroll horizontally to see the rest of the strip. The strip uses small textures and uploads enlarged detail on demand; memory pressure favors reduced resolution for new previews rather than evicting old ones. Native CLI attachment limits are unchanged. In addition to bitmap screenshots, copy PNG, JPEG and other image files in Explorer and paste them: previews follow native attachments or the exact file paths retained in the composer, and disappear when these are removed. The CLI handles attachment editing. Composer adapters cover Codex, Claude Code, both Qoder editions, Kimi, ZCode and TRAE; display depends on actual native attachment or file-path acceptance and recognizable layout. [See a 14-attachment example](assets/readme/pasted-image-strip.png).
+Starting with 0.22.0, enable previews in Settings → Terminal → Pasted image previews (off by default). For recognizable CLI composers, thumbnails follow the native image placeholder order and disappear when the corresponding attachments are removed. Click a thumbnail for a detailed preview and press Esc to close it. Previews have no fixed attachment-count cap, and later pastes never evict confirmed earlier previews. Scroll horizontally to see the rest of the strip. The strip uses small textures and uploads enlarged detail on demand; memory pressure favors reduced resolution for new previews rather than evicting old ones. Native CLI attachment limits are unchanged. In addition to bitmap screenshots, copy PNG, JPEG and other image files in Explorer and paste them: previews follow native attachments or the exact file paths retained in the composer, and disappear when these are removed. The CLI handles attachment editing. Composer adapters cover Codex, Claude Code, both Qoder editions, Kimi, ZCode and TRAE; display depends on actual native attachment or file-path acceptance and recognizable layout. [See a 14-attachment example](assets/readme/pasted-image-strip.png).
 
 ### Does the first run create a desktop shortcut?
 

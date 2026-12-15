@@ -5,12 +5,14 @@
   "repository": "https://codeberg.org/CosmicHarper/two-face",
   "syntax_origin": "bat 0.26.1 curated syntax set, Oniguruma variant",
   "extraction": "cargo run --offline --locked --example git_syntax_probe -- --export-notices assets/syntaxes/LICENSES.json",
-  "description": "Decoded, unmodified license text from the pinned crate acknowledgement::listing().for_syntaxes(). No themes are used.",
+  "theme_origin": "Catppuccin Mocha from the pinned two-face theme bundle, with the Mocha Subtext 0 color for documentation comments",
+  "theme_repository": "https://github.com/catppuccin/bat",
+  "description": "Decoded, unmodified license text from the pinned crate acknowledgement listing for its syntaxes and the Catppuccin theme.",
   "files": [
     {
       "name": "LICENSES.json",
-      "sha256": "a11c333f91c344e29f8017b1fc9ca2e7372ed80eb844adbd800e68ace25c65a7",
-      "bytes": 189971
+      "sha256": "a612910a9e2291355c4f92b689117f64a0854b15d8de1bc975ce58fc2e5fe32d",
+      "bytes": 191149
     }
   ]
 }

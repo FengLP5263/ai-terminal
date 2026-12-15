@@ -7,38 +7,148 @@ pub const SMALL_SIZE: f32 = 12.0;
 pub const FIELD_HEIGHT: f32 = chrome::CONTROL;
 pub const GAP: f32 = 6.0;
 const ACTION_WIDTH: f32 = 88.0;
+const HEADER_HEIGHT: f32 = 40.0;
+const BODY_MARGIN: egui::Margin = egui::Margin::symmetric(16, 8);
+const WINDOW_FILL: egui::Color32 = egui::Color32::from_gray(24);
+const HEADER_FILL: egui::Color32 = egui::Color32::from_gray(43);
+const WINDOW_BORDER: egui::Color32 = egui::Color32::from_gray(52);
 
 pub fn content_width(ctx: &egui::Context) -> f32 {
     (ctx.content_rect().width() - 68.0).clamp(200.0, 360.0)
 }
 
-#[doc(hidden)]
-pub fn window<'a>(
-    ctx: &egui::Context,
-    id: egui::Id,
-    title: &str,
-    open: &'a mut bool,
-    content_width: f32,
-) -> egui::Window<'a> {
-    let frame = egui::Frame::window(&ctx.style_of(egui::Theme::Dark))
-        .inner_margin(egui::Margin::symmetric(16, 8))
+pub fn popup_frame(style: &egui::Style) -> egui::Frame {
+    egui::Frame::popup(style)
         .corner_radius(chrome::PANEL_RADIUS)
-        .fill(egui::Color32::from_gray(24))
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(52)));
-    let width = content_width + frame.total_margin().sum().x;
-    egui::Window::new(egui::RichText::new(title).size(TITLE_SIZE).strong())
-        .id(id)
-        .open(open)
-        .collapsible(false)
-        .resizable(false)
-        .frame(frame)
-        .auto_sized()
-        .default_width(width)
-        .min_width(width)
-        .max_width(width)
-        .max_height((ctx.content_rect().height() - 32.0).max(80.0))
-        .vscroll(true)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .fill(WINDOW_FILL)
+        .stroke(egui::Stroke::new(1.0, WINDOW_BORDER))
+}
+
+pub(crate) fn preview_canvas_size(ctx: &egui::Context) -> egui::Vec2 {
+    (ctx.content_rect().size()
+        - egui::Vec2::splat(66.0)
+        - BODY_MARGIN.sum()
+        - egui::vec2(0.0, HEADER_HEIGHT))
+    .max(egui::Vec2::splat(1.0))
+}
+
+#[must_use]
+pub struct Window<'a> {
+    id: egui::Id,
+    title: &'a str,
+    open: &'a mut bool,
+    width: f32,
+    modal: bool,
+}
+
+pub fn window<'a>(id: egui::Id, title: &'a str, open: &'a mut bool, width: f32) -> Window<'a> {
+    Window {
+        id,
+        title,
+        open,
+        width,
+        modal: false,
+    }
+}
+
+impl Window<'_> {
+    pub fn modal(mut self) -> Self {
+        self.modal = true;
+        self
+    }
+
+    pub fn show<R>(
+        self,
+        ctx: &egui::Context,
+        content: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> Option<egui::InnerResponse<Option<R>>> {
+        let Self {
+            id,
+            title,
+            open,
+            width,
+            modal,
+        } = self;
+        let inner_width = width + BODY_MARGIN.sum().x;
+        let outer_width = inner_width + 2.0;
+        let order = if modal {
+            egui::Order::Foreground
+        } else {
+            egui::Order::Middle
+        };
+        if modal {
+            ctx.memory_mut(|memory| memory.set_modal_layer(egui::LayerId::new(order, id)));
+        }
+        let mut closed = false;
+        let result = egui::Window::new(title)
+            .id(id)
+            .order(order)
+            .open(open)
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .frame(popup_frame(&ctx.global_style()).inner_margin(0))
+            .auto_sized()
+            .default_width(outer_width)
+            .min_width(outer_width)
+            .max_width(outer_width)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                closed = header(ui, id, title, inner_width);
+                let max_body = (ctx.content_rect().height() - HEADER_HEIGHT - 34.0).max(40.0);
+                egui::ScrollArea::vertical()
+                    .max_height(max_body)
+                    .content_margin(BODY_MARGIN)
+                    .show(ui, |ui| {
+                        body(ui);
+                        ui.set_width(width);
+                        content(ui)
+                    })
+                    .inner
+            });
+        *open &= !closed;
+        result
+    }
+}
+
+fn header(ui: &mut egui::Ui, id: egui::Id, title: &str, width: f32) -> bool {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, HEADER_HEIGHT), egui::Sense::hover());
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius {
+            nw: chrome::PANEL_RADIUS,
+            ne: chrome::PANEL_RADIUS,
+            ..Default::default()
+        },
+        HEADER_FILL,
+    );
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        egui::Stroke::new(1.0, WINDOW_BORDER),
+    );
+    let mut title_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(42.0, 0.0)))
+            .layout(egui::Layout::centered_and_justified(
+                egui::Direction::TopDown,
+            )),
+    );
+    title_ui.add(egui::Label::new(egui::RichText::new(title).size(TITLE_SIZE).strong()).truncate());
+    let close = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 24.0, rect.center().y),
+        egui::Vec2::splat(28.0),
+    );
+    let label = i18n::tr(ui.ctx(), "关闭", "Close");
+    chrome::icon_at(
+        ui,
+        close,
+        id.with("close"),
+        chrome::ActionIcon::Close,
+        label,
+    )
+    .clicked()
 }
 
 /// Scope the workbench form style to a dialog, keeping terminal typography intact.
@@ -72,6 +182,29 @@ pub fn body(ui: &mut egui::Ui) {
     }
 }
 
+pub fn actions<T: Copy, const N: usize>(ui: &mut egui::Ui, choices: [(&str, T); N]) -> Option<T> {
+    let width = ui.available_width();
+    let columns = ((width + GAP) / (ACTION_WIDTH + GAP)).floor().max(1.0) as usize;
+    let mut selected = None;
+    for row in choices.chunks(columns) {
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, FIELD_HEIGHT),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                for &(label, choice) in row {
+                    if ui
+                        .add_sized([ACTION_WIDTH, FIELD_HEIGHT], egui::Button::new(label))
+                        .clicked()
+                    {
+                        selected = Some(choice);
+                    }
+                }
+            },
+        );
+    }
+    selected
+}
+
 /// The same native form surface and trailing actions for session/exit confirmations.
 pub fn confirm(
     ctx: &egui::Context,
@@ -83,31 +216,12 @@ pub fn confirm(
     let width = content_width(ctx);
     let mut open = true;
     let mut result = None;
-    window(ctx, egui::Id::new(id), title, &mut open, width).show(ctx, |ui| {
-        body(ui);
-        ui.set_width(width);
+    window(egui::Id::new(id), title, &mut open, width).show(ctx, |ui| {
         ui.label(message);
         ui.add_space(GAP);
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, FIELD_HEIGHT),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                if ui
-                    .add_sized([ACTION_WIDTH, FIELD_HEIGHT], egui::Button::new(action))
-                    .clicked()
-                {
-                    result = Some(true);
-                }
-                if ui
-                    .add_sized(
-                        [ACTION_WIDTH, FIELD_HEIGHT],
-                        egui::Button::new(i18n::tr(ctx, "取消", "Cancel")),
-                    )
-                    .clicked()
-                {
-                    result = Some(false);
-                }
-            },
+        result = actions(
+            ui,
+            [(action, true), (i18n::tr(ctx, "取消", "Cancel"), false)],
         );
     });
     if !open {
@@ -138,16 +252,7 @@ pub fn name_input(
 ) -> bool {
     let width = content_width(ctx);
     let mut done = false;
-    window(
-        ctx,
-        egui::Id::new(format!("{id}-window")),
-        title,
-        open,
-        width,
-    )
-    .show(ctx, |ui| {
-        body(ui);
-        ui.set_width(width);
+    window(egui::Id::new(format!("{id}-window")), title, open, width).show(ctx, |ui| {
         ui.label(label);
         let input =
             ui_text::edit_sized(ui, text, egui::Id::new(format!("{id}-input")), width).response;

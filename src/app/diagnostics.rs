@@ -335,10 +335,8 @@ impl App {
             save_error: self.save_error.is_some(),
         };
         let width = (ctx.content_rect().width() - 68.0).clamp(200.0, 440.0);
-        dialogs::window(ctx, egui::Id::new("runtime-diagnostics"), tr(ctx, "运行诊断", "Runtime diagnostics"), &mut self.diagnostics.open, width)
+        dialogs::window(egui::Id::new("runtime-diagnostics"), tr(ctx, "运行诊断", "Runtime diagnostics"), &mut self.diagnostics.open, width)
             .show(ctx, |ui| {
-                dialogs::body(ui);
-                ui.set_width(width);
                 ui.label(format!("AI Terminal {} · {}", report.version, report.renderer));
                 ui.label(tr(ctx, "仅统计管理器，不含 Agent 子进程", "Manager only, excluding Agent child processes"));
                 ui.separator();
@@ -357,7 +355,7 @@ impl App {
                         if let Some(remaining) = feedback.expires.checked_duration_since(Instant::now())
                             && !remaining.is_zero() {
                             let (text, color) = if feedback.success {
-                                (tr(ctx, "✓ 已复制到剪贴板", "✓ Copied to clipboard"), chrome::COMPLETED)
+                                (tr(ctx, "已复制到剪贴板", "Copied to clipboard"), chrome::COMPLETED)
                             } else {
                                 (tr(ctx, "复制失败，请重试", "Copy failed, try again"), chrome::FAILED)
                             };

@@ -77,15 +77,12 @@ impl Search {
         let mut open = self.open;
         let mut choice = None;
         dialogs::window(
-            ctx,
             egui::Id::new("quick-session-search"),
             locale.text("快速切换会话", "Switch session"),
             &mut open,
             width,
         )
         .show(ctx, |ui| {
-            dialogs::body(ui);
-            ui.set_width(width);
             // Let IME consume candidate keys/Enter when a composition is in
             // progress. Otherwise reserve navigation before TextEdit sees it.
             let (up, down, enter, escape) = ctx.input_mut(|i| {

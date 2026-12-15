@@ -106,11 +106,26 @@ def create_text(project, cases):
         "src/示例.rs": 'fn main() {\n    println!("颜色、中文和 emoji ❤️");\n}\n',
         "src/demo.ps1": 'param([string]$Name = "预览")\n# 演示参数和字符串\nWrite-Output "Hello $Name"\n',
         "src/config.json": json.dumps(
-            {"preview": True, "count": 42, "name": "验收 🧪", "nullable": None},
+            {"preview": True, "options": {"languages": ["中文", "English"], "enabled": True},
+             "count": 42, "name": "验收 🧪", "nullable": None},
             ensure_ascii=False,
             indent=2,
         ) + "\n",
-        "src/example.py": 'def label(name: str) -> str:\n    return f"你好，{name}"\n',
+        "src/example.py": (
+            'def label(name: str) -> str:\n'
+            '    """返回用于展示的名称。"""\n'
+            '    return f"你好，{name}"\n\n'
+            '"""这里是一段说明文字。"""\n\n'
+            '# 普通行注释。\n'
+        ),
+        "src/example.ts": (
+            '// 普通行注释。\n\n'
+            '/** 返回项目的显示名称。 */\n'
+            'export function label(name: string): string {\n'
+            '    const text = "项目名称";\n'
+            '    return text + name;\n'
+            '}\n'
+        ),
         "src/example.sh": '#!/bin/sh\nprintf "preview: %s\\n" "$1"\n',
         ".env.example": "MODE=preview\n",
         ".gitignore": "/ignored/\n",

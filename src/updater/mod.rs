@@ -208,7 +208,7 @@ pub struct Updater {
     next_check: Instant,
     retry_step: usize,
     task: Option<Task>,
-    staged: Option<Staged>,
+    staged: Option<(Offer, Staged)>,
     restart_requested: bool,
     activate: bool,
     restart: SyncSender<Staged>,
@@ -244,14 +244,21 @@ impl Updater {
         self.poll_at(ctx, Instant::now(), Offer::discover)
     }
 
+    pub fn check_now(&mut self, ctx: &egui::Context) {
+        if self.task.is_none() && !self.restart_requested {
+            self.next_check = Instant::now();
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }
+    }
+
     fn schedule_retry(&mut self, now: Instant) {
         self.next_check = now + CHECK_RETRIES[self.retry_step];
         self.retry_step = (self.retry_step + 1).min(CHECK_RETRIES.len() - 1);
     }
 
     fn poll_at(&mut self, ctx: &egui::Context, now: Instant, discover: Discover) -> bool {
-        if self.staged.is_some() {
-            return self.restart_requested;
+        if self.restart_requested {
+            return true;
         }
         match self.task.as_ref() {
             Some(Task::Check(receiver)) => match receiver.try_recv() {
@@ -275,6 +282,16 @@ impl Updater {
                                 self.next_check = now + CHECK_INTERVAL;
                                 self.retry_step = 0;
                             }
+                            let offer = match &self.staged {
+                                Some((verified, _))
+                                    if offer
+                                        .as_ref()
+                                        .is_none_or(|offer| offer.version < verified.version) =>
+                                {
+                                    Some(verified.clone())
+                                }
+                                _ => offer,
+                            };
                             let changed = offer.as_ref().map(|offer| &offer.version)
                                 != self.offer.as_ref().map(|offer| &offer.version);
                             if changed {
@@ -305,14 +322,16 @@ impl Updater {
             Some(Task::Prepare(receiver, _)) => match receiver.try_recv() {
                 Ok(Ok(staged)) => {
                     self.task = None;
-                    self.staged = Some(staged);
+                    self.staged = self.offer.clone().map(|offer| (offer, staged));
                     // Downloads never grant permission to terminate a running CLI.
                     // Only the isolated explicit auto-apply probe is exempt.
                     #[cfg(feature = "update-preview")]
                     if matches!(self.source, Source::Preview { apply: true, .. }) {
                         self.restart_requested = true;
                     }
-                    return self.restart_requested;
+                    if self.restart_requested {
+                        return true;
+                    }
                 }
                 Ok(Err(error)) => {
                     self.task = None;
@@ -343,7 +362,7 @@ impl Updater {
     }
 
     pub fn start(&mut self, ctx: &egui::Context) {
-        if self.staged.is_some() || matches!(self.task, Some(Task::Prepare(..))) {
+        if self.ready() || matches!(self.task, Some(Task::Prepare(..))) {
             return;
         }
         let Some(offer) = self.offer.clone() else {
@@ -367,7 +386,10 @@ impl Updater {
     }
 
     pub fn ready(&self) -> bool {
-        self.staged.is_some()
+        self.staged
+            .as_ref()
+            .zip(self.offer.as_ref())
+            .is_some_and(|((verified, _), offer)| offer.version == verified.version)
     }
 
     pub fn request_restart(&mut self, ctx: &egui::Context) {
@@ -380,7 +402,7 @@ impl Updater {
 
     pub fn complete_shutdown(&mut self) {
         if std::mem::take(&mut self.restart_requested)
-            && let Some(staged) = self.staged.take()
+            && let Some((_, staged)) = self.staged.take()
         {
             let _ = self.restart.try_send(staged);
         }

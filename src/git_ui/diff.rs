@@ -170,7 +170,12 @@ pub(crate) fn body(
         .layout_no_wrap("0".into(), font.clone(), chrome::TEXT)
         .size()
         .x;
-    let gutter = char_width * if single_numbers { 8.0 } else { 16.0 };
+    let (number_right, gutter) = if single_numbers {
+        let last_line = patch.lines.last().and_then(|line| line.new).unwrap_or(1) as usize;
+        crate::project_ui::source_gutter(last_line, char_width)
+    } else {
+        (0.0, char_width * 16.0)
+    };
     let width = (gutter + patch.max_columns as f32 * char_width + 20.0).max(ui.available_width());
     let selection_id = ui.make_persistent_id(("source-selection", &salt));
     ui.push_id(("diff-source-body", &salt), |ui| {
@@ -222,7 +227,7 @@ pub(crate) fn body(
                             .rect_filled(rect, 0.0, color.gamma_multiply(0.13));
                     }
                     let numbers = if single_numbers {
-                        format!("{:>6}", line.new.map(|n| n.to_string()).unwrap_or_default())
+                        line.new.map(|n| n.to_string()).unwrap_or_default()
                     } else {
                         format!(
                             "{:>6} {:>6}",
@@ -232,8 +237,12 @@ pub(crate) fn body(
                     };
                     let origin = egui::pos2(rect.left(), rect.center().y - row_height * 0.5 + 2.5);
                     ui.painter().text(
-                        origin,
-                        egui::Align2::LEFT_TOP,
+                        origin + egui::vec2(number_right, 0.0),
+                        if single_numbers {
+                            egui::Align2::RIGHT_TOP
+                        } else {
+                            egui::Align2::LEFT_TOP
+                        },
                         numbers,
                         font.clone(),
                         chrome::SECONDARY,
@@ -294,30 +303,41 @@ fn line_galley(
     row: &crate::git::syntax::Row,
 ) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
+    append_styled_line(&mut job, font, &line.text, &row.tokens);
+    crate::ui_text::layout_job(ui.ctx(), job)
+}
+
+pub(crate) fn append_styled_line(
+    job: &mut egui::text::LayoutJob,
+    font: &FontId,
+    line: &str,
+    tokens: &[crate::git::syntax::Token],
+) {
     let mut start = 0;
-    let mut append = |text, color| {
+    let mut append = |text, color, italics| {
         job.append(
             text,
             0.0,
             egui::TextFormat {
                 font_id: font.clone(),
                 color,
+                italics,
                 ..Default::default()
             },
         );
     };
-    for token in &row.tokens {
-        let end = (token.end as usize).min(line.text.len());
-        if let Some(text) = line.text.get(start..end) {
+    for token in tokens {
+        let end = (token.end as usize).min(line.len());
+        if let Some(text) = line.get(start..end) {
             append(
                 text,
                 Color32::from_rgb(token.color[0], token.color[1], token.color[2]),
+                token.italics,
             );
             start = end;
         }
     }
-    if start < line.text.len() || line.text.is_empty() {
-        append(&line.text[start..], chrome::TEXT);
+    if start < line.len() || line.is_empty() {
+        append(&line[start..], chrome::TEXT, false);
     }
-    crate::ui_text::layout_job(ui.ctx(), job)
 }

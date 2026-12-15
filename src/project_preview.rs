@@ -96,6 +96,11 @@ impl View {
     pub fn controls(&self) -> (bool, Option<f32>) {
         (self.source, self.zoom)
     }
+    pub(crate) fn source_switch(ui: &mut egui::Ui, source: &mut bool) {
+        let locale = i18n::locale(ui.ctx());
+        ui.selectable_value(source, false, locale.text("预览", "Preview"));
+        ui.selectable_value(source, true, locale.text("源码", "Source"));
+    }
     pub fn media_player(
         &mut self,
         ctx: &egui::Context,
@@ -263,12 +268,14 @@ impl View {
         let paged = data.page.next.is_some() || data.page.cursor.offset > 0;
         let is_markdown = project_media::markdown_path(path);
         let preview_available = data.markdown.is_some();
+        let svg_preview = data.image.is_some()
+            && crate::project_files::edit::is_svg(path)
+            && data.page.total_bytes <= crate::project_files::edit::MAX_EDIT_BYTES as u64;
         let mut previous = false;
         let mut next = false;
         ui.horizontal_wrapped(|ui| {
-            if is_markdown && preview_available {
-                ui.selectable_value(&mut self.source, false, locale.text("预览", "Preview"));
-                ui.selectable_value(&mut self.source, true, locale.text("源码", "Source"));
+            if preview_available || svg_preview {
+                Self::source_switch(ui, &mut self.source);
                 ui.add_space(8.0);
             } else if is_markdown {
                 // The file is already being shown as source, with no alternate view.
@@ -417,11 +424,17 @@ impl View {
         });
         let available = (ui.available_size() - egui::Vec2::splat(32.0)).max(egui::vec2(1.0, 1.0));
         let original = egui::vec2(image.original[0] as f32, image.original[1] as f32);
-        let scale = self.zoom.unwrap_or_else(|| {
-            (available.x / original.x)
-                .min(available.y / original.y)
-                .min(1.0)
-        });
+        let points_per_pixel = 1.0 / ui.pixels_per_point();
+        let detail = (image.pixels.size[0] as f32 / original.x)
+            .min(image.pixels.size[1] as f32 / original.y);
+        let scale = self.zoom.map_or_else(
+            || {
+                (available.x / original.x)
+                    .min(available.y / original.y)
+                    .min(detail * points_per_pixel)
+            },
+            |zoom| zoom * points_per_pixel,
+        );
         let size = original * scale;
         egui::ScrollArea::both()
             .id_salt(("project-image", self.reading_view))

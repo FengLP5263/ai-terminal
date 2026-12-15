@@ -6,7 +6,7 @@ Claude 输入区对照（Windows）：`cargo build --offline --locked --release 
 
 简体中文 | [English](README.en.md)
 
-侧栏表情悬停核查（Windows）：`cargo build --offline --locked --release --bins --example sidebar_tooltip_probe` 后运行 `target/release/examples/sidebar_tooltip_probe.exe output/<unique-sidebar-tooltips>`。正式侧栏使用固定名称、长路径、组名和状态，在 100%／114%／200% 下分别捕获展开／收起六张及顶部提示两张 PNG 及 result.json；核对爱心、肤色／ZWJ、旗帜、键帽和路径换行。只使用自身 egui 合成悬停，不启动 PTY／Agent／模型、不读取用户配置、不注入系统输入。原生图片需目视检查，退出码需单独确认；Windows／POSIX 统一动作不变。
+侧栏表情悬停核查（Windows）：`cargo build --offline --locked --release --bins --example sidebar_tooltip_probe` 后运行 `target/release/examples/sidebar_tooltip_probe.exe output/<unique-sidebar-tooltips>`。正式侧栏使用固定名称、长路径、组名和状态，在 100%／114%／200% 下分别捕获展开／收起六张及顶部提示两张 PNG，另在 88% 下捕获展开与收起的分隔线悬停截图，并在 result.json 记录收起过程的原生宽度采样。核对爱心、肤色／ZWJ、旗帜、键帽、路径换行、工具栏图标尺寸和分隔线高亮。只使用自身 egui 合成悬停，不启动 PTY／Agent／模型、不读取用户配置、不注入系统输入。原生图片需目视检查，退出码需单独确认；Windows／POSIX 统一动作不变。
 
 统一入口：Windows `scripts/windows/project.ps1 <action>`；POSIX `sh scripts/posix/project.sh <action>`。
 从脚本位置定位仓库，不要求调用者当前目录。相对制品路径统一相对仓库根目录。
@@ -189,13 +189,13 @@ git_probe 的 JSON 样例现带 UTF-8 BOM 与正常中文；沿用现有命令�
 
 独立浮窗缩放原生核查：`cargo build --offline --locked --release --bins --example floating_scale_probe --example island_probe --example island_hint_probe`，随后运行 `target/release/examples/floating_scale_probe.exe output/<unique-independent-scale>`。生成六组主窗口／浮窗／提示的 18 张图，检查原生尺寸、提示大小、缩放后头像点击与非仓库标题栏；只使用合成元数据和自身 egui 输入，无 PTY、模型或系统输入注入。island_probe 测量动效中松开鼠标到可见主窗口首次绘制目标会话的时间，并检查最小化恢复和关闭／重开。island_probe 另向自身浮窗施加原生隐藏、最小化、取消置顶和移出屏幕的状态变化，核对在同一 HWND 上恢复位置与可见性，输出 island-recovered.png 和各场景耗时。island_hint_probe 验证长提示。命令入口和参数不变，原生动作仅支持 Windows。
 
-语法原生核查（仅 Windows）：`cargo build --offline --locked --release --example git_syntax_probe` 后运行 `target/release/examples/git_syntax_probe.exe output/<unique-syntax-probe>`，用正式只读组件生成 16 类样例、两档比例的 32 张图；不执行脚本或模型。维护语法依赖时，`cargo run --offline --locked --example git_syntax_probe -- --export-notices assets/syntaxes/LICENSES.json` 仅导出上游许可、不启动 GUI，随后更新 SOURCE.json 的版本、Cargo 校验值和文件摘要。既有 Windows／POSIX package／verify-package 自动携带／核验，参数不变。
+语法原生核查（仅 Windows）：`cargo build --offline --locked --release --example git_syntax_probe` 后运行 `target/release/examples/git_syntax_probe.exe output/<unique-syntax-probe>`，用正式只读组件生成 16 类样例、两档比例的 32 张图；不执行脚本或模型。维护语法依赖时，`cargo run --offline --locked --example git_syntax_probe -- --export-notices assets/syntaxes/LICENSES.json` 仅导出锁定语法和 Catppuccin 主题的上游许可、不启动 GUI，随后更新 SOURCE.json 的版本、Cargo 校验值和文件摘要。既有 Windows／POSIX package／verify-package 自动携带／核验，参数不变。
 
 设置原生核查（Windows）：`cargo build --offline --locked --release --example settings_probe --example floating_scale_probe`，分别运行 `target/release/examples/settings_probe.exe output/<unique-forms>` 与 `target/release/examples/floating_scale_probe.exe output/<unique-pixels>`。前者生成 10 张中英宽窄与确认框图；后者生成 18 张独立缩放图并记录根窗口同尺寸参考头像，用于像素对照。不执行用户任务、修改真实工作区或调用模型；现有 Windows／POSIX 动作参数不变。
 
 Windows 原生设置入口：`ai-terminal.exe --settings`；可组合 `--data-dir <目录>` 用于隔离预览。现有 Windows／POSIX project 动作及参数不变；POSIX 非 Windows 平台仍明确拒绝原生 GUI 动作。
 
-项目文件原生核查（Windows）：`cargo build --offline --locked --release --bins --example project_files_probe` 后运行 `target/release/examples/project_files_probe.exe output/<unique-project-files>`。使用正式文件树／共享面板／只读文档和自建样例，生成中英、多档缩放、异常文件、透明 PNG、JPEG、SVG、Markdown 表格／代码／插图、大文本下一页及文件搜索的截图；一个真实无 profile PowerShell PTY 在查看期间保持身份，探针 Job 仅回收自身进程。不读用户配置、不执行样例代码或模型。既有 Windows／POSIX 动作与参数不变，非 Windows 原生动作仍明确失败。 末尾加 `search` 可单独核查文件搜索，用键盘触发工具栏按钮展开并聚焦输入框，再搜索并截图。 项目文件标签页核查沿用 project_files_probe，可在输出路径后加 tabs 单独采集居中的压缩包提示、多个文件标签和搜索结果，其中 114% 的标签页画面会悬停「全部收起」。运行 cargo test --offline --locked --test project_files measures_file_search_latency -- --ignored --nocapture 可在隔离的 6,400 文件样例上测量首次查询和连续查询耗时。
+项目文件原生核查（Windows）：`cargo build --offline --locked --release --bins --example project_files_probe` 后运行 `target/release/examples/project_files_probe.exe output/<unique-project-files>`。使用正式文件树／共享面板／文件正文和自建样例，生成中英、多档缩放、异常文件、透明 PNG、JPEG、SVG、Markdown 表格／代码／插图、大文本下一页及文件搜索的截图；一个真实无 profile PowerShell PTY 在查看期间保持身份，探针 Job 仅回收自身进程。不读用户配置、不执行样例代码或模型。既有 Windows／POSIX 动作与参数不变，非 Windows 原生动作仍明确失败。 末尾加 `search` 可单独核查文件搜索，用键盘触发工具栏按钮展开并聚焦输入框，再搜索并截图。加 `comments` 可采集 133% 缩放下 Python、TypeScript 的注释和文档配色，以及 Markdown 源码的折叠栏占位。加 `edit` 可在 133% 缩放下核对隔离 JSON 样例的语法配色、光标行底纹与打开的标签，折叠嵌套代码块的实际显示，以及修改后关闭标签时的保存确认。加 `exit` 可采集含未保存文件时退出应用的确认弹窗。 项目文件标签页核查沿用 project_files_probe，可在输出路径后加 tabs 单独采集居中的压缩包提示、多个文件标签和搜索结果，其中 114% 的标签页画面会悬停「全部收起」。运行 cargo test --offline --locked --test project_files measures_file_search_latency -- --ignored --nocapture 可在隔离的 6,400 文件样例上测量首次查询和连续查询耗时。
 
 0.9.0 README 的 `files` 模式仅在自己的输出目录建立固定示例文件，复用正式文件树和只读正文组件；对外顶部路径固定为示例，不读取用户项目。核对两套 project-files 原生 PNG、当前文件标记、文件夹图标、语法颜色、缩进与 emoji 后原样复制并记录摘要。
 
@@ -279,7 +279,7 @@ cargo build --offline --locked --release --bins --example terminal_output_probe
 target/release/examples/terminal_output_probe.exe output/<unique-terminal-output>
 ```
 
-图片粘贴预览的原生核查（Windows）：在项目工具链下运行 cargo build --offline --locked --release --bins --example pasted_images_probe，随后运行 target/release/examples/pasted_images_probe.exe output/<unique-pasted-images>。追加参数 many 可将 14 个样例扩展至 96 个，qodercn-yolo 使用三个样例核对星号提示符与 YOLO 输入区。只用合成 PNG 文件、正式后台图片文件解码、自身 PowerShell ConPTY 模拟原生占位符与自身 egui 点击，捕获关闭、开启、放大和设置四图并核对 result.json、退出码、PTY 回收；不读取或改写剪贴板、不启动 Agent 或模型。
+图片粘贴预览的原生核查（Windows）：在项目工具链下运行 cargo build --offline --locked --release --bins --example pasted_images_probe，随后运行 target/release/examples/pasted_images_probe.exe output/<unique-pasted-images>。追加参数 many 可将 14 个样例扩展至 96 个，qodercn-yolo 使用三个样例核对星号提示符与 YOLO 输入区，detail 使用 1920×1080 的细节样例。探针按 Esc 退出放大预览。只用合成 PNG 文件、正式后台图片文件解码、自身 PowerShell ConPTY 模拟原生占位符与自身 egui 点击，捕获关闭、开启、放大和设置四图并核对 result.json、退出码、PTY 回收；不读取或改写剪贴板、不启动 Agent 或模型。
 
 ### 会话安全与长时间运行核查（Windows）
 

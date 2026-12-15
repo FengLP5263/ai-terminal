@@ -186,7 +186,7 @@ pub fn paint_emoji(
             origin + from.min.to_vec2(),
             origin + egui::vec2(to.left(), from.bottom()),
         );
-        if rect.width() <= 0.0 || !painter.clip_rect().intersects(rect) {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 || !painter.clip_rect().intersects(rect) {
             continue;
         }
         if let Some(shape) = font.emoji_shape(painter.ctx(), size, cluster, rect) {

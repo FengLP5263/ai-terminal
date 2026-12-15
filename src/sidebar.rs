@@ -13,6 +13,28 @@ use std::{
 
 mod companions;
 
+const RAIL_WIDTH: f32 = chrome::RAIL_ROW + 16.0;
+const RESIZE_GRIP: &str = "sidebar-resize";
+const RESIZE_DURATION: f64 = 0.16;
+
+#[derive(Clone, Copy)]
+struct WidthTransition {
+    from: f32,
+    to: f32,
+    started: f64,
+    rail: bool,
+}
+
+impl WidthTransition {
+    fn width(self, now: f64) -> f32 {
+        let progress = ((now - self.started) / RESIZE_DURATION).clamp(0.0, 1.0) as f32;
+        egui::lerp(
+            self.from..=self.to,
+            egui::emath::easing::cubic_out(progress),
+        )
+    }
+}
+
 pub struct Entry<'a> {
     pub id: &'a str,
     pub name: &'a str,
@@ -42,6 +64,7 @@ pub struct Actions {
     pub close: Option<String>,
     pub reorder: Option<(String, String, bool)>,
     pub width: f32,
+    pub resize_width: Option<f32>,
 }
 
 #[derive(Debug)]
@@ -285,18 +308,12 @@ impl Icons {
     }
 
     pub fn paint(&self, painter: &egui::Painter, rect: Rect, agent: Agent) {
-        let snap_square = |center: Pos2, side: f32| {
-            let ppp = painter.pixels_per_point();
-            let side = (side * ppp).round().max(1.0);
-            let min = (center * ppp - Vec2::splat(side / 2.0)).round() / ppp;
-            Rect::from_min_size(min, Vec2::splat(side / ppp))
-        };
-        let rect = snap_square(rect.center(), rect.width());
-        painter.circle_filled(rect.center(), rect.width() / 2.0, Color32::from_gray(29));
         let ppp = painter.pixels_per_point();
+        let rect = chrome::avatar_square(rect.center(), rect.width(), ppp);
+        painter.circle_filled(rect.center(), rect.width() / 2.0, Color32::from_gray(29));
         let avatar_pixels = (rect.width() * ppp).round();
         let icon_pixels = (avatar_pixels * chrome::AVATAR_ICON / chrome::AVATAR).round();
-        let icon = snap_square(rect.center(), icon_pixels / ppp);
+        let icon = chrome::avatar_square(rect.center(), icon_pixels / ppp, ppp);
         match agent {
             Agent::Codex
             | Agent::Claude
@@ -461,17 +478,19 @@ fn paint_card(
         );
     }
     painter.rect_filled(rect, 6, fill);
-    let avatar = Rect::from_center_size(
-        Pos2::new(
-            if collapsed {
-                rect.center().x
-            } else {
-                rect.left() + 24.0
-            },
-            rect.center().y,
-        ),
-        Vec2::splat(chrome::AVATAR),
+    let avatar_center = Pos2::new(
+        if collapsed {
+            rect.center().x
+        } else {
+            rect.left() + 24.0
+        },
+        rect.center().y,
     );
+    let avatar = if collapsed {
+        chrome::avatar_square(avatar_center, chrome::AVATAR, ui.pixels_per_point())
+    } else {
+        Rect::from_center_size(avatar_center, Vec2::splat(chrome::AVATAR))
+    };
     icons.paint_avatar(
         painter,
         avatar,
@@ -577,21 +596,39 @@ pub fn show_with_groups(
     groups: &[SessionGroup],
 ) -> Actions {
     let mut actions = Actions::default();
+    let resize_id = egui::Id::new(RESIZE_GRIP);
+    let min_width = crate::model::UiSettings::MIN_SIDEBAR_WIDTH;
+    let max_width = crate::model::UiSettings::MAX_SIDEBAR_WIDTH;
+    let drag = sidebar_drag(ui, resize_id);
+    let stay_collapsed = drag.map_or(collapsed, |(target, _)| {
+        target < (RAIL_WIDTH + min_width) / 2.0
+    });
+    let open_width = drag
+        .map_or(width, |(target, _)| target)
+        .clamp(min_width, max_width);
+    let target_width = if stay_collapsed {
+        RAIL_WIDTH
+    } else {
+        open_width
+    };
+    let dragging = drag.is_some_and(|(_, released)| !released);
+    let current_width = sidebar_width(ui, target_width, stay_collapsed, dragging);
+    if drag.is_some_and(|(_, released)| released) {
+        actions.toggle = stay_collapsed != collapsed;
+        actions.resize_width = (!stay_collapsed).then_some(open_width);
+    }
+
+    // Switch to the rail once there is no room for all four horizontal controls.
+    let toolbar_width = 4.0 * (chrome::CONTROL + ui.spacing().item_spacing.x) + 9.0;
+    let collapsed = current_width < toolbar_width;
     let panel = egui::Panel::left(if collapsed {
         "session-rail"
     } else {
         "sessions"
     })
-    .exact_size(if collapsed {
-        chrome::RAIL_ROW + 16.0
-    } else {
-        width.clamp(
-            crate::model::UiSettings::MIN_SIDEBAR_WIDTH,
-            crate::model::UiSettings::MAX_SIDEBAR_WIDTH,
-        )
-    })
+    .exact_size(current_width)
     .resizable(false)
-    .show_separator_line(true)
+    .show_separator_line(false)
     .frame(
         egui::Frame::new()
             .fill(appearance::SIDEBAR_BG)
@@ -607,20 +644,16 @@ pub fn show_with_groups(
             ui.spacing_mut().item_spacing.y = 4.0;
         }
         ui.horizontal(|ui| {
-            let button = if collapsed {
-                chrome::rail_button
-            } else {
-                chrome::icon_button
-            };
-            actions.settings = button(
+            actions.settings = chrome::sidebar_button(
                 ui,
                 egui::Id::new("settings-button"),
                 chrome::ActionIcon::Settings,
                 crate::i18n::tr(ui.ctx(), "设置", "Settings"),
+                collapsed,
             )
             .clicked();
             if !collapsed {
-                actions.search = chrome::icon_button(
+                actions.search = chrome::sidebar_button(
                     ui,
                     egui::Id::new("session-search"),
                     chrome::ActionIcon::Search,
@@ -629,6 +662,7 @@ pub fn show_with_groups(
                         "搜索会话 (Ctrl+Shift+K)",
                         "Search sessions (Ctrl+Shift+K)",
                     ),
+                    false,
                 )
                 .clicked();
                 let space = (ui.available_width()
@@ -637,11 +671,12 @@ pub fn show_with_groups(
                     .max(0.0);
                 ui.add_space(space);
                 actions.create = new_session_menu(ui);
-                actions.toggle = chrome::icon_button(
+                actions.toggle |= chrome::sidebar_button(
                     ui,
                     egui::Id::new("sidebar-toggle"),
                     chrome::ActionIcon::Collapse,
                     crate::i18n::tr(ui.ctx(), "收起会话面板", "Collapse sidebar"),
+                    false,
                 )
                 .clicked();
             }
@@ -660,7 +695,7 @@ pub fn show_with_groups(
             .clicked();
             actions.create =
                 new_session_menu_inner(ui, egui::Id::new(chrome::NEW_TERMINAL_ID), true);
-            actions.toggle = chrome::rail_button(
+            actions.toggle |= chrome::rail_button(
                 ui,
                 egui::Id::new("sidebar-toggle"),
                 chrome::ActionIcon::Expand,
@@ -1034,25 +1069,98 @@ pub fn show_with_groups(
                 }
             });
     });
-    actions.width = response.response.rect.width();
-    if !collapsed {
-        // The resize target lives outside the list, so it cannot steal scrollbar drags.
-        let panel = response.response.rect;
-        let grip = Rect::from_min_max(
-            Pos2::new(panel.right(), panel.top()),
-            Pos2::new(panel.right() + 6.0, panel.bottom()),
-        );
-        let resize = ui
-            .interact(grip, egui::Id::new("sidebar-resize"), Sense::drag())
-            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-        if resize.dragged() {
-            actions.width = (actions.width + resize.drag_delta().x).clamp(
-                crate::model::UiSettings::MIN_SIDEBAR_WIDTH,
-                crate::model::UiSettings::MAX_SIDEBAR_WIDTH,
-            );
-        }
+    let panel = response.response.rect;
+    actions.width = panel.width();
+    // Both layouts share the same grip outside the scrollbar, including during a snap.
+    let grip = Rect::from_min_max(
+        Pos2::new(panel.right(), panel.top()),
+        Pos2::new(panel.right() + 6.0, panel.bottom()),
+    );
+    let resize = ui.interact(grip, resize_id, Sense::drag());
+    let widgets = &ui.visuals().widgets;
+    let stroke = if resize.dragged() {
+        widgets.active.fg_stroke
+    } else if resize.hovered() {
+        widgets.hovered.fg_stroke
+    } else {
+        widgets.noninteractive.bg_stroke
+    };
+    if resize.hovered() || resize.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
+    ui.painter()
+        .vline(panel.right() - stroke.width * 0.5, panel.y_range(), stroke);
     actions
+}
+
+fn sidebar_width(ui: &egui::Ui, target: f32, rail: bool, dragging: bool) -> f32 {
+    let id = ui.make_persistent_id("sidebar-width-transition");
+    let now = ui.input(|input| input.time);
+    let transition = ui.ctx().data_mut(|data| {
+        let previous = data.get_temp::<WidthTransition>(id);
+        let transition = match previous {
+            Some(previous) if previous.rail == rail && previous.to == target => previous,
+            Some(previous)
+                if dragging
+                    && previous.rail == rail
+                    && now - previous.started < RESIZE_DURATION
+                    && previous.from != previous.to =>
+            {
+                WidthTransition {
+                    to: target,
+                    ..previous
+                }
+            }
+            previous => WidthTransition {
+                from: previous.map_or(target, |previous| {
+                    if dragging && previous.rail == rail {
+                        target
+                    } else {
+                        previous.width(now)
+                    }
+                }),
+                to: target,
+                started: now,
+                rail,
+            },
+        };
+        data.insert_temp(id, transition);
+        transition
+    });
+    let width = transition.width(now);
+    if now - transition.started < RESIZE_DURATION && width != transition.to {
+        ui.ctx().request_repaint();
+    }
+    width
+}
+
+fn sidebar_drag(ui: &egui::Ui, id: egui::Id) -> Option<(f32, bool)> {
+    let response = ui.ctx().read_response(id)?;
+    let released = response.drag_stopped_by(egui::PointerButton::Primary);
+    if !released && !response.dragged_by(egui::PointerButton::Primary) {
+        return None;
+    }
+    let pointer = response.interact_pointer_pos()?;
+    let offset_id = id.with("grab-offset");
+    let offset = if response.drag_started() {
+        let start = ui
+            .input(|input| input.pointer.press_origin())
+            .unwrap_or(pointer);
+        let offset = start.x - response.rect.left();
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(offset_id, offset));
+        offset
+    } else {
+        ui.ctx().data_mut(|data| {
+            let offset = data.get_temp(offset_id).unwrap_or(0.0);
+            if released {
+                data.remove::<f32>(offset_id);
+            }
+            offset
+        })
+    };
+    let left = ui.available_rect_before_wrap().left();
+    Some((pointer.x - offset - left, released))
 }
 
 /// A new terminal is one menu choice; project and Agent selection belong in the shell.
@@ -1065,12 +1173,7 @@ pub fn new_session_menu_with_id(ui: &mut egui::Ui, id: egui::Id) -> Option<Agent
 }
 
 fn new_session_menu_inner(ui: &mut egui::Ui, id: egui::Id, rail: bool) -> Option<Agent> {
-    let button = if rail {
-        chrome::rail_button
-    } else {
-        chrome::icon_button
-    };
-    let trigger = button(
+    let trigger = chrome::sidebar_button(
         ui,
         id,
         chrome::ActionIcon::Add,
@@ -1079,6 +1182,7 @@ fn new_session_menu_inner(ui: &mut egui::Ui, id: egui::Id, rail: bool) -> Option
             "新建终端 · Ctrl+Shift+N 打开 PowerShell",
             "New terminal · Ctrl+Shift+N opens PowerShell",
         ),
+        rail,
     );
     shell_menu(&trigger)
 }
@@ -1086,16 +1190,18 @@ fn new_session_menu_inner(ui: &mut egui::Ui, id: egui::Id, rail: bool) -> Option
 /// The same shell choices for the sidebar and the empty workspace.
 pub fn shell_menu(trigger: &egui::Response) -> Option<Agent> {
     let mut selected = None;
-    egui::Popup::menu(trigger).show(|ui| {
-        ui.set_min_width(148.0);
-        ui.spacing_mut().interact_size.y = chrome::CONTROL;
-        for shell in [Agent::Shell, Agent::Cmd, Agent::Bash] {
-            if ui.button(shell.label()).clicked() {
-                selected = Some(shell);
-                ui.close();
+    egui::Popup::menu(trigger)
+        .frame(crate::dialogs::popup_frame(&trigger.ctx.global_style()))
+        .show(|ui| {
+            ui.set_min_width(148.0);
+            ui.spacing_mut().interact_size.y = chrome::CONTROL;
+            for shell in [Agent::Shell, Agent::Cmd, Agent::Bash] {
+                if ui.button(shell.label()).clicked() {
+                    selected = Some(shell);
+                    ui.close();
+                }
             }
-        }
-    });
+        });
     selected
 }
 

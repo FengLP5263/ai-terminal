@@ -409,7 +409,7 @@ fn syntax_coloring_and_indentation_do_not_show_raw_git_headers_or_use_diff_text_
         chrome,
         git::{
             FilePatch, PatchKind, PatchLine, PatchResult,
-            syntax::{KEY, NUMBER, Presentation, Row, TEXT, Token},
+            syntax::{Presentation, Row, Token},
         },
     };
     let ctx = egui::Context::default();
@@ -418,18 +418,26 @@ fn syntax_coloring_and_indentation_do_not_show_raw_git_headers_or_use_diff_text_
     let _renderer = egui_term::TextRendererSession::new(&ctx);
     let text = "    \"count\": 42, // 🔥 ⛔ 👩🏽‍💻";
     let number = text.find("42").unwrap();
+    let key = [137, 180, 250];
+    let numeric = [250, 179, 135];
     let tokens = vec![
         Token {
             end: number as u32,
-            color: KEY,
+            color: key,
+            literal_or_comment: true,
+            italics: false,
         },
         Token {
             end: (number + 2) as u32,
-            color: NUMBER,
+            color: numeric,
+            literal_or_comment: false,
+            italics: false,
         },
         Token {
             end: text.len() as u32,
-            color: TEXT,
+            color: [205, 214, 244],
+            literal_or_comment: true,
+            italics: true,
         },
     ];
     let patch = FilePatch {
@@ -529,11 +537,11 @@ fn syntax_coloring_and_indentation_do_not_show_raw_git_headers_or_use_diff_text_
     assert_eq!(colors[0], colors[1]);
     assert_eq!(
         colors[0][0],
-        egui::Color32::from_rgb(KEY[0], KEY[1], KEY[2])
+        egui::Color32::from_rgb(key[0], key[1], key[2])
     );
     assert_eq!(
         colors[0][1],
-        egui::Color32::from_rgb(NUMBER[0], NUMBER[1], NUMBER[2])
+        egui::Color32::from_rgb(numeric[0], numeric[1], numeric[2])
     );
     assert!(!colors[0].contains(&chrome::COMPLETED) && !colors[0].contains(&chrome::FAILED));
     assert!(colors[0].contains(&egui::Color32::TRANSPARENT));

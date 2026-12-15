@@ -256,8 +256,18 @@ impl eframe::App for Probe {
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args().collect();
     if args.get(1).is_some_and(|a| a == "--export-notices") {
-        let data =
-            serde_json::to_vec_pretty(two_face::acknowledgement::listing().for_syntaxes()).unwrap();
+        let notices = two_face::acknowledgement::listing();
+        let theme = notices
+            .for_themes()
+            .iter()
+            .find(|license| license.rel_path == std::path::Path::new("themes/Catppuccin/LICENSE"))
+            .expect("upstream Catppuccin theme notice");
+        let entries: Vec<_> = notices
+            .for_syntaxes()
+            .iter()
+            .chain(std::iter::once(theme))
+            .collect();
+        let data = serde_json::to_vec_pretty(&entries).unwrap();
         std::fs::write(args.get(2).expect("license output path"), data).unwrap();
         return Ok(());
     }
