@@ -177,6 +177,55 @@ fn failed_startup_checks_retry_quickly_then_back_off_and_reset_on_success() {
 }
 
 #[test]
+fn a_verified_update_allows_periodic_and_on_demand_discovery_of_a_newer_release() {
+    let root = tempfile::tempdir().unwrap();
+    let now = super::Instant::now();
+    let ctx = egui::Context::default();
+    let mut updater = updater_at(root.path(), now);
+    let old = update_offer("0.17.2", &updater.current, false);
+    let staged = updater
+        .install
+        .stage(old.version.clone(), fixture("0.17.2", b"old", b"old"))
+        .unwrap();
+    updater.offer = Some(old.clone());
+    updater.staged = Some((old, staged));
+    updater.next_check = now + super::CHECK_INTERVAL;
+
+    let scheduled = updater.next_check;
+    assert!(!updater.poll_at(&ctx, scheduled, discover_mock));
+    assert!(matches!(updater.task, Some(super::Task::Check(_))));
+    updater.task = None;
+
+    updater.check_now(&ctx);
+    assert!(updater.next_check < scheduled);
+    assert!(!updater.poll_at(&ctx, super::Instant::now(), discover_mock));
+    let Some(super::Task::Check(receiver)) = updater.task.take() else {
+        panic!("the ready update blocked on-demand discovery");
+    };
+    let newer = receiver
+        .recv_timeout(super::Duration::from_secs(2))
+        .unwrap();
+    check_result(&mut updater, newer);
+    assert!(!updater.poll_at(&ctx, now, discover_mock));
+    assert_eq!(
+        updater.offer.as_ref().unwrap().version.to_string(),
+        "0.18.0"
+    );
+    assert!(
+        !updater.ready(),
+        "the old package must not be presented as the new one"
+    );
+    updater.request_restart(&ctx);
+    assert!(!updater.restart_requested);
+    assert!(updater.staged.is_some());
+
+    check_result(&mut updater, Ok(None));
+    assert!(!updater.poll_at(&ctx, now, discover_mock));
+    assert!(updater.ready());
+    assert_eq!(updater.offer.unwrap().version.to_string(), "0.17.2");
+}
+
+#[test]
 fn verified_download_waits_for_explicit_restart_and_retry_preserves_stage() {
     let root = tempfile::tempdir().unwrap();
     let now = super::Instant::now();

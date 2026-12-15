@@ -1,4 +1,4 @@
-//! Lazy, read-only project browsing. All filesystem and syntax work stays off the UI thread.
+//! Lazy project browsing. Filesystem and syntax work stays off the UI thread.
 use crate::git::{FilePatch, PatchKind, PatchLine, PatchSource, syntax};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod edit;
 mod search;
 pub use search::{SearchMatch, SearchResults};
 
@@ -64,6 +65,7 @@ pub struct Listing {
 }
 #[derive(Debug)]
 pub struct Document {
+    pub(crate) stamp: Stamp,
     pub content: FilePatch,
     pub encoding: &'static str,
     pub bytes: usize,
@@ -242,6 +244,23 @@ impl Encoding {
         }
     }
 }
+fn detect_encoding(header: &[u8]) -> (Encoding, usize) {
+    if header.starts_with(&[0xff, 0xfe]) {
+        (Encoding::Le, 2)
+    } else if header.starts_with(&[0xfe, 0xff]) {
+        (Encoding::Be, 2)
+    } else {
+        (
+            Encoding::Utf8,
+            if header.starts_with(&[0xef, 0xbb, 0xbf]) {
+                3
+            } else {
+                0
+            },
+        )
+    }
+}
+
 fn decode_page(bytes: &[u8], encoding: Encoding, eof: bool) -> Result<String, FileError> {
     match encoding {
         Encoding::Utf8 => {
@@ -341,6 +360,7 @@ pub fn read_page(
         let mut content = plain_content(&path.to_string_lossy());
         content.binary = true;
         return Ok(Document {
+            stamp,
             content,
             encoding: "",
             bytes: 0,
@@ -362,6 +382,7 @@ pub fn read_page(
         let mut content = plain_content(&path.to_string_lossy());
         content.binary = true;
         return Ok(Document {
+            stamp,
             content,
             encoding: "",
             bytes: metadata.len() as usize,
@@ -377,20 +398,7 @@ pub fn read_page(
     }
     let mut header = [0; 3];
     let n = file.read(&mut header)?;
-    let (encoding, bom) = if header[..n].starts_with(&[0xff, 0xfe]) {
-        (Encoding::Le, 2)
-    } else if header[..n].starts_with(&[0xfe, 0xff]) {
-        (Encoding::Be, 2)
-    } else {
-        (
-            Encoding::Utf8,
-            if header[..n].starts_with(&[0xef, 0xbb, 0xbf]) {
-                3
-            } else {
-                0
-            },
-        )
-    };
+    let (encoding, bom) = detect_encoding(&header[..n]);
     file.seek(SeekFrom::Start(cursor.offset))?;
     let markdown = crate::project_media::markdown_path(path);
     let budget = if markdown { MARKDOWN_BYTES } else { MAX_BYTES };
@@ -406,6 +414,7 @@ pub fn read_page(
         let mut content = plain_content(&path.to_string_lossy());
         content.binary = true;
         return Ok(Document {
+            stamp,
             content,
             encoding: "",
             bytes: metadata.len() as usize,
@@ -494,6 +503,7 @@ pub fn read_page(
         return Err(FileError::Changed);
     }
     Ok(Document {
+        stamp,
         content,
         encoding: encoding.name(),
         bytes: used_bytes,

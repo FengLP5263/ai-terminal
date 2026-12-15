@@ -35,8 +35,21 @@ const CASES: &[(Language, f32, Option<&str>)] = &[
     (Language::ZhCn, 1.0, Some("archive.zip")),
     (Language::ZhCn, 1.14, Some("docs/rich.md")),
     (Language::ZhCn, 1.34, None),
+    (Language::ZhCn, 1.33, Some("package.json")),
+    (Language::ZhCn, 1.33, Some("package.json")),
+    (Language::ZhCn, 1.33, Some("package.json")),
+    (Language::ZhCn, 1.33, Some("src/example.py")),
+    (Language::ZhCn, 1.33, Some("src/example.ts")),
+    (Language::ZhCn, 1.33, Some("docs/source.md")),
+    (Language::ZhCn, 1.33, Some("src/example.py")),
 ];
-const SEARCH_STAGE: usize = CASES.len() - 1;
+const EXIT_STAGE: usize = CASES.len() - 1;
+const MARKDOWN_SOURCE_STAGE: usize = EXIT_STAGE - 1;
+const COMMENTS_STAGE: usize = MARKDOWN_SOURCE_STAGE - 2;
+const EDIT_STAGE: usize = COMMENTS_STAGE - 1;
+const FOLD_STAGE: usize = EDIT_STAGE - 1;
+const SOURCE_STAGE: usize = FOLD_STAGE - 1;
+const SEARCH_STAGE: usize = SOURCE_STAGE - 1;
 const TABS_STAGE: usize = SEARCH_STAGE - 1;
 const PREVIEW_STAGE: usize = TABS_STAGE - 1;
 const COLLAPSE_BUTTON: &str = "project-file-collapse-all";
@@ -60,6 +73,9 @@ struct Probe {
     since: Instant,
     records: Vec<serde_json::Value>,
     initial_pid: u32,
+    end_stage: usize,
+    edit_point: Option<egui::Pos2>,
+    edit_step: usize,
 }
 impl eframe::App for Probe {
     #[cfg(feature = "renderer-glow")]
@@ -105,6 +121,8 @@ impl eframe::App for Probe {
                 self.frames = 0;
                 self.pending = false;
                 self.since = Instant::now();
+                self.edit_point = None;
+                self.edit_step = 0;
             }
         }
         input
@@ -118,6 +136,36 @@ impl eframe::App for Probe {
             input
                 .events
                 .push(egui::Event::PointerMoved(button.rect.center()));
+        }
+        if matches!(
+            self.stage,
+            SOURCE_STAGE | FOLD_STAGE | EDIT_STAGE | EXIT_STAGE
+        ) && let Some(pos) = self.edit_point
+        {
+            input.focused = true;
+            if self.stage == FOLD_STAGE && self.edit_step >= 3 {
+                input.events.push(egui::Event::PointerGone);
+            } else {
+                let pointer = if self.stage == SOURCE_STAGE && self.edit_step >= 3 {
+                    pos + egui::vec2(48.0, 54.0)
+                } else {
+                    pos
+                };
+                input.events.push(egui::Event::PointerMoved(pointer));
+            }
+            match self.edit_step {
+                1 | 2 => input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: self.edit_step == 1,
+                    modifiers: egui::Modifiers::NONE,
+                }),
+                3 if matches!(self.stage, EDIT_STAGE | EXIT_STAGE) => {
+                    input.events.push(egui::Event::Text(" ".into()))
+                }
+                _ => {}
+            }
+            self.edit_step = (self.edit_step + 1).min(5);
         }
         if self.stage == SEARCH_STAGE {
             input.focused = true;
@@ -139,7 +187,7 @@ impl eframe::App for Probe {
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        if self.stage == CASES.len() {
+        if self.stage == self.end_stage {
             assert_eq!(self.terminal.pty_id(), self.initial_pid);
             std::fs::write(self.output.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"version":env!("CARGO_PKG_VERSION"),"screenshots":self.records,"pty_pid":self.initial_pid,"same_pty":true,"model_requests":false,"user_profiles":false,"read_only":true,"fixture_ready":true})).unwrap()).unwrap();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -151,7 +199,10 @@ impl eframe::App for Probe {
             i18n::apply(ui.ctx(), language);
             self.view.release_document(ui.ctx());
             self.client.close_file();
-            if self.stage == TABS_STAGE {
+            if matches!(
+                self.stage,
+                TABS_STAGE | SOURCE_STAGE | FOLD_STAGE | EDIT_STAGE
+            ) {
                 for open in ["README.md", "src/main.rs", "package.json"] {
                     self.view.open_document(
                         ui.ctx(),
@@ -215,12 +266,50 @@ impl eframe::App for Probe {
             &mut true,
         );
         assert!(actions.file.is_none());
+        self.view.poll_editors(&mut self.client);
+        if self.stage == MARKDOWN_SOURCE_STAGE && self.frames > 2 {
+            self.view.preview_mut().set_source(true);
+        }
         if self.client.file.is_some() {
             self.view.document(ui, &mut self.client, None);
         } else {
             let view =
                 TerminalView::new(ui, &mut self.terminal).set_font(appearance::terminal_font(14.0));
             ui.add(view);
+        }
+        let editor_id = egui::Id::new((
+            "project-text-draft",
+            self.root.as_path(),
+            std::path::Path::new(path.unwrap_or("package.json")),
+        ));
+        if self.edit_point.is_none() && self.frames > 3 {
+            match self.stage {
+                SOURCE_STAGE | EDIT_STAGE | EXIT_STAGE => {
+                    self.edit_point = ctx
+                        .read_response(editor_id)
+                        .map(|response| response.rect.left_top() + egui::vec2(96.0, 49.0));
+                }
+                FOLD_STAGE => {
+                    self.edit_point = ctx
+                        .read_response(editor_id.with(("fold", 2usize)))
+                        .map(|response| response.rect.center());
+                }
+                _ => {}
+            }
+        }
+        if self.stage == EDIT_STAGE && self.edit_step == 4 {
+            assert!(
+                !self
+                    .view
+                    .close_document(&ctx, &mut self.client, None, false)
+            );
+        }
+        if self.stage == EXIT_STAGE && self.edit_step >= 4 {
+            assert!(self.view.has_unsaved_edits());
+            assert_eq!(
+                self.view.confirm_exit_edits(&ctx, &self.client),
+                project_ui::ExitSaveStatus::Pending
+            );
         }
         self.frames += 1;
         let ready = self.terminal.plain_text().contains("PROJECT_READY")
@@ -248,8 +337,21 @@ impl eframe::App for Probe {
             || ctx
                 .read_response(egui::Id::new(COLLAPSE_BUTTON))
                 .is_some_and(|button| button.hovered());
+        let edit_ready = match self.stage {
+            SOURCE_STAGE => self.edit_step >= 4 && ctx.memory(|memory| memory.has_focus(editor_id)),
+            FOLD_STAGE => {
+                self.edit_step >= 4
+                    && ctx
+                        .read_response(editor_id.with(("fold", 3usize)))
+                        .is_none()
+            }
+            EDIT_STAGE | EXIT_STAGE => ctx.memory(|memory| memory.top_modal_layer().is_some()),
+            COMMENTS_STAGE..=MARKDOWN_SOURCE_STAGE => ctx.read_response(editor_id).is_some(),
+            _ => true,
+        };
         if !self.pending
             && ready
+            && edit_ready
             && search_ready
             && hover_ready
             && self.frames > 8
@@ -268,7 +370,16 @@ fn main() -> eframe::Result {
     let first_stage = match args.next().as_deref() {
         Some("search") => SEARCH_STAGE,
         Some("tabs") => PREVIEW_STAGE,
+        Some("edit") => SOURCE_STAGE,
+        Some("comments") => COMMENTS_STAGE,
+        Some("exit") => EXIT_STAGE,
         _ => 0,
+    };
+    let end_stage = match first_stage {
+        EXIT_STAGE => CASES.len(),
+        COMMENTS_STAGE => EXIT_STAGE,
+        SOURCE_STAGE => COMMENTS_STAGE,
+        _ => SOURCE_STAGE,
     };
     std::fs::create_dir_all(&output).unwrap();
     assert!(!output.join("result.json").exists());
@@ -290,15 +401,27 @@ fn main() -> eframe::Result {
     for (path, text) in [
         (
             "README.md",
-            "# 项目文件预览 ❤️\n\n> 原生只读浏览，不执行文件。\n\n- 文件夹按需展开\n- 代码保持语法配色\n- 返回原来的终端 👩🏽‍💻\n",
+            "# 项目文件预览 ❤️\n\n> 可以预览或编辑项目内的文本文件。\n\n- 文件夹按需展开\n- 代码保持语法配色\n- 返回原来的终端 👩🏽‍💻\n",
         ),
         (
             "src/main.rs",
             "// Rust file preview\nfn main() {\n    let name = \"project\";\n    println!(\"Hello {name}\");\n}\n",
         ),
         (
+            "src/example.py",
+            "def label(name: str) -> str:\n    \"\"\"返回用于展示的名称。\"\"\"\n    return f\"你好，{name}\"\n\n\"\"\"这里是一段说明文字。\"\"\"\n\n# 普通行注释。\n",
+        ),
+        (
+            "src/example.ts",
+            "// 普通行注释。\n\n/** 返回项目的显示名称。 */\nexport function label(name: string): string {\n    const text = \"项目名称\";\n    return text + name;\n}\n",
+        ),
+        (
+            "docs/source.md",
+            "# 技术手册\n\n用 `config.json` 设置项目名称与语言。\n\n## 相关文件\n\n- [Python 示例](../src/example.py)\n- [TypeScript 示例](../src/example.ts)\n",
+        ),
+        (
             "package.json",
-            "{\n  \"name\": \"project-preview\",\n  \"version\": \"1.0.0\",\n  \"enabled\": true,\n  \"count\": 42\n}\n",
+            "{\n  \"name\": \"project-preview\",\n  \"options\": {\n    \"values\": [\n      \"源码预览\",\n      \"[示例]\"\n    ],\n    \"enabled\": true\n  },\n  \"version\": \"1.0.0\"\n}\n",
         ),
         (
             "scripts/demo.ps1",
@@ -387,6 +510,9 @@ fn main() -> eframe::Result {
                 since: Instant::now(),
                 records: vec![],
                 initial_pid,
+                end_stage,
+                edit_point: None,
+                edit_step: 0,
             }))
         }),
     )

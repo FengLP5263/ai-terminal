@@ -3,7 +3,7 @@ use ai_terminal::{
     git_ui::GitView,
     i18n::{self, Language},
     project_files::FileClient,
-    project_ui::{self, FileView},
+    project_ui::{self, ExitSaveStatus, FileView},
 };
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect};
 use std::{
@@ -43,6 +43,7 @@ struct Fixture {
     files_open: bool,
     git_open: bool,
     document_right: f32,
+    exit_review: Option<ExitSaveStatus>,
 }
 impl Fixture {
     fn new() -> Self {
@@ -66,6 +67,7 @@ impl Fixture {
             files_open: true,
             git_open: false,
             document_right: 0.0,
+            exit_review: None,
         }
     }
     fn frame(&mut self, events: Vec<Event>, width: f32) -> egui::FullOutput {
@@ -87,11 +89,14 @@ impl Fixture {
                     &mut self.files_open,
                 )
                 .file;
-                if self.client.file.is_some() {
-                    self.document_right = ui.available_rect_before_wrap().right();
-                    self.view.document(ui, &mut self.client, None);
-                } else {
+                self.client.poll();
+                self.view.poll_editors(&mut self.client);
+                self.document_right = ui.available_rect_before_wrap().right();
+                if !self.view.document(ui, &mut self.client, None) {
                     ui.label("TERMINAL");
+                }
+                if self.exit_review == Some(ExitSaveStatus::Pending) {
+                    self.exit_review = Some(self.view.confirm_exit_edits(ui.ctx(), &self.client));
                 }
             },
         );
@@ -101,6 +106,22 @@ impl Fixture {
         }
         output
     }
+    fn editor(&mut self, path: &Path, width: f32) -> egui::Response {
+        let id = egui::Id::new(("project-text-draft", self.root.path(), path));
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            self.frame(vec![], width);
+            if let Some(response) = self.ctx.read_response(id) {
+                return response;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "editor did not open for {path:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn click(&mut self, pos: Pos2, width: f32) {
         for pressed in [true, false] {
             self.frame(
@@ -119,21 +140,88 @@ impl Fixture {
     }
 }
 #[test]
+fn cancelling_quit_retains_both_drafts_after_discarding_the_first() {
+    let mut f = Fixture::new();
+    let paths = [Path::new("first.txt"), Path::new("second.txt")];
+    for path in paths {
+        std::fs::write(f.root.path().join(path), "").unwrap();
+        f.view.open_document(&f.ctx, &mut f.client, None, path);
+        let input = f.editor(path, 1200.0);
+        f.click(input.rect.left_top() + egui::vec2(6.0, 6.0), 1200.0);
+        f.frame(vec![Event::Text("edited".into())], 1200.0);
+    }
+
+    f.exit_review = Some(ExitSaveStatus::Pending);
+    f.frame(vec![], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    f.click(text_rect(&output, "Don't save").unwrap().center(), 1200.0);
+    assert_eq!(f.exit_review, Some(ExitSaveStatus::Pending));
+    let output = f.frame(vec![], 1200.0);
+    f.click(text_rect(&output, "Cancel").unwrap().center(), 1200.0);
+    assert_eq!(f.exit_review, Some(ExitSaveStatus::Cancelled));
+    for path in paths {
+        assert_eq!(
+            std::fs::read_to_string(f.root.path().join(path)).unwrap(),
+            ""
+        );
+    }
+
+    f.exit_review = Some(ExitSaveStatus::Pending);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while f.exit_review == Some(ExitSaveStatus::Pending) {
+        let output = f.frame(vec![], 1200.0);
+        if let Some(save) = text_rect(&output, "Save") {
+            f.click(save.center(), 1200.0);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "saving before exit did not complete"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(f.exit_review, Some(ExitSaveStatus::Ready));
+    for path in paths {
+        assert_eq!(
+            std::fs::read_to_string(f.root.path().join(path)).unwrap(),
+            "edited"
+        );
+    }
+}
+
+#[test]
 fn source_preview_copies_a_dragged_range_without_line_numbers() {
     let mut f = Fixture::new();
     let first = "  \"name\": \"示例 👩🏽‍💻\",";
     let second = "  \"enabled\": true";
     let source = format!("{{\n{first}\n{second}\n}}\n");
-    std::fs::write(f.root.path().join("package.json"), &source).unwrap();
+    let full = f.root.path().join("package.json");
+    std::fs::write(&full, &source).unwrap();
+    let mut readonly = std::fs::metadata(&full).unwrap().permissions();
+    let original_permissions = readonly.clone();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(&full, readonly).unwrap();
     f.client.open_file(Path::new("package.json"));
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|f| f.data.is_some())
     });
 
-    f.frame(vec![], 1200.0);
-    let output = f.frame(vec![], 1200.0);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let output = loop {
+        let output = f.frame(vec![], 1200.0);
+        if text_rect(&output, first).is_some() {
+            break output;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    };
     let first_rect = text_rect(&output, first).unwrap();
     let second_rect = text_rect(&output, second).unwrap();
+    let number = text_rect(&output, "2").unwrap();
+    assert!(number.left() < 24.0 && number.right() < first_rect.left());
+    assert!(output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Rect(rect)
+            if rect.fill == ai_terminal::chrome::DOCUMENT_BG && rect.rect.height() > 200.0)
+    }));
     let from = Pos2::new(first_rect.left() + 1.0, first_rect.center().y);
     let to = Pos2::new(second_rect.right() + 4.0, second_rect.center().y);
     let pointer = |pos, pressed| Event::PointerButton {
@@ -149,10 +237,355 @@ fn source_preview_copies_a_dragged_range_without_line_numbers() {
     assert!(output.platform_output.commands.iter().any(
         |command| matches!(command, egui::OutputCommand::CopyText(text) if text == &format!("{first}\n{second}"))
     ), "{:?}", output.platform_output.commands);
-    assert_eq!(
-        std::fs::read_to_string(f.root.path().join("package.json")).unwrap(),
-        source
+    assert_eq!(std::fs::read_to_string(&full).unwrap(), source);
+    std::fs::set_permissions(full, original_permissions).unwrap();
+}
+
+#[test]
+fn direct_edit_marks_dirty_and_supports_cancel_save_or_discard_on_close() {
+    let mut f = Fixture::new();
+    let path = Path::new("settings.txt");
+    let full = f.root.path().join(path);
+    std::fs::write(&full, b"original\r\n").unwrap();
+    f.client.open_file(path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| file.data.is_some())
+    });
+    let input = f.editor(path, 1200.0);
+    f.click(input.rect.left_top() + egui::vec2(14.0, 8.0), 1200.0);
+    let input_id = input.id;
+    f.frame(
+        vec![
+            Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            },
+            Event::Text("updated\n".into()),
+        ],
+        1200.0,
     );
+    assert_eq!(std::fs::read(&full).unwrap(), b"original\r\n");
+    let close = f
+        .ctx
+        .read_response(egui::Id::new("project-document-close"))
+        .unwrap()
+        .rect;
+    let output = f.frame(vec![Event::PointerGone], 1200.0);
+    assert!(output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Circle(dot) if dot.center == close.center() && dot.fill == ai_terminal::chrome::TEXT)
+    }));
+    f.view
+        .open_document(&f.ctx, &mut f.client, None, Path::new("package.json"));
+    let output = f.frame(vec![], 1200.0);
+    assert!(text_rect(&output, "Save  Ctrl+S").is_none());
+    assert!(f.view.has_unsaved_edits());
+    f.view.suspend_tab_prompts();
+    f.exit_review = Some(ExitSaveStatus::Pending);
+    f.frame(vec![], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    assert!(text_rect(&output, "Save file changes before quitting?").is_some());
+    assert_eq!(
+        f.client.file.as_ref().unwrap().path,
+        Path::new("package.json")
+    );
+    f.click(text_rect(&output, "Cancel").unwrap().center(), 1200.0);
+    assert_eq!(f.exit_review, Some(ExitSaveStatus::Cancelled));
+    assert!(f.view.has_unsaved_edits());
+
+    let output = f.frame(vec![], 1200.0);
+    f.click(text_rect(&output, "settings.txt").unwrap().center(), 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    let editor = f.ctx.read_response(input_id).unwrap();
+    assert!(editor.rect.right() <= f.document_right + 1.0);
+    assert!(
+        editor.rect.top() < 180.0,
+        "source edit starts below the workspace header"
+    );
+    assert!(text_rect(&output, "1").unwrap().right() < editor.rect.left());
+    assert!(!f.view.close_document(&f.ctx, &mut f.client, None, false));
+    f.frame(vec![], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    let heading = text_rect(&output, "Save file changes?").unwrap();
+    let save = text_rect(&output, "Save").unwrap();
+    let cancel = text_rect(&output, "Cancel").unwrap();
+    assert!(
+        save.top() - heading.bottom() < 90.0,
+        "confirmation must stay compact"
+    );
+    assert!(
+        save.center().x > cancel.center().x,
+        "primary action is on the right"
+    );
+    f.click(cancel.center(), 1200.0);
+    assert_eq!(std::fs::read(&full).unwrap(), b"original\r\n");
+    assert!(!f.view.close_document(&f.ctx, &mut f.client, None, false));
+    f.frame(vec![], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    f.click(text_rect(&output, "Save").unwrap().center(), 1200.0);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while f.client.file.as_ref().is_some_and(|file| file.path == path) {
+        f.frame(vec![], 1200.0);
+        assert!(Instant::now() < deadline, "save-and-close did not complete");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read(&full).unwrap(), b"updated\r\n");
+
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    f.frame(vec![], 1200.0);
+    let input = f.editor(path, 1200.0);
+    f.click(input.rect.left_top() + egui::vec2(14.0, 8.0), 1200.0);
+    f.frame(vec![Event::Text("changed".into())], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    assert!(output.shapes.iter().any(|shape|
+        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("changed"))
+    ), "reopened tab did not accept input: {input:?}");
+    std::fs::write(&full, b"external\r\n").unwrap();
+    assert!(!f.view.close_document(&f.ctx, &mut f.client, None, false));
+    f.frame(vec![], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    f.click(text_rect(&output, "Save").unwrap().center(), 1200.0);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let output = loop {
+        let output = f.frame(vec![], 1200.0);
+        if output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("The file changed on disk"))
+        }) {
+            break output;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(f.client.file.as_ref().unwrap().path, path);
+    f.click(text_rect(&output, "Don't save").unwrap().center(), 1200.0);
+    assert_eq!(std::fs::read(&full).unwrap(), b"external\r\n");
+    assert_ne!(f.client.file.as_ref().unwrap().path, path);
+}
+
+#[test]
+fn source_editor_highlights_only_the_focused_caret_line_and_keeps_syntax_colors() {
+    let mut f = Fixture::new();
+    let path = Path::new("package.json");
+    let source = "{\n  \"name\": \"demo\",\n  \"enabled\": true\n}\n";
+    let full = f.root.path().join(path);
+    std::fs::write(&full, source).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    let editor = f.editor(path, 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    let line_one = text_rect(&output, "1").unwrap();
+    let line_three = text_rect(&output, "3").unwrap();
+    let caret = Pos2::new(editor.rect.left() + 2.0, line_one.center().y);
+    f.click(caret, 1200.0);
+    let row_right = f.document_right;
+    let row_at = |output: &egui::FullOutput, y| {
+        output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.fill == egui::Color32::from_gray(37)
+                    && rect.rect.right() >= row_right - 4.0
+                    && shape.clip_rect.right() >= row_right - 4.0
+                    && rect.rect.y_range().contains(y))
+        })
+    };
+    let output = f.frame(
+        vec![Event::PointerMoved(Pos2::new(
+            caret.x + 250.0,
+            line_three.center().y,
+        ))],
+        1200.0,
+    );
+    assert!(row_at(&output, line_one.center().y));
+    assert!(!row_at(&output, line_three.center().y));
+    assert!(output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(text)
+            if text.galley.text() == source
+                && text.galley.job.sections.iter().any(|section|
+                    section.format.color != ai_terminal::chrome::TEXT))
+    }));
+    let output = f.frame(vec![Event::PointerGone], 1200.0);
+    assert!(row_at(&output, line_one.center().y));
+    assert!(!row_at(&output, line_three.center().y));
+
+    for _ in 0..2 {
+        f.frame(
+            vec![Event::Key {
+                key: egui::Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            1200.0,
+        );
+    }
+    let output = f.frame(vec![], 1200.0);
+    assert!(row_at(&output, line_three.center().y));
+    assert!(!row_at(&output, line_one.center().y));
+    f.ctx.memory_mut(|memory| memory.surrender_focus(editor.id));
+    let output = f.frame(vec![Event::PointerMoved(caret)], 1200.0);
+    assert!(!row_at(&output, line_three.center().y));
+    assert!(!row_at(&output, line_one.center().y));
+
+    let refreshed = "{\n  \"name\": \"refreshed\"\n}\n";
+    std::fs::write(full, refreshed).unwrap();
+    f.client.reload_file();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let output = f.frame(vec![], 1200.0);
+        if text_rect(&output, refreshed).is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "clean source editor did not reload"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn folded_source_keeps_nested_state_line_numbers_and_full_copy_and_save() {
+    let mut f = Fixture::new();
+    let path = Path::new("config.json");
+    let source = "{\n  \"options\": {\n    \"values\": [\n      \"[示例 ❤️]\",\n      \"}\"\n    ]\n  },\n  \"enabled\": true\n}\n";
+    let full = f.root.path().join(path);
+    std::fs::write(&full, source).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    let editor = f.editor(path, 1200.0);
+    let output = f.frame(vec![Event::PointerGone], 1200.0);
+    let inner = editor.id.with(("fold", 2usize));
+    let outer = editor.id.with(("fold", 1usize));
+    assert!(text_rect(&output, "\u{eab4}").is_none());
+    let button = f.ctx.read_response(inner).expect("fold arrow");
+    let output = f.frame(vec![Event::PointerMoved(button.rect.center())], 1200.0);
+    assert!(text_rect(&output, "\u{eab4}").is_some());
+    for id in [inner, outer] {
+        let button = f.ctx.read_response(id).expect("fold arrow");
+        f.click(button.rect.center(), 1200.0);
+        f.frame(vec![], 1200.0);
+    }
+    let output = f.frame(vec![Event::PointerGone], 1200.0);
+    assert!(text_rect(&output, "\u{eab4}").is_none());
+    assert!(text_rect(&output, "\u{eab6}").is_some());
+    assert!(text_rect(&output, "3").is_none());
+    assert!(f.ctx.read_response(inner).is_none());
+    assert!(text_rect(&output, "8").is_some());
+    assert!(text_rect(&output, "…").is_some());
+    assert!(
+        !f.view.has_unsaved_edits(),
+        "folding does not dirty the file"
+    );
+    let command = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    let output = f.frame(vec![command(egui::Key::A), Event::Copy], 1200.0);
+    assert!(
+        output.platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if text == source)
+        )
+    );
+    let button = f.ctx.read_response(outer).unwrap();
+    f.click(button.rect.center(), 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    assert!(text_rect(&output, "3").is_some());
+    assert!(text_rect(&output, "4").is_none(), "nested fold survived");
+    let last = text_rect(&output, "8").unwrap().center();
+    f.click(egui::pos2(editor.rect.right() - 30.0, last.y), 1200.0);
+    f.frame(vec![Event::Text(" ".into())], 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    assert!(
+        text_rect(&output, "4").is_none(),
+        "editing outside keeps the fold"
+    );
+    f.frame(vec![command(egui::Key::S)], 1200.0);
+    let expected = source.replace("true\n", "true \n");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !std::fs::read_to_string(&full).is_ok_and(|text| text == expected) {
+        f.frame(vec![], 1200.0);
+        assert!(
+            Instant::now() < deadline,
+            "saving did not preserve the hidden source"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let button = loop {
+        f.frame(vec![], 1200.0);
+        if let Some(button) = f.ctx.read_response(inner)
+            && button.sense.senses_click()
+        {
+            break button;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fold control did not resume after saving"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    f.click(button.rect.center(), 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    assert!(text_rect(&output, "4").is_some());
+}
+
+#[test]
+fn sources_keep_the_same_left_gutter_without_fold_controls() {
+    let mut f = Fixture::new();
+    let json = Path::new("config.json");
+    let notes = Path::new("notes.md");
+    std::fs::write(f.root.path().join(json), "{\n  \"enabled\": true\n}\n").unwrap();
+    std::fs::write(f.root.path().join(notes), "# Notes\n").unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, json);
+    let editor = f.editor(json, 1200.0);
+    assert!(
+        f.ctx
+            .read_response(editor.id.with(("fold", 0usize)))
+            .is_some()
+    );
+    f.view.open_document(&f.ctx, &mut f.client, None, notes);
+    wait(&mut f.client, |client| {
+        client.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    f.frame(vec![], 1200.0);
+    f.view.preview_mut().set_source(true);
+    let plain = f.editor(notes, 1200.0);
+    assert!(
+        f.ctx
+            .read_response(plain.id.with(("fold", 0usize)))
+            .is_none()
+    );
+    assert_eq!(plain.rect.left(), editor.rect.left());
+}
+
+#[test]
+fn escape_closes_the_current_image_preview() {
+    let mut f = Fixture::new();
+    let path = Path::new("wide.png");
+    image::RgbaImage::from_pixel(160, 90, image::Rgba([31, 110, 182, 255]))
+        .save(f.root.path().join(path))
+        .unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file
+            .as_ref()
+            .and_then(|f| f.data.as_ref())
+            .is_some_and(|d| d.image.is_some())
+    });
+    f.frame(vec![], 1200.0);
+    f.frame(
+        vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+        1200.0,
+    );
+    assert!(f.client.file.is_none());
 }
 
 #[test]
@@ -164,10 +597,8 @@ fn selecting_the_current_page_copies_long_lines_without_added_breaks() {
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|f| f.data.is_some())
     });
-    f.frame(vec![], 1200.0);
-    let output = f.frame(vec![], 1200.0);
-    let row = text_rect(&output, "{").unwrap();
-    f.click(row.center(), 1200.0);
+    let editor = f.editor(Path::new("package.json"), 1200.0);
+    f.click(editor.rect.left_top() + egui::vec2(6.0, 8.0), 1200.0);
     let output = f.frame(
         vec![
             Event::Key {
@@ -237,7 +668,7 @@ fn file_title_context_menu_copies_the_full_path() {
 }
 
 #[test]
-fn folder_click_loads_children_and_file_click_opens_a_read_only_document() {
+fn folder_click_loads_children_and_file_click_opens_a_document_preview() {
     let mut f = Fixture::new();
     f.frame(vec![], 1200.0);
     let output = f.frame(vec![], 1200.0);
@@ -256,7 +687,7 @@ fn folder_click_loads_children_and_file_click_opens_a_read_only_document() {
     });
     let output = f.frame(vec![], 1200.0);
     assert!(text_rect(&output, "src/app.rs").is_some());
-    assert!(text_rect(&output, "Read only").is_some());
+    f.editor(Path::new("src/app.rs"), 1200.0);
     assert_eq!(
         std::fs::read_to_string(f.root.path().join("src/app.rs")).unwrap(),
         "// 示例 ❤️\nfn main() {}\n"
@@ -332,12 +763,15 @@ fn typing_a_file_search_opens_an_unexpanded_match_and_clear_restores_the_tree() 
     f.click(button.center(), 1200.0);
     assert!(project_ui::search_has_focus(&f.ctx));
     f.frame(vec![], 1200.0);
-    assert!(f.ctx.read_response(search_id).is_some());
+    let search = f.ctx.read_response(search_id).unwrap().rect;
+    assert!((f.ctx.content_rect().right() - 12.0 - search.right()).abs() < 1.0);
     f.frame(vec![Event::Text("APP.RS".into())], 1200.0);
     wait(&mut f.client, |c| {
         c.search_state().is_some_and(|s| s.result.is_some())
     });
     let output = f.frame(vec![], 1200.0);
+    let filled_search = f.ctx.read_response(search_id).unwrap().rect;
+    assert!((filled_search.right() - search.right()).abs() < 1.0);
     assert!(!f.client.directories.contains_key(Path::new("src")));
     f.click(text_rect(&output, "app.rs").unwrap().center(), 1200.0);
     wait(&mut f.client, |c| {
@@ -362,6 +796,12 @@ fn typing_a_file_search_opens_an_unexpanded_match_and_clear_restores_the_tree() 
     );
     assert!(f.client.search_state().is_none());
     assert!(text_rect(&output, "package.json").is_some());
+    f.frame(vec![Event::Text("APP".into())], 1200.0);
+    f.frame(vec![], 1200.0);
+    let search = f.ctx.read_response(search_id).unwrap().rect;
+    f.click(egui::pos2(search.right() - 14.0, search.center().y), 1200.0);
+    assert!(f.client.search_state().is_none());
+    assert!(project_ui::search_has_focus(&f.ctx));
     let button = f.ctx.read_response(button_id).unwrap().rect;
     f.click(button.center(), 1200.0);
     f.frame(vec![], 1200.0);
@@ -499,8 +939,9 @@ fn markdown_renders_code_switches_to_source_and_routes_only_safe_local_links() {
     );
     let source_button = text_rect(&output, "Source").unwrap().center();
     f.click(source_button, 1200.0);
+    f.editor(Path::new("README.md"), 1200.0);
     let output = f.frame(vec![], 1200.0);
-    assert!(text_rect(&output, "# Preview title").is_some());
+    assert!(text_rect(&output, source).is_some());
     f.click(text_rect(&output, "Preview").unwrap().center(), 1200.0);
     let output = f.frame(vec![], 1200.0);
     let blocked = text_rect(&output, "Blocked").unwrap();
@@ -774,8 +1215,9 @@ fn markdown_prose_headings_and_tables_use_native_color_emoji() {
         "The native inline math picture must share the prose row: label {label:?}, images {math_rects:?}"
     );
     f.view.preview_mut().set_source(true);
+    f.editor(path, 900.0);
     let source_view = f.frame(vec![], 900.0);
-    assert!(text_rect(&source_view, "# Heading 🧠").is_some());
+    assert!(text_rect(&source_view, source).is_some());
     assert_eq!(
         std::fs::read_to_string(f.root.path().join(path)).unwrap(),
         source
@@ -850,17 +1292,18 @@ fn markdown_without_a_rendered_preview_shows_source_without_a_preview_button() {
     f.files_open = false;
     let path = Path::new("nested.md");
     let source = format!("# Actual source\n\n{}deep\n", "> ".repeat(40));
-    std::fs::write(f.root.path().join(path), source).unwrap();
+    std::fs::write(f.root.path().join(path), &source).unwrap();
     f.client.open_file(path);
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|file| !file.loading)
     });
     let document = f.client.file.as_ref().unwrap().data.as_ref().unwrap();
     assert!(document.markdown.is_none());
+    f.editor(path, 900.0);
     let output = f.frame(vec![], 900.0);
     assert!(text_rect(&output, "Source").is_some());
     assert!(text_rect(&output, "Preview").is_none());
-    assert!(text_rect(&output, "# Actual source").is_some());
+    assert!(text_rect(&output, &source).is_some());
     assert!(text_rect(&output, "This content exceeds the Markdown preview limits.").is_some());
 }
 
@@ -1077,7 +1520,7 @@ fn image_controls_and_text_page_buttons_remain_inside_the_read_only_view() {
 }
 
 #[test]
-fn ignored_rows_mute_names_and_keep_icons_and_read_only_access() {
+fn ignored_rows_mute_names_and_keep_icons_and_preview_access() {
     let mut f = Fixture::new();
     let git = ai_terminal::discovery::CliSearch::current().git().unwrap();
     assert!(
@@ -1154,7 +1597,7 @@ fn ignored_rows_mute_names_and_keep_icons_and_read_only_access() {
     });
     let output = f.frame(vec![], 1200.0);
     assert!(text_rect(&output, "src/app.rs").is_some());
-    assert!(text_rect(&output, "Read only").is_some());
+    f.editor(Path::new("src/app.rs"), 1200.0);
 }
 #[test]
 fn file_toolbar_buttons_share_the_search_hover_surface() {
@@ -1376,7 +1819,7 @@ fn named_project_entry_uses_the_tree_root_and_opens_when_its_text_is_clicked() {
 }
 
 #[test]
-fn read_only_title_keeps_the_icon_next_to_the_left_aligned_filename() {
+fn document_title_keeps_the_icon_next_to_the_left_aligned_filename() {
     let mut f = Fixture::new();
     f.client.open_file(Path::new("src/app.rs"));
     wait(&mut f.client, |c| {
@@ -1399,8 +1842,6 @@ fn read_only_title_keeps_the_icon_next_to_the_left_aligned_filename() {
             "Close must align with the content edge: width={width} zoom={zoom} close={close:?} right={}",
             f.document_right
         );
-        let read_only = text_rect(&output, "Read only").unwrap();
-        assert!(read_only.right() <= close.left() + 1.0 && close.left() - read_only.right() < 10.0);
 
         let icon = output
             .shapes
@@ -1453,8 +1894,11 @@ fn open_file_tabs_restore_reader_state_and_close_individually() {
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|f| !f.loading)
     });
+    f.frame(vec![], 1000.0);
     let output = f.frame(vec![], 1000.0);
     let tab = text_rect(&output, "README.md").unwrap();
+    let editor = f.editor(code, 1000.0);
+    assert!(editor.rect.top() - tab.bottom() < 24.0);
     assert!(text_rect(&output, "app.rs").is_some());
     assert!(text_rect(&output, "src/app.rs").is_none());
     f.click(tab.center(), 1000.0);

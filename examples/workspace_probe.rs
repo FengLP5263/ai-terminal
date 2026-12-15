@@ -160,8 +160,8 @@ impl eframe::App for Probe {
             self.stable_rect = Some((self.stage, rect));
             self.stability_checks += 1;
         }
-        if !self.preferences.sidebar_collapsed {
-            self.preferences.sidebar_width = actions.width;
+        if let Some(width) = actions.resize_width {
+            self.preferences.sidebar_width = width;
         }
         if actions.toggle {
             self.preferences.sidebar_collapsed = !self.preferences.sidebar_collapsed;

@@ -1,10 +1,12 @@
 [
   {
     "id": "files",
-    "title": "文件树、连续搜索、文件标签页和只读预览",
-    "method": "本地样例，含文件树全部收起图标、折叠交互和工具栏悬停样式",
+    "title": "文件树、连续搜索、文件标签页、预览和文本编辑",
+    "method": "本地样例，含搜索框右侧对齐及框内清除按钮、源码直接编辑、左侧行号、具备折叠与无折叠的源码间距一致、跨语言主题区分普通注释与文档注释和字符串，注释使用斜体、仅随编辑光标显示的行底纹、折叠箭头随行号栏悬停显隐及嵌套代码折叠、折叠时完整复制和保存、标签与正文衔接、未保存圆点、共用标题栏和按钮样式的标签关闭确认与退出前保存确认、草稿保留、编码保留、外部修改冲突和 Esc 退出图片预览",
     "paths": [
       "project/README.md",
+      "project/src/example.py",
+      "project/src/example.ts",
       "project/encoding/",
       "project/large/",
       "project/images/",
@@ -25,7 +27,12 @@
       "examples/git_syntax_probe.rs",
       "src/file_icons.rs",
       "src/project_files.rs",
+      "src/project_files/edit.rs",
       "src/project_files/search.rs",
+      "src/project_ui/edit.rs",
+      "src/dialogs.rs",
+      "src/project_ui/edit/fold.rs",
+      "src/git/syntax.rs",
       "src/project_ui/tabs.rs",
       "src/project_preview/markdown/emoji.rs",
       "src/project_media/math.rs"
@@ -69,7 +76,7 @@
   {
     "id": "workspace",
     "title": "会话、CMD 与 PowerShell 独立悬停提示、伙伴表情与分组、自定义头像库、设置和品牌图标",
-    "method": "本地样例与原生核查，覆盖长按拖动、动效中切换和主窗恢复，以及浮窗被隐藏、最小化、失去置顶或移出屏幕后的自动恢复",
+    "method": "本地样例与原生核查，覆盖横排和竖排侧栏图标等大、切换图标的两种状态、分隔线悬停高亮、双向拖动、收起／展开过渡及阈值处的窄栏宽度、长按拖动、动效中切换和主窗恢复，以及浮窗被隐藏、最小化、失去置顶或移出屏幕后的自动恢复",
     "paths": [
       "project/验收指南.md",
       "project/images/风景头像.png",
@@ -118,7 +125,7 @@
   {
     "id": "terminal",
     "title": "Shell、输入法、剪贴板、缩放、滚动、字体和终端输出",
-    "method": "本地样例与 Windows 原生探针，含 114% 缩放下紧排及带空格的圈号形状和相邻字符位置对照、横图和竖图的放大居中、紧邻标点的行内红心、96 张图片预览的横向滚动、128 张连续粘贴及 40 张截图＋80 个图片文件的保留验证、Claude 删除中间附件后的顺序核对，以及资源管理器复制图片文件的后台解码、原生标记或文件路径确认和删除同步、30 张截图与长路径混合软换行及慢解码隔离、Qoder CN YOLO 首张预览与删除同步",
+    "method": "本地样例与 Windows 原生探针，含 114% 缩放下紧排及带空格的圈号形状和相邻字符位置对照、横图和竖图的放大居中、1920×1080 细线样例与 Esc 关闭放大预览、紧邻标点的行内红心、96 张图片预览的横向滚动、128 张连续粘贴及 40 张截图＋80 个图片文件的保留验证、Claude 删除中间附件后的顺序核对，以及资源管理器复制图片文件的后台解码、原生标记或文件路径确认和删除同步、30 张截图与长路径混合软换行及慢解码隔离、Qoder CN YOLO 首张预览与删除同步",
     "paths": [
       "project/terminal/"
     ],
@@ -202,7 +209,7 @@
   {
     "id": "release",
     "title": "发行包、安装、更新、回退和技能包",
-    "method": "GitHub／Gitee 双源版本发现、摘要冲突及自动切换回归、更新发现调度离线回归、慢速 ZIP 下载时限和续传范围离线回归、Windows WinHTTP 公开附件回读及独立安装验收",
+    "method": "GitHub／Gitee 双源版本发现、摘要冲突及自动切换回归、更新发现调度和已校验包待重启时的刷新离线回归、慢速 ZIP 下载时限和续传范围离线回归、Windows WinHTTP 公开附件回读及独立安装验收",
     "paths": [],
     "checks": [
       "tests/test_installer.py",

@@ -233,7 +233,7 @@ fn utf8_bom_and_utf16_content_keep_first_last_lines_emoji_and_syntax() {
             .rows
             .iter()
             .flat_map(|r| &r.tokens)
-            .any(|t| t.color == ai_terminal::git::syntax::KEY)
+            .any(|token| token.literal_or_comment && token.color == [137, 180, 250])
     );
     fs::write(root.join("empty"), "").unwrap();
     assert!(

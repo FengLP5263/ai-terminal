@@ -1,4 +1,4 @@
-//! Shared outline file icons: original Tabler SVGs, tint only, rasterized at final physical size.
+//! Shared Tabler outline icons with supersampled coverage at final physical size.
 use egui::{Color32, Rect};
 use std::{
     collections::VecDeque,
@@ -13,21 +13,17 @@ pub struct FileIcon {
     svg: &'static [u8],
 }
 const CACHE_SIZES: usize = 8;
+const SAMPLES_PER_EDGE: usize = 4;
 struct Raster {
     tree: Option<resvg::usvg::Tree>,
     sizes: VecDeque<(usize, egui::TextureHandle)>,
 }
 impl FileIcon {
     fn tree(self) -> Option<resvg::usvg::Tree> {
-        let [r, g, b, _] = self.color.to_array();
-        let tint = format!("#{r:02x}{g:02x}{b:02x}");
-        let svg = std::str::from_utf8(self.svg)
-            .ok()?
-            .replace("currentColor", &tint);
-        resvg::usvg::Tree::from_data(svg.as_bytes(), &resvg::usvg::Options::default()).ok()
+        resvg::usvg::Tree::from_data(self.svg, &resvg::usvg::Options::default()).ok()
     }
     fn cache_id(self) -> egui::Id {
-        egui::Id::new(("file-icon-raster", self.asset, self.color))
+        egui::Id::new(("file-icon-raster", self.asset))
     }
     fn texture(self, ctx: &egui::Context, pixels: usize) -> Option<egui::TextureId> {
         let cache = ctx.data_mut(|d| {
@@ -44,13 +40,14 @@ impl FileIcon {
             return Some(texture.id());
         }
         let tree = cache.tree.as_ref()?;
-        let mut bitmap = resvg::tiny_skia::Pixmap::new(pixels as u32, pixels as u32)?;
+        let samples = pixels * SAMPLES_PER_EDGE;
+        let mut bitmap = resvg::tiny_skia::Pixmap::new(samples as u32, samples as u32)?;
         let scale = resvg::tiny_skia::Transform::from_scale(
-            pixels as f32 / tree.size().width(),
-            pixels as f32 / tree.size().height(),
+            samples as f32 / tree.size().width(),
+            samples as f32 / tree.size().height(),
         );
         resvg::render(tree, scale, &mut bitmap.as_mut());
-        let image = egui::ColorImage::from_rgba_premultiplied([pixels, pixels], bitmap.data());
+        let image = coverage_image(pixels, bitmap.pixels());
         let texture = ctx.load_texture(
             format!("file-{}-{pixels}", self.asset),
             image,
@@ -79,7 +76,7 @@ impl FileIcon {
                 texture,
                 target,
                 Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
+                self.color,
             );
         }
     }
@@ -93,6 +90,31 @@ impl FileIcon {
         response
     }
 }
+fn coverage_image(
+    pixels: usize,
+    samples: &[resvg::tiny_skia::PremultipliedColorU8],
+) -> egui::ColorImage {
+    let mut coverage = vec![0_u16; pixels * pixels];
+    let stride = pixels * SAMPLES_PER_EDGE;
+    for (y, row) in samples.chunks_exact(stride).enumerate() {
+        let row_start = y / SAMPLES_PER_EDGE * pixels;
+        for (x, group) in row.as_chunks::<SAMPLES_PER_EDGE>().0.iter().enumerate() {
+            coverage[row_start + x] += group
+                .iter()
+                .map(|sample| u16::from(sample.alpha()))
+                .sum::<u16>();
+        }
+    }
+    let area = (SAMPLES_PER_EDGE * SAMPLES_PER_EDGE) as u16;
+    egui::ColorImage::new(
+        [pixels, pixels],
+        coverage
+            .into_iter()
+            .map(|sum| Color32::from_white_alpha(((sum + area / 2) / area) as u8))
+            .collect(),
+    )
+}
+
 const BLUE: Color32 = Color32::from_rgb(96, 165, 250);
 const GREEN: Color32 = Color32::from_rgb(134, 239, 172);
 const ORANGE: Color32 = Color32::from_rgb(251, 146, 60);
@@ -596,7 +618,7 @@ pub fn icon(path: &str, binary: bool) -> FileIcon {
 mod tests {
     use super::*;
     #[test]
-    fn svg_cache_is_bounded_and_tints_do_not_share_a_texture() {
+    fn svg_cache_is_bounded_and_reuses_coverage_across_tints() {
         let ctx = egui::Context::default();
         let icon = icon("sample.py", false);
         for pixels in 8..30 {
@@ -604,9 +626,11 @@ mod tests {
         }
         let cache = ctx.data_mut(|d| d.get_temp::<Arc<Mutex<Raster>>>(icon.cache_id()).unwrap());
         assert_eq!(cache.lock().unwrap().sizes.len(), CACHE_SIZES);
-        assert_ne!(
-            super::icon("a.jsx", false).texture(&ctx, 24),
-            super::icon("a.tsx", false).texture(&ctx, 24)
-        );
+        let jsx = super::icon("a.jsx", false);
+        let tsx = super::icon("a.tsx", false);
+        assert_ne!(jsx.color, tsx.color);
+        let coverage = jsx.texture(&ctx, 24);
+        assert!(coverage.is_some());
+        assert_eq!(coverage, tsx.texture(&ctx, 24));
     }
 }

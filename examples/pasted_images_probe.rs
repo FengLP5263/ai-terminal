@@ -98,10 +98,20 @@ impl eframe::App for Probe {
                 modifiers: egui::Modifiers::NONE,
             });
         }
+        if self.stage == 3 && self.frames == 0 {
+            input.focused = true;
+            input.events.push(egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         if self.stage == 4 {
-            std::fs::write(self.output.join("result.json"), serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"synthetic_images":true,"composer":self.agent.label(),"copied_file_fixtures":true,"preview_count":self.paths.len(),"clipboard_access":false,"model_request":false,"pty_pid":self.terminal.pty_id(),"screenshots":self.records})).unwrap()).unwrap();
+            std::fs::write(self.output.join("result.json"), serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"synthetic_images":true,"composer":self.agent.label(),"copied_file_fixtures":true,"preview_count":self.paths.len(),"clipboard_access":false,"escape_closed_preview":true,"model_request":false,"pty_pid":self.terminal.pty_id(),"screenshots":self.records})).unwrap()).unwrap();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -144,12 +154,16 @@ impl eframe::App for Probe {
                         self.point = Some(top + egui::vec2(35.0, 35.0));
                     }
                     self.previews.show(ui);
-                    if self.stage == 2 {
+                    if self.previews.expanded() {
                         self.previews.show_expanded(ui.ctx());
                     }
                 }
             });
         if self.stage == 3 {
+            assert!(
+                !self.previews.expanded(),
+                "Escape did not close the enlarged preview"
+            );
             ai_terminal::settings::show(ui.ctx(), &mut true, &mut self.preferences);
         }
         self.frames += 1;
@@ -179,13 +193,13 @@ fn main() -> eframe::Result {
     let yolo = mode.as_deref() == Some("qodercn-yolo");
     let count = match mode.as_deref() {
         Some("many") => 96u8,
-        Some("qodercn-yolo") => 3u8,
+        Some("qodercn-yolo" | "detail") => 3u8,
         _ => 14u8,
     };
-    let image_size = if mode.as_deref() == Some("portrait") {
-        [200usize, 360usize]
-    } else {
-        [360, 200]
+    let image_size = match mode.as_deref() {
+        Some("portrait") => [200, 360],
+        Some("detail") => [1920, 1080],
+        _ => [360, 200],
     };
     assert!(!output.exists());
     std::fs::create_dir_all(&output).unwrap();
@@ -193,7 +207,12 @@ fn main() -> eframe::Result {
     let paths: Vec<_> = (0..count)
         .map(|n| {
             let pixels = image::RgbImage::from_fn(width as u32, height as u32, |x, y| {
-                let rgb = if n == 0 {
+                let rgb = if n == 0 && mode.as_deref() == Some("detail") {
+                    match (x / 160 + y / 120) % 2 {
+                        0 => [50 + 30 * (x % 8 < 2) as u8, 170, 226],
+                        _ => [24, 66 + 30 * (y % 8 < 2) as u8, 118],
+                    }
+                } else if n == 0 {
                     if (x / 60 + y / 40) % 2 == 0 {
                         [60, 175, 224]
                     } else {

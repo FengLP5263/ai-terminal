@@ -3,7 +3,9 @@ use egui::{FontFamily, FontId, RichText};
 use std::time::Duration;
 
 pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize) {
-    let Some(offer) = &updater.offer else { return };
+    if updater.offer.is_none() {
+        return;
+    }
     let ctx = ui.ctx().clone();
     let label = if updater.ready() {
         tr(&ctx, "更新已准备好", "Update ready")
@@ -31,7 +33,11 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize
     );
     if response.clicked() {
         updater.open = !updater.open;
+        if updater.open {
+            updater.check_now(&ctx);
+        }
     }
+    let Some(offer) = &updater.offer else { return };
     if !updater.open {
         response.clone().on_hover_text(label);
     }
@@ -44,8 +50,7 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize
         .align(egui::RectAlign::BOTTOM_END)
         .gap(6.0)
         .width(width)
-        .frame(egui::Frame::popup(ui.style()).inner_margin(16).corner_radius(9)
-            .fill(ui.visuals().window_fill()).stroke(egui::Stroke::new(1.0, chrome::BORDER)))
+        .frame(ai_terminal::dialogs::popup_frame(ui.style()).inner_margin(16))
         .show(|ui| {
             ui.set_width(width);
             let mut body = egui::TextStyle::Body.resolve(ui.style());

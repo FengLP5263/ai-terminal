@@ -4,6 +4,27 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [Unreleased]
+
+## [0.25.0] - 2026-12-15
+
+### Added
+
+- Edit source and configuration files directly in project tabs with syntax highlighting, line numbers, indentation guides and color emoji. A subtle highlight marks the caret line and a tab dot marks unsaved changes. Saving checks for external changes to the file.
+- Fold or unfold multiline code blocks from the line-number gutter. Copying and saving preserve the complete source. Closing a tab, quitting or restarting for an update offers Save, Don't save and Cancel.
+
+### Improved
+
+- Source views, Git diffs and Markdown code blocks share Catppuccin Mocha. Regular and documentation comments are italicized at different brightness levels. File icons use smoother antialiasing at their displayed size.
+- Drag the left divider to collapse or expand the sidebar, with a smooth transition across the threshold. Both toolbar orientations use icons of the same size. The divider highlights on hover and drag.
+- Dialogs share a title bar, border and confirmation button style. Successfully copying a diagnostics report shows a green message.
+
+### Fixed
+
+- Keep checking for newer updates after a package is verified. Reopening the update popup triggers an immediate check.
+- Fit image previews to physical pixels, preserve more detail when enlarging pasted images, and close previews with Esc.
+- Align the file search field with the panel's right margin and place the clear button inside the field.
+
 ## [0.24.3] - 2026-12-14
 
 ### Fixed

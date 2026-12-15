@@ -532,6 +532,7 @@ pub struct App {
     rename_text: String,
     close_session: Option<String>,
     confirm_exit: bool,
+    confirm_file_exit: bool,
     allow_exit: bool,
     closing: Option<ShutdownPhase>,
     shutdown_saved: bool,
@@ -712,6 +713,7 @@ impl App {
             rename_text: String::new(),
             close_session: None,
             confirm_exit: false,
+            confirm_file_exit: false,
             allow_exit: false,
             closing: None,
             shutdown_saved: false,
@@ -940,6 +942,7 @@ impl App {
     fn terminal_surface_visible(&self) -> bool {
         self.can_draw
             && !self.confirm_exit
+            && !self.confirm_file_exit
             && self.git.as_ref().is_none_or(|g| g.patch.is_none())
             && self.project_files.file.is_none()
             && !self.project_view.has_documents()
@@ -966,12 +969,14 @@ impl App {
         self.sync_visibility();
     }
 
-    fn close_project_document(&mut self, ctx: &egui::Context, diff: bool) {
-        self.project_view
-            .close_document(ctx, &mut self.project_files, self.git.as_mut(), diff);
-        self.terminal_focus_pending = true;
+    fn close_project_document(&mut self, ctx: &egui::Context, diff: bool) -> bool {
+        let closed =
+            self.project_view
+                .close_document(ctx, &mut self.project_files, self.git.as_mut(), diff);
+        self.terminal_focus_pending |= closed;
         self.sync_visibility();
         ctx.request_repaint();
+        closed
     }
 
     fn activate(&mut self, id: String, ctx: &egui::Context) {
@@ -1024,9 +1029,24 @@ impl App {
         // Selection is persisted on exit; switching terminals never writes to disk.
     }
     fn begin_shutdown(&mut self, ctx: &egui::Context) {
-        if self.closing.is_some() {
+        if self.closing.is_some() || self.confirm_file_exit {
             return;
         }
+        if self.project_view.has_unsaved_edits() {
+            self.confirm_exit = false;
+            self.confirm_file_exit = true;
+            self.project_view.suspend_tab_prompts();
+            if !self.can_draw || ctx.input(|input| input.viewport().minimized == Some(true)) {
+                ai_terminal::floating::restore_main(ctx);
+            }
+            self.sync_visibility();
+            ctx.request_repaint();
+            return;
+        }
+        self.start_shutdown(ctx);
+    }
+
+    fn start_shutdown(&mut self, ctx: &egui::Context) {
         let workspace = self.workspace_snapshot();
         let path = self.directory.join("sessions.json");
         let skip_save = self.load_failed || self.smoke;
@@ -1124,6 +1144,7 @@ impl App {
         }
         if !self.load_failed
             && !self.confirm_exit
+            && !self.confirm_file_exit
             && self
                 .updater
                 .as_mut()
@@ -1169,6 +1190,7 @@ impl App {
             }
         }
         self.receive_events(ctx);
+        self.project_view.poll_editors(&mut self.project_files);
         self.poll_control(ctx);
         if self.closing.is_some() {
             return;
@@ -1563,14 +1585,14 @@ impl App {
         if let Some(shell) = actions.create {
             self.new_shell(shell, ctx);
         }
+        if let Some(width) = actions.resize_width {
+            self.preferences.sidebar_width = width;
+        }
         if actions.toggle {
             self.preferences.sidebar_collapsed = !self.preferences.sidebar_collapsed;
             self.terminal_focus_pending = true;
-            self.preferences_changed(ctx);
-        } else if !self.preferences.sidebar_collapsed
-            && (actions.width - self.preferences.sidebar_width).abs() > 0.5
-        {
-            self.preferences.sidebar_width = actions.width;
+        }
+        if actions.toggle || actions.resize_width.is_some() {
             self.preferences_changed(ctx);
         }
         if let Some(id) = actions.select {
@@ -1688,10 +1710,20 @@ impl App {
             .iter()
             .position(|s| Some(&s.spec.id) == self.active.as_ref());
         let mut fallback = None;
+        let surface = if self.project_files.file.is_some() {
+            ai_terminal::chrome::DOCUMENT_BG
+        } else {
+            BG
+        };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(12))
+            .frame(egui::Frame::new().fill(surface).inner_margin(12))
             .show(ui, |ui| {
                 let Some(index) = selected else {
+                    if self.project_view.has_documents()
+                        && self.project_view.document(ui, &mut self.project_files, self.git.as_mut())
+                    {
+                        return;
+                    }
                     if let Some(updater) = self.updater.as_mut().filter(|u| u.offer.is_some()) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             update_ui::button(ui, updater, 0, 0);
@@ -1707,6 +1739,7 @@ impl App {
                     && self.close_session.is_none()
                     && self.delete_avatar.is_none()
                     && !self.confirm_exit
+                    && !self.confirm_file_exit
                     && !self.settings_open
                     && !self.search.open
                     && !self.diagnostics.open
@@ -1793,7 +1826,7 @@ impl App {
                         .set_drag_selection(coding_cli)
                         .set_theme(self.theme.clone())
                         .set_font(self.font.clone())
-                        .set_snapshot_only(self.confirm_exit)
+                        .set_snapshot_only(self.confirm_exit || self.confirm_file_exit)
                         .set_focus(focus)
                         .request_focus(focus && std::mem::take(&mut self.terminal_focus_pending))
                         .set_size(size);
@@ -1801,7 +1834,7 @@ impl App {
                         view = view.observe_image_paste(&mut observer);
                     }
                     self.terminal_rect = Some(ui.add(view).rect);
-                    if previews_enabled && !self.confirm_exit {
+                    if previews_enabled && !self.confirm_exit && !self.confirm_file_exit {
                         let was_expanded = previews.expanded();
                         previews.reconcile(&ctx, agent, backend.last_content());
                         if was_expanded && !previews.expanded() {
@@ -1868,6 +1901,29 @@ impl App {
         self.activate(id, ctx);
     }
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.confirm_file_exit {
+            use ai_terminal::project_ui::ExitSaveStatus;
+            match self
+                .project_view
+                .confirm_exit_edits(ctx, &self.project_files)
+            {
+                ExitSaveStatus::Pending => {}
+                ExitSaveStatus::Ready => {
+                    self.confirm_file_exit = false;
+                    self.start_shutdown(ctx);
+                }
+                ExitSaveStatus::Cancelled => {
+                    self.confirm_file_exit = false;
+                    if let Some(updater) = &mut self.updater {
+                        updater.cancel_shutdown();
+                    }
+                    self.terminal_focus_pending = true;
+                    self.sync_visibility();
+                    ctx.request_repaint();
+                }
+            }
+            return;
+        }
         if let Some((create, id)) = self.group_edit.clone() {
             let mut open = true;
             let done = ai_terminal::dialogs::name_input(
@@ -2321,7 +2377,9 @@ impl eframe::App for App {
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if self.sessions.iter().any(|s| s.backend.is_some()) {
+            if self.confirm_file_exit || self.project_view.has_unsaved_edits() {
+                self.begin_shutdown(&ctx);
+            } else if self.sessions.iter().any(|s| s.backend.is_some()) {
                 self.confirm_exit = true;
                 self.sync_visibility();
             } else {
@@ -2339,6 +2397,7 @@ impl eframe::App for App {
         self.frames += 1;
         self.smoke_step(&ctx);
         if !self.confirm_exit
+            && !self.confirm_file_exit
             && !self.settings_open
             && !self.diagnostics.open
             && self.rename.is_none()
@@ -2352,6 +2411,7 @@ impl eframe::App for App {
         }
         if !self.search.open
             && !self.diagnostics.open
+            && !self.confirm_file_exit
             && ctx.input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
             })

@@ -30,4 +30,4 @@
 
 0.8.0 预览：右侧首行只显示仓库名与刷新／收起，不再重复 Git 标题、分支和增删统计；分支与行数保留在终端顶部。非仓库／尚无快照时顶部不显示 Git 占位。未跟踪行显示绿色 U，悬停给出完整中文说明，暂存与冲突说明保持区分。
 
-0.8.0-preview.2 使用 two-face 0.5.2+bat-0.26.1 扩展语法与 Oniguruma，覆盖 PowerShell（ps1/psm1/psd1）、CMD/批处理、Bash、Python、JS/JSX、真正的 TS/TSX、Dockerfile、TOML、INI、环境配置、YAML、JSON/JSONC 和 Markdown。关键字、变量、参数、类型、命令、字符串、数字和注释按各语言规则区分，并非每个语法都会分类所有标识符。识别 .bashrc/.zshrc、Dockerfile.dev、.env.production，以及无扩展名脚本的内存首行；不读取其他文件或执行解释器。多行注释／字符串分别维护旧新状态，仍保留语法预算、普通文本回退、源文、缩进和差异背景。
+0.8.0-preview.2 使用 two-face 0.5.2+bat-0.26.1 扩展语法与 Oniguruma，覆盖 PowerShell（ps1/psm1/psd1）、CMD/批处理、Bash、Python、JS/JSX、真正的 TS/TSX、Dockerfile、TOML、INI、环境配置、YAML、JSON/JSONC 和 Markdown。关键字、变量、参数、类型、命令、字符串、数字和注释按各语言规则区分，并非每个语法都会分类所有标识符。识别 .bashrc/.zshrc、Dockerfile.dev、.env.production，以及无扩展名脚本的内存首行；不读取其他文件或执行解释器。多行注释／字符串分别维护旧新状态，仍保留语法预算、普通文本回退、源文、缩进和差异背景。源码、Git 差异和 Markdown 代码块共用 Catppuccin Mocha。普通注释采用主题的灰色，文档注释采用同套调色板中更亮的 Subtext 0。两者沿用主题的斜体样式。折叠使用语法分类识别注释与字符串。

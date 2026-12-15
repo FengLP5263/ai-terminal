@@ -47,6 +47,7 @@ pub(super) struct Readers<'a> {
     pub client: &'a mut FileClient,
     pub git: Option<&'a mut GitClient>,
     pub preview: &'a mut View,
+    pub editors: &'a mut super::edit::Editors,
 }
 
 impl Readers<'_> {
@@ -224,7 +225,16 @@ impl Tabs {
         self.reveal = true;
     }
 
-    fn close(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, index: usize) {
+    fn close(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, index: usize) -> bool {
+        if let (Some(root), Target::File(path)) =
+            (&readers.client.root, &self.entries[index].target)
+            && !readers.editors.close_tab(ctx, root, path)
+        {
+            if self.active != Some(index) {
+                self.select(ctx, readers, index);
+            }
+            return false;
+        }
         if self.active == Some(index) {
             if readers.client.file.is_some() {
                 readers.client.close_file();
@@ -239,21 +249,31 @@ impl Tabs {
                 .active
                 .map(|active| active - usize::from(index < active));
         }
+        true
     }
 
-    pub fn close_current(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, diff: bool) {
+    pub fn close_current(
+        &mut self,
+        ctx: &egui::Context,
+        readers: &mut Readers<'_>,
+        diff: bool,
+    ) -> bool {
         self.track(readers.client, readers.git.as_deref());
         if let Some(index) = self.active
             && matches!(self.entries[index].target, Target::Diff(..)) == diff
         {
-            self.close(ctx, readers, index);
+            self.close(ctx, readers, index)
+        } else {
+            true
         }
     }
 
     pub fn apply(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, action: TabAction) {
         match action {
             TabAction::Select(index) => self.select(ctx, readers, index),
-            TabAction::Close(index) => self.close(ctx, readers, index),
+            TabAction::Close(index) => {
+                self.close(ctx, readers, index);
+            }
         }
     }
 
@@ -271,6 +291,7 @@ impl Tabs {
         root: Option<&Path>,
         patch: Option<&PatchResult>,
         waiting: bool,
+        editors: &super::edit::Editors,
     ) -> Option<TabAction> {
         let active = self.active?;
         if !self.multiple() && !waiting {
@@ -281,6 +302,14 @@ impl Tabs {
         let font = font(ui);
         let mut change = None;
         let mut close = None;
+        let spacing = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let band = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(band.min, egui::vec2(band.width(), chrome::CONTROL)),
+            0,
+            egui::Color32::from_gray(17),
+        );
         ui.scope(|ui| {
             ui.spacing_mut().scroll = egui::style::ScrollStyle {
                 bar_width: 4.0,
@@ -369,7 +398,7 @@ impl Tabs {
                                     rect,
                                     0,
                                     if active == index {
-                                        chrome::SELECTED
+                                        chrome::DOCUMENT_BG
                                     } else {
                                         chrome::HOVER
                                     },
@@ -378,7 +407,7 @@ impl Tabs {
                             if active == index {
                                 ui.painter().hline(
                                     rect.x_range(),
-                                    rect.bottom() - 1.0,
+                                    rect.top() + 1.0,
                                     egui::Stroke::new(1.5, chrome::WORKING),
                                 );
                                 if reveal {
@@ -424,43 +453,22 @@ impl Tabs {
                                     egui::pos2(open_rect.right(), rect.top()),
                                     rect.max,
                                 );
-                                let response = ui
-                                    .interact(
-                                        hit,
-                                        ui.make_persistent_id(("close-document-tab", &tab.target)),
-                                        egui::Sense::click(),
-                                    )
-                                    .on_hover_text(locale.text("关闭标签页", "Close tab"));
-                                response.widget_info(|| {
-                                    egui::WidgetInfo::labeled(
-                                        egui::WidgetType::Button,
-                                        true,
-                                        locale.text("关闭标签页", "Close tab"),
-                                    )
-                                });
-                                if response.hovered() {
-                                    ui.painter().rect_filled(hit.shrink(3.0), 0, chrome::HOVER);
-                                }
-                                chrome::paint_action(
-                                    ui.painter(),
-                                    egui::Rect::from_center_size(
-                                        hit.center(),
-                                        egui::Vec2::splat(13.0),
-                                    ),
-                                    chrome::ActionIcon::Close,
-                                    chrome::SECONDARY,
-                                );
-                                if response.clicked() {
+                                let unsaved = matches!(&tab.target, Target::File(path)
+                                    if root.is_some_and(|root| editors.unsaved(root, path)));
+                                if super::document_close(
+                                    ui,
+                                    hit,
+                                    ui.make_persistent_id(("close-document-tab", &tab.target)),
+                                    unsaved,
+                                ) {
                                     close = Some(index);
                                 }
                             }
                         }
                     });
-                    // Keep the scroll handle below the label and active underline.
-                    ui.add_space(5.0);
                 });
         });
-        ui.separator();
+        ui.spacing_mut().item_spacing.y = spacing;
         close
             .map(TabAction::Close)
             .or_else(|| change.map(TabAction::Select))

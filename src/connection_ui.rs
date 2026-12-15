@@ -20,7 +20,7 @@ pub fn show(ui: &mut egui::Ui, agent: Agent, status: &Status) -> egui::Response 
             "查看状态连接",
             "View status connection",
         ));
-    egui::Popup::menu(&control).show(|ui| {
+    egui::Popup::menu(&control).frame(crate::dialogs::popup_frame(ui.style())).show(|ui| {
         ui.set_width(300.0);
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.strong(crate::i18n::tr(ui.ctx(),"会话状态","Session status"));

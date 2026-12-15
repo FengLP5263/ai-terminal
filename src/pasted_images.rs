@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use egui::{ColorImage, TextureHandle, Vec2};
+use egui::{ColorImage, TextureHandle};
 use egui_term::{ImagePasteSource, RenderableContent};
 
 mod cache;
@@ -18,7 +18,7 @@ use crate::model::Agent;
 use cache::{PreparedPreview, PreviewTexture};
 use draft::{Draft, FileRegion};
 
-const MAX_EDGE: u32 = 640;
+const MAX_EDGE: u32 = 2560;
 const MAX_SOURCE_PIXELS: u64 = 32_000_000;
 const PASTE_TIMEOUT: Duration = Duration::from_secs(15);
 // Cold Codex startup may briefly replace the recognized editor with a blank
@@ -785,6 +785,12 @@ impl Previews {
     }
 
     pub fn show_expanded(&mut self, ctx: &egui::Context) -> bool {
+        if self.expanded.is_some()
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.close_expanded();
+            return true;
+        }
         let Some(texture) = self
             .items
             .iter()
@@ -805,23 +811,25 @@ impl Previews {
             self.expanded_texture = Some((id, texture.enlarged(ctx)));
         }
         let texture = &self.expanded_texture.as_ref().unwrap().1;
+        let pixels = texture.size_vec2();
+        let points_per_pixel = 1.0 / ctx.pixels_per_point();
         let locale = crate::i18n::locale(ctx);
         let mut open = true;
-        let available = (ctx.content_rect().size() - Vec2::splat(64.0)).max(Vec2::splat(1.0));
-        egui::Window::new(locale.text("图片预览", "Image preview"))
-            .id(egui::Id::new("clipboard-image-expanded"))
-            .open(&mut open)
-            .collapsible(false)
-            .fixed_size(available)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                let (canvas, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-                let scale = (canvas.width() / size.x)
-                    .min(canvas.height() / size.y)
-                    .min(2.0);
-                let rect = egui::Rect::from_center_size(canvas.center(), size * scale);
-                egui::Image::new(texture).paint_at(ui, rect);
-            });
+        let available = crate::dialogs::preview_canvas_size(ctx);
+        crate::dialogs::window(
+            egui::Id::new("clipboard-image-expanded"),
+            locale.text("图片预览", "Image preview"),
+            &mut open,
+            available.x,
+        )
+        .show(ctx, |ui| {
+            let (canvas, _) = ui.allocate_exact_size(available, egui::Sense::hover());
+            let scale = (canvas.width() / size.x)
+                .min(canvas.height() / size.y)
+                .min((pixels.x / size.x).min(pixels.y / size.y) * points_per_pixel);
+            let rect = egui::Rect::from_center_size(canvas.center(), size * scale);
+            egui::Image::new(texture).paint_at(ui, rect);
+        });
         if !open {
             self.close_expanded();
             return true;
@@ -1608,13 +1616,14 @@ mod tests {
             );
             assert!(screen.contains_rect(image));
             let source = egui::vec2(size[0] as f32, size[1] as f32);
-            let space = screen.size() - Vec2::splat(64.0);
+            let space = screen.size() - egui::Vec2::splat(64.0);
             // Outer window dimensions include its frame and title bar.
-            let min_content = space - egui::vec2(20.0, 56.0);
+            let min_content = space - egui::vec2(36.0, 60.0);
+            let pixel_fit = output.pixels_per_point.recip();
             let min_fit = (min_content.x / source.x)
                 .min(min_content.y / source.y)
-                .min(2.0);
-            let max_fit = (space.x / source.x).min(space.y / source.y).min(2.0);
+                .min(pixel_fit);
+            let max_fit = (space.x / source.x).min(space.y / source.y).min(pixel_fit);
             let largest = source.max_elem();
             assert!(
                 (largest * min_fit - 2.0..=largest * max_fit + 2.0)
@@ -2883,9 +2892,9 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
 
     #[test]
     fn bounds_and_aspect_ratio() {
-        assert_eq!(preview_size(3840, 2160), Some([640, 360]));
+        assert_eq!(preview_size(3840, 2160), Some([2560, 1440]));
         assert_eq!(preview_size(100, 200), Some([100, 200]));
-        assert_eq!(preview_size(1, 10000), Some([1, 640]));
+        assert_eq!(preview_size(1, 10000), Some([1, 2560]));
         assert_eq!(preview_size(u32::MAX, u32::MAX), None);
         assert_eq!(preview_size(0, 20), None);
     }
@@ -2922,7 +2931,7 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
             DeleteObject(bitmap);
         }
         let preview = result.unwrap();
-        assert_eq!(preview.size, [640, 360]);
+        assert_eq!(preview.size, [1280, 720]);
         assert_eq!(preview.pixels[0], egui::Color32::from_rgb(210, 90, 20));
     }
 
@@ -2932,7 +2941,7 @@ function draw([string]$draft){[Console]::Write($e+'[2J'+$e+'[H[Image #99] histor
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
         let preview = png_preview(bytes.get_ref()).unwrap();
-        assert_eq!(preview.size, [640, 360]);
+        assert_eq!(preview.size, [1280, 720]);
         assert!(png_preview(b"not a PNG").is_none());
         let ctx = egui::Context::default();
         let mut a = Previews::default();

@@ -67,15 +67,12 @@ pub fn show_with_diagnostics(
     let locale = i18n::locale(ctx);
     let width = (ctx.content_rect().width() - 64.0).clamp(200.0, 480.0);
     dialogs::window(
-        ctx,
         egui::Id::new("app-settings-window"),
         locale.text("设置", "Settings"),
         open,
         width,
     )
     .show(ctx, |ui| {
-        dialogs::body(ui);
-        ui.set_width(width);
         section(ui, locale.text("外观", "Appearance"), |ui| {
             row(
                 ui,
