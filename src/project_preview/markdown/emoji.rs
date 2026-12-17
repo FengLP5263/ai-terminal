@@ -1,36 +1,51 @@
-//! Apply native color glyphs to labels emitted by the Markdown renderer.
+//! Center text in CSS line boxes and apply native color emoji to preview labels.
 use egui::{Color32, Pos2, Rect, Shape, Ui, epaint::TextShape, layers::ShapeIdx};
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn paint_labels(ui: &mut Ui, has_emoji: bool, show: impl FnOnce(&mut Ui)) {
-    if !has_emoji || !cfg!(windows) {
-        show(ui);
-        return;
-    }
+    // Measure the primary face once. Code, bold and CJK runs have different
+    // ascenders, but share a single alphabetic baseline in the same line box.
+    let family = egui::FontFamily::Name(crate::appearance::MARKDOWN_BODY_FAMILY.into());
+    let baseline_from_center =
+        crate::ui_text::baseline_from_center(ui.ctx(), egui::FontId::new(super::BODY, family))
+            / super::BODY;
     let layer = ui.layer_id();
     let start = ui.graphics_mut(|layers| layers.entry(layer).next_idx().0);
     show(ui);
     let labels = ui.graphics_mut(|layers| {
-        layers
-            .entry(layer)
-            .all_entries()
-            .enumerate()
-            .skip(start)
-            .filter_map(|(index, entry)| {
-                let Shape::Text(text) = &entry.shape else {
-                    return None;
+        let list = layers.entry(layer);
+        let mut labels = Vec::new();
+        for index in start..list.next_idx().0 {
+            let index = ShapeIdx(index);
+            list.mutate_shape(index, |entry| {
+                let Shape::Text(text) = &mut entry.shape else {
+                    return;
                 };
-                (text.angle == 0.0
-                    && entry.clip_rect.intersects(text.visual_bounding_rect())
+                if text.angle != 0.0 || !entry.clip_rect.intersects(text.visual_bounding_rect()) {
+                    return;
+                }
+                if let Some(section) = text.galley.job.sections.first()
+                    && let egui::FontFamily::Name(name) = &section.format.font_id.family
+                    && name.starts_with("markdown-")
+                    && let Some(height) = section.format.line_height
+                {
+                    let offset = baseline_from_center * section.format.font_id.size;
+                    crate::ui_text::align_baselines(&mut text.galley, height * 0.5 + offset);
+                }
+                if has_emoji
+                    && cfg!(windows)
                     && text
                         .galley
                         .text()
                         .graphemes(true)
-                        .any(crate::ui_text::is_emoji))
-                .then(|| (ShapeIdx(index), entry.clip_rect, text.clone()))
-            })
-            .collect::<Vec<_>>()
+                        .any(crate::ui_text::is_emoji)
+                {
+                    labels.push((index, entry.clip_rect, text.clone()));
+                }
+            });
+        }
+        labels
     });
     for (index, clip, mut label) in labels {
         let meshes = color_glyphs(ui, clip, &mut label);

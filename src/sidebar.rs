@@ -1077,17 +1077,7 @@ pub fn show_with_groups(
         Pos2::new(panel.right() + 6.0, panel.bottom()),
     );
     let resize = ui.interact(grip, resize_id, Sense::drag());
-    let widgets = &ui.visuals().widgets;
-    let stroke = if resize.dragged() {
-        widgets.active.fg_stroke
-    } else if resize.hovered() {
-        widgets.hovered.fg_stroke
-    } else {
-        widgets.noninteractive.bg_stroke
-    };
-    if resize.hovered() || resize.dragged() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-    }
+    let stroke = chrome::resize_stroke(ui, &resize);
     ui.painter()
         .vline(panel.right() - stroke.width * 0.5, panel.y_range(), stroke);
     actions

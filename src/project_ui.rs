@@ -22,9 +22,10 @@ const SEARCH_INPUT_ID: &str = "project-file-search";
 const FOLD_GUTTER: f32 = 14.0;
 
 pub(crate) fn source_gutter(last_line: usize, digit_width: f32) -> (f32, f32) {
-    let digits = (last_line.max(1).ilog10() + 1).max(2);
-    let number_right = 4.0 + digits as f32 * digit_width;
-    (number_right, number_right + 10.0 + FOLD_GUTTER)
+    // Match the editor’s five-digit minimum, folding lane and line decoration gap.
+    let digits = (last_line.max(1).ilog10() + 1).max(5);
+    let number_right = (digits as f32 * digit_width).round() + 3.0;
+    (number_right, number_right + 12.0 + FOLD_GUTTER)
 }
 
 fn document_surface(ui: &egui::Ui) {
@@ -42,6 +43,9 @@ fn font(ui: &egui::Ui) -> FontId {
     let mut font = egui::TextStyle::Body.resolve(ui.style());
     font.family = FontFamily::Monospace;
     font
+}
+fn navigation_font(ui: &egui::Ui) -> FontId {
+    FontId::proportional(egui::TextStyle::Body.resolve(ui.style()).size)
 }
 fn glyph_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("codicons".into()))
@@ -109,7 +113,14 @@ pub fn project_button(
         );
     })
 }
-fn tab(ui: &mut egui::Ui, glyph: &str, label: &str, selected: bool, width: f32) -> egui::Response {
+fn tab(
+    ui: &mut egui::Ui,
+    glyph: &str,
+    label: &str,
+    selected: bool,
+    width: f32,
+    show_label: bool,
+) -> egui::Response {
     let font = font(ui);
     let mut text = egui::text::LayoutJob::default();
     text.append(
@@ -121,20 +132,27 @@ fn tab(ui: &mut egui::Ui, glyph: &str, label: &str, selected: bool, width: f32) 
             ..Default::default()
         },
     );
-    text.append(
-        &format!(" {label}"),
-        0.0,
-        egui::TextFormat {
-            font_id: font,
-            color: chrome::TEXT,
-            ..Default::default()
-        },
-    );
-    ui.add_sized(
+    if show_label {
+        text.append(
+            &format!(" {label}"),
+            0.0,
+            egui::TextFormat {
+                font_id: font,
+                color: chrome::TEXT,
+                ..Default::default()
+            },
+        );
+    }
+    let response = ui.add_sized(
         [width, chrome::CONTROL],
-        egui::Button::selectable(selected, text).truncate(),
-    )
-    .on_hover_text(label)
+        egui::Button::selectable(selected, text)
+            .stroke(egui::Stroke::NONE)
+            .truncate(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
+    });
+    response.on_hover_text(label)
 }
 pub fn error_message(error: &FileError, locale: i18n::Locale) -> String {
     match error {
@@ -343,9 +361,10 @@ impl FileView {
                 }
             }
         }
-        let font = font(ui);
+        let font = navigation_font(ui);
         ui.style_mut().override_font_id = Some(font.clone());
-        let height = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let height = (ui.fonts_mut(|fonts| fonts.row_height(&font)) + 6.0).max(22.0);
         let selected = client.file.as_ref().map(|f| f.path.clone());
         let mut toggle = None;
         let mut open = None;
@@ -450,7 +469,7 @@ impl FileView {
                                 );
                             }
                             _ => {
-                                file_icons::icon(&entry.name, false).paint(
+                                file_icons::icon(&entry.path.to_string_lossy(), false).paint(
                                     ui,
                                     egui::Rect::from_center_size(
                                         egui::pos2(left + font.size / 2.0, center),
@@ -620,8 +639,8 @@ fn search_results(
     } else if search.result.is_some() && results.entries.is_empty() {
         ui.weak(locale.text("未找到匹配项", "No matches found"));
     }
-    let font = font(ui);
-    let path_font = egui::FontId::new((font.size - 2.0).max(1.0), font.family.clone());
+    let font = navigation_font(ui);
+    let path_font = egui::FontId::proportional((font.size - 2.0).max(1.0));
     let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
     let path_height = ui.fonts_mut(|fonts| fonts.row_height(&path_font));
     let row_height = line_height + path_height + 8.0;
@@ -670,7 +689,7 @@ fn search_results(
                     chrome::WORKING,
                 );
             } else {
-                file_icons::icon(&name, false).paint(ui, icon_rect);
+                file_icons::icon(&path.to_string_lossy(), false).paint(ui, icon_rect);
             }
             let bounds = egui::Rect::from_min_max(
                 egui::pos2(icon_rect.right() + 7.0, rect.top() + 3.0),
@@ -769,20 +788,31 @@ pub fn panel(
                             .size()
                             .x
                         + 18.0;
-                    let fraction = (available / (file_width + git_width)).min(1.0);
+                    let show_labels = available >= file_width + git_width;
+                    let icon_width = (available / 2.0).min(chrome::CONTROL);
                     if tab(
                         ui,
                         PROJECT_FILES_ICON,
                         files_label,
                         *files_open,
-                        file_width * fraction,
+                        if show_labels { file_width } else { icon_width },
+                        show_labels,
                     )
                     .clicked()
                     {
                         *files_open = true;
                         *git_open = false;
                     }
-                    if tab(ui, "\u{ec6f}", "Git", *git_open, git_width * fraction).clicked() {
+                    if tab(
+                        ui,
+                        "\u{ec6f}",
+                        "Git",
+                        *git_open,
+                        if show_labels { git_width } else { icon_width },
+                        show_labels,
+                    )
+                    .clicked()
+                    {
                         *git_open = true;
                         *files_open = false;
                     }
@@ -977,31 +1007,55 @@ impl FileView {
         if !tabs.has_document() {
             return false;
         }
+        // A fade darkens pinned headings and line numbers when the document scrolls.
+        ui.spacing_mut().scroll.fade.strength = 0.0;
         let multiple = tabs.multiple();
         let patch = readers.git.as_deref().and_then(|git| git.patch.as_ref());
         let state = readers.client.file.clone();
         let waiting = state.is_none() && patch.is_none();
+        let ctx = ui.ctx().clone();
+        let mut switch = state.as_ref().and_then(|state| {
+            let data = state.data.as_ref()?;
+            readers.preview.prepare(&ctx, &state.path, data);
+            let alternate = data.markdown.is_some()
+                || (data.image.is_some()
+                    && crate::project_files::edit::is_svg(&state.path)
+                    && data.page.total_bytes <= crate::project_files::edit::MAX_EDIT_BYTES as u64);
+            alternate.then(|| readers.preview.controls().0)
+        });
         let action = tabs.show(
             ui,
             readers.client.root.as_deref(),
             patch,
             waiting,
             readers.editors,
+            switch.as_mut(),
         );
-        let ctx = ui.ctx().clone();
         if let Some(state) = state {
             let root = readers.client.root.clone();
-            let alternate_view = state.data.as_ref().is_some_and(|data| {
-                data.markdown.is_some()
-                    || (data.image.is_some()
-                        && crate::project_files::edit::is_svg(&state.path)
-                        && data.page.total_bytes
-                            <= crate::project_files::edit::MAX_EDIT_BYTES as u64)
-            });
-            if let Some(data) = &state.data {
-                readers.preview.prepare(&ctx, &state.path, data);
+            let editor = root
+                .as_ref()
+                .and_then(|root| readers.editors.active(root, &state.path));
+            let dirty = root
+                .as_ref()
+                .is_some_and(|root| readers.editors.unsaved(root, &state.path));
+            let editable =
+                can_edit(&state) && editor.is_none_or(|editor| editor.unavailable().is_none());
+            let saving = editor.is_some_and(edit::Editor::saving);
+            let close = !multiple
+                && file_header(
+                    ui,
+                    &state,
+                    root.as_deref(),
+                    dirty,
+                    saving,
+                    editable,
+                    switch.as_mut(),
+                );
+            let source = switch.unwrap_or(true);
+            if switch.is_some() {
+                readers.preview.set_source(source);
             }
-            let source = !alternate_view || readers.preview.controls().0;
             if let Some(root) = &root
                 && let Some(data) = &state.data
                 && source
@@ -1009,16 +1063,11 @@ impl FileView {
             {
                 readers.editors.open(&ctx, root, &state.path, data.stamp);
             }
-            let editor = root
-                .as_ref()
-                .and_then(|root| readers.editors.active(root, &state.path));
-            let editing = source && editor.is_some_and(|editor| editor.unavailable().is_none());
-            let dirty = root
-                .as_ref()
-                .is_some_and(|root| readers.editors.unsaved(root, &state.path));
-            let editable =
-                can_edit(&state) && editor.is_none_or(|editor| editor.unavailable().is_none());
-            let close = !multiple && file_header(ui, &state, root.as_deref(), dirty, editable);
+            let editing = source
+                && root
+                    .as_ref()
+                    .and_then(|root| readers.editors.active(root, &state.path))
+                    .is_some_and(|editor| editor.unavailable().is_none());
             if close
                 || (!editing
                     && state.data.as_ref().is_some_and(|data| data.image.is_some())
@@ -1029,25 +1078,32 @@ impl FileView {
             {
                 tabs.close_current(&ctx, &mut readers, false);
             } else if editing && let Some(root) = &root {
-                if alternate_view {
+                if switch.is_none() && crate::project_media::markdown_path(&state.path) {
                     document_surface(ui);
-                    let mut source = true;
-                    ui.horizontal(|ui| {
-                        crate::project_preview::View::source_switch(ui, &mut source)
+                    chrome::document_details(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(i18n::tr(&ctx, "源码", "Source"));
+                            ui.weak(i18n::tr(
+                                &ctx,
+                                "内容超出 Markdown 预览限制。",
+                                "This content exceeds the Markdown preview limits.",
+                            ));
+                        });
                     });
-                    readers.preview.set_source(source);
-                } else if crate::project_media::markdown_path(&state.path) {
-                    document_surface(ui);
-                    ui.label(i18n::tr(&ctx, "源码", "Source"));
-                    ui.weak(i18n::tr(
-                        &ctx,
-                        "内容超出 Markdown 预览限制。",
-                        "This content exceeds the Markdown preview limits.",
-                    ));
                 }
-                readers.editors.show(ui, root, &state.path);
-            } else if let Some(link) = show_file(ui, readers.client, readers.preview, &state) {
-                tabs.open(&ctx, &mut readers, &link);
+                readers
+                    .editors
+                    .show(ui, root, &state.path, multiple || switch.is_some());
+            } else {
+                if !source
+                    && dirty
+                    && let Some(root) = &root
+                {
+                    readers.editors.preview_status(ui, root, &state.path);
+                }
+                if let Some(link) = show_file(ui, readers.client, readers.preview, &state) {
+                    tabs.open(&ctx, &mut readers, &link);
+                }
             }
         } else if let Some(patch) = patch {
             if multiple {
@@ -1057,7 +1113,7 @@ impl FileView {
             }
         } else {
             let locale = i18n::locale(&ctx);
-            ui.weak(locale.text("正在读取文件差异…", "Reading file diff…"));
+            chrome::document_notice(ui, locale.text("正在读取文件差异…", "Reading file diff…"));
         }
         if let Some(action) = action {
             tabs.apply(&ctx, &mut readers, action);
@@ -1095,7 +1151,7 @@ fn show_file(
     ui.style_mut().override_font_id = Some(font.clone());
     document_surface(ui);
     if state.loading && state.data.is_none() {
-        ui.weak(locale.text("正在读取文件…", "Reading file…"));
+        chrome::document_notice(ui, locale.text("正在读取文件…", "Reading file…"));
     }
     if let Some(error @ (FileError::Binary | FileError::Unsupported)) = &state.error {
         let area = ui.available_rect_before_wrap();
@@ -1123,7 +1179,7 @@ fn show_file(
                 if ui
                     .add_sized(
                         [108.0_f32.min(width), chrome::CONTROL],
-                        egui::Button::new(locale.text("重新加载", "Reload")),
+                        chrome::document_button(locale.text("重新加载", "Reload")),
                     )
                     .clicked()
                 {
@@ -1132,10 +1188,15 @@ fn show_file(
             },
         );
     } else if let Some(error) = &state.error {
-        ui.colored_label(chrome::WAITING, error_message(error, locale));
-        if ui.button(locale.text("重新加载", "Reload")).clicked() {
-            client.reload_file();
-        }
+        chrome::document_details(ui, |ui| {
+            ui.colored_label(chrome::WAITING, error_message(error, locale));
+            if ui
+                .add(chrome::document_button(locale.text("重新加载", "Reload")))
+                .clicked()
+            {
+                client.reload_file();
+            }
+        });
     }
     state
         .data
@@ -1148,7 +1209,9 @@ fn file_header(
     state: &crate::project_files::FileState,
     root: Option<&Path>,
     dirty: bool,
+    saving: bool,
     editable: bool,
+    switch: Option<&mut bool>,
 ) -> bool {
     let font = font(ui);
     let close;
@@ -1170,7 +1233,19 @@ fn file_header(
         let ui = &mut header;
         let (icon, _) =
             ui.allocate_exact_size(egui::Vec2::splat(chrome::CONTROL), egui::Sense::hover());
-        close = document_close(ui, icon, egui::Id::new("project-document-close"), dirty);
+        close = document_close(
+            ui,
+            icon,
+            egui::Id::new("project-document-close"),
+            dirty,
+            saving,
+            true,
+        );
+        if let Some(source) = switch {
+            let (rect, _) =
+                ui.allocate_exact_size(egui::Vec2::splat(chrome::TOOL_SIZE), egui::Sense::hover());
+            chrome::preview_action(ui, rect, source);
+        }
         if state.loading {
             ui.label("…");
         } else if !editable {
@@ -1182,24 +1257,38 @@ fn file_header(
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_width(width);
+                ui.add_space(chrome::DOCUMENT_INSET as f32);
                 file_icons::icon(&state.path.to_string_lossy(), false).show(ui, font.size);
                 let path = state.path.to_string_lossy().replace('\\', "/");
                 let absolute = root.map_or_else(|| state.path.clone(), |dir| dir.join(&state.path));
-                ui.add(
-                    egui::Label::new(RichText::new(&path).strong())
-                        .selectable(true)
-                        .truncate(),
-                )
-                .on_hover_text(absolute.to_string_lossy())
-                .context_menu(|ui| copy_path_menu(ui, root, &state.path));
+                crate::ui_text::document_path(ui, &path, font)
+                    .on_hover_ui(|ui| {
+                        crate::ui_text::multiline_label(ui, &absolute.to_string_lossy());
+                    })
+                    .context_menu(|ui| copy_path_menu(ui, root, &state.path));
             },
         );
     }
     close
 }
 
-fn document_close(ui: &mut egui::Ui, hit: egui::Rect, id: egui::Id, dirty: bool) -> bool {
+fn document_close(
+    ui: &mut egui::Ui,
+    hit: egui::Rect,
+    id: egui::Id,
+    dirty: bool,
+    saving: bool,
+    show_close: bool,
+) -> bool {
     let locale = i18n::locale(ui.ctx());
+    if saving {
+        let status = locale.text("正在保存…", "Saving…");
+        let spinner = egui::Rect::from_center_size(hit.center(), egui::Vec2::splat(13.0));
+        egui::Spinner::new().paint_at(ui, spinner);
+        ui.interact(hit, id, egui::Sense::hover())
+            .on_hover_text(status);
+        return false;
+    }
     let label = if dirty {
         locale.text("未保存 · 关闭标签页", "Unsaved changes · Close tab")
     } else {
@@ -1216,7 +1305,7 @@ fn document_close(ui: &mut egui::Ui, hit: egui::Rect, id: egui::Id, dirty: bool)
     }
     if dirty && !response.hovered() {
         ui.painter().circle_filled(hit.center(), 3.4, chrome::TEXT);
-    } else {
+    } else if show_close || response.hovered() {
         chrome::paint_action(
             ui.painter(),
             egui::Rect::from_center_size(hit.center(), egui::Vec2::splat(13.0)),

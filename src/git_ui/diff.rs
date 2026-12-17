@@ -1,10 +1,29 @@
-//! Virtualized, read-only unified diff using the application's existing colors and font.
+//! Virtualized, read-only inline and side-by-side Git diffs.
 use super::{chrome, display_text, header_font, i18n};
 use crate::git::{PatchKind, PatchResult};
 use egui::{Color32, FontId, Id, RichText, text::CCursor};
 use std::sync::{Arc, Weak};
 
 mod selection;
+mod split;
+
+const ADD_BG: Color32 = Color32::from_rgb(36, 55, 41);
+const REMOVE_BG: Color32 = Color32::from_rgb(51, 25, 32);
+
+fn row_fill(kind: PatchKind) -> Option<Color32> {
+    match kind {
+        PatchKind::Added => Some(ADD_BG),
+        PatchKind::Deleted => Some(REMOVE_BG),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Default)]
+struct Review {
+    patch: Weak<crate::git::FilePatch>,
+    inline: Selection,
+    split: Option<split::Split>,
+}
 pub(crate) use selection::Selection;
 
 /// Returns true when the user closes the file and returns to the live terminal.
@@ -13,10 +32,14 @@ pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
     let font = header_font(ui);
     ui.style_mut().override_font_id = Some(font.clone());
     let close;
+    let spacing = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
     let (row, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), chrome::CONTROL),
         egui::Sense::hover(),
     );
+    ui.spacing_mut().item_spacing.y = spacing;
+    ui.painter().rect_filled(row, 0, chrome::DOCUMENT_BG);
     {
         let mut header = ui.new_child(
             egui::UiBuilder::new()
@@ -58,25 +81,26 @@ pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_width(width);
+                ui.add_space(chrome::DOCUMENT_INSET as f32);
                 crate::file_icons::icon(
                     &result.path,
                     result.data.as_ref().is_some_and(|p| p.binary),
                 )
                 .show(ui, font.size);
-                ui.add(
-                    egui::Label::new(RichText::new(display_text(&result.path, 2000)).strong())
-                        .truncate(),
-                )
-                .on_hover_ui(|ui| {
-                    ui.label(&result.path);
-                    show_metadata(ui, result);
-                });
+                crate::ui_text::document_path(ui, &display_text(&result.path, 2000), font)
+                    .on_hover_ui(|ui| {
+                        crate::ui_text::multiline_label(ui, &result.path);
+                        show_metadata(ui, result);
+                    });
             },
         );
     }
-    ui.separator();
-    show_body(ui, result);
+    review(ui, result, false);
     close
+}
+
+fn first_parent_label(locale: i18n::Locale) -> &'static str {
+    locale.text("相对第一父提交", "Against first parent")
 }
 
 pub(crate) fn show_metadata(ui: &mut egui::Ui, result: &PatchResult) {
@@ -84,6 +108,9 @@ pub(crate) fn show_metadata(ui: &mut egui::Ui, result: &PatchResult) {
     if let Some(patch) = &result.data {
         if !patch.binary {
             ui.weak(locale.text("UTF-8 · 按提交原文显示", "UTF-8 · Original committed text"));
+        }
+        if patch.first_parent {
+            ui.weak(first_parent_label(locale));
         }
         for line in patch
             .lines
@@ -97,60 +124,150 @@ pub(crate) fn show_metadata(ui: &mut egui::Ui, result: &PatchResult) {
 }
 
 pub(crate) fn show_body(ui: &mut egui::Ui, result: &PatchResult) {
+    review(ui, result, true);
+}
+
+fn review(ui: &mut egui::Ui, result: &PatchResult, breadcrumbs: bool) {
+    ui.painter()
+        .rect_filled(ui.available_rect_before_wrap(), 0, chrome::DOCUMENT_BG);
     let locale = i18n::locale(ui.ctx());
     ui.style_mut().override_font_id = Some(header_font(ui));
-    if result.loading && result.data.is_none() {
-        ui.weak(locale.text("正在读取文件差异…", "Reading file diff…"));
+    let wide = ui.available_width() >= 920.0;
+    let can_split = ui.available_width() >= 520.0;
+    let layout_id = ui.make_persistent_id("git-review-split-preference");
+    let mut preferred = ui.data(|data| data.get_temp::<bool>(layout_id));
+    let text_diff = result
+        .data
+        .as_ref()
+        .is_some_and(|patch| !patch.binary && !patch.presentation.rows.is_empty());
+    let mut side_by_side = can_split && preferred.unwrap_or(wide);
+    if breadcrumbs || text_diff || result.data.as_ref().is_some_and(|patch| patch.first_parent) {
+        let show_modes = text_diff && can_split;
+        let height = if show_modes {
+            chrome::TOOL_SIZE + 2.0
+        } else {
+            chrome::NAV_HEIGHT
+        };
+        chrome::document_navigation(ui, "git-diff-navigation", height, |bar| {
+            if show_modes {
+                for (split, label) in [
+                    (true, locale.text("并排", "Side by side")),
+                    (false, locale.text("行内", "Inline")),
+                ] {
+                    let selected = side_by_side == split;
+                    let button = chrome::document_button(label)
+                        .selected(selected)
+                        .frame_when_inactive(selected);
+                    if bar.add(button).clicked() {
+                        preferred = Some(split);
+                        side_by_side = split;
+                    }
+                }
+            }
+            let first_parent = result.data.as_ref().is_some_and(|patch| patch.first_parent);
+            let width = bar.available_width().max(0.0);
+            bar.allocate_ui_with_layout(
+                egui::vec2(width, bar.max_rect().height()),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    if breadcrumbs {
+                        let path = display_text(&result.path, 2000);
+                        let limit = ui.available_width()
+                            * if first_parent && width >= 240.0 {
+                                0.64
+                            } else {
+                                1.0
+                            };
+                        chrome::file_breadcrumbs(
+                            ui,
+                            &path,
+                            result.data.as_ref().is_some_and(|patch| patch.binary),
+                            limit,
+                        )
+                        .on_hover_ui(|ui| {
+                            crate::ui_text::multiline_label(ui, &result.path);
+                            show_metadata(ui, result);
+                        });
+                    }
+                    if first_parent && (!breadcrumbs || width >= 240.0) {
+                        if breadcrumbs {
+                            ui.weak("·");
+                        }
+                        ui.add(
+                            egui::Label::new(RichText::new(first_parent_label(locale)).weak())
+                                .truncate(),
+                        );
+                    }
+                },
+            );
+        });
+    }
+    if let Some(preferred) = preferred {
+        ui.data_mut(|data| data.insert_temp(layout_id, preferred));
+    }
+    if result.loading && result.data.is_none() && result.error.is_none() {
+        chrome::document_notice(ui, locale.text("正在读取文件差异…", "Reading file diff…"));
     }
     if let Some(error) = &result.error {
-        ui.colored_label(
-            chrome::WAITING,
-            if matches!(error, crate::git::GitError::InvalidUtf8) {
-                locale.text(
-                    "文件内容不是有效 UTF-8，无法准确显示。",
-                    "File content is not valid UTF-8 and cannot be displayed accurately.",
-                )
-            } else {
-                locale.text("无法读取文件差异", "Could not read file diff")
-            },
-        )
+        chrome::document_details(ui, |ui| {
+            ui.colored_label(
+                chrome::WAITING,
+                if matches!(error, crate::git::GitError::InvalidUtf8) {
+                    locale.text(
+                        "文件内容不是有效 UTF-8，无法准确显示。",
+                        "File content is not valid UTF-8 and cannot be displayed accurately.",
+                    )
+                } else {
+                    locale.text("无法读取文件差异", "Could not read file diff")
+                },
+            )
+        })
         .on_hover_text(format!("{error:?}"));
     }
     if let Some(patch) = &result.data {
-        if patch.first_parent {
-            ui.weak(locale.text("相对第一父提交", "Against first parent"));
-        }
         if patch.binary {
-            ui.weak(locale.text(
-                "二进制文件已更改，无法显示文本差异。",
-                "Binary file changed; text diff is unavailable.",
-            ));
+            chrome::document_notice(
+                ui,
+                locale.text(
+                    "二进制文件已更改，无法显示文本差异。",
+                    "Binary file changed; text diff is unavailable.",
+                ),
+            );
+            return;
         }
         if patch.partial {
-            ui.weak(locale.text(
+            chrome::document_notice(ui, locale.text(
                 "显示上限：20,000 行、每行 4,000 个字符；超出部分已省略。",
                 "Display limits: 20,000 lines and 4,000 characters per line; excess content is omitted.",
             ));
         }
-        if patch.presentation.rows.is_empty() && !patch.binary {
-            ui.weak(locale.text("文件内容为空。", "File is empty."));
+        if patch.presentation.rows.is_empty() {
+            chrome::document_notice(ui, locale.text("文件内容为空。", "File is empty."));
+            return;
         }
         let state_id = ui.make_persistent_id("git-diff-text-selection");
         let document = Arc::downgrade(patch);
-        let mut selection = ui.data_mut(|data| {
-            data.remove_temp::<(Weak<crate::git::FilePatch>, Selection)>(state_id)
-                .filter(|(previous, _)| previous.ptr_eq(&document))
-                .map(|(_, selection)| selection)
-                .unwrap_or_default()
+        let mut state = ui.data_mut(|data| {
+            data.remove_temp::<Review>(state_id)
+                .filter(|previous| previous.patch.ptr_eq(&document))
+                .unwrap_or(Review {
+                    patch: document,
+                    inline: Selection::default(),
+                    split: None,
+                })
         });
-        body(
-            ui,
-            patch,
-            ("git-file-diff", &result.source, &result.path),
-            false,
-            &mut selection,
-        );
-        ui.data_mut(|data| data.insert_temp(state_id, (document, selection)));
+        let key = ("git-file-diff", &result.source, &result.path);
+        if side_by_side && text_diff {
+            ui.push_id(key, |ui| {
+                state
+                    .split
+                    .get_or_insert_with(|| split::Split::new(patch))
+                    .show(ui, patch, layout_id.with("ratio"));
+            });
+        } else {
+            body(ui, patch, key, false, &mut state.inline);
+        }
+        ui.data_mut(|data| data.insert_temp(state_id, state));
     }
 }
 
@@ -162,9 +279,9 @@ pub(crate) fn body(
     single_numbers: bool,
     selection: &mut Selection,
 ) {
-    let font = header_font(ui);
-    ui.style_mut().override_font_id = Some(font.clone());
-    let row_height = ui.text_style_height(&egui::TextStyle::Body).max(font.size) + 5.0;
+    let font = crate::appearance::code_font();
+    let row_height = crate::appearance::code_line_height();
+    let inset = crate::ui_text::code_text_inset(ui.ctx());
     let char_width = ui
         .painter()
         .layout_no_wrap("0".into(), font.clone(), chrome::TEXT)
@@ -174,12 +291,14 @@ pub(crate) fn body(
         let last_line = patch.lines.last().and_then(|line| line.new).unwrap_or(1) as usize;
         crate::project_ui::source_gutter(last_line, char_width)
     } else {
-        (0.0, char_width * 16.0)
+        (0.0, char_width * 13.0)
     };
     let width = (gutter + patch.max_columns as f32 * char_width + 20.0).max(ui.available_width());
     let selection_id = ui.make_persistent_id(("source-selection", &salt));
     ui.push_id(("diff-source-body", &salt), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
+        let left = ui.available_rect_before_wrap().left();
+        let code_left = left + gutter;
         egui::ScrollArea::both()
             .id_salt(&salt)
             .auto_shrink([false, false])
@@ -189,7 +308,7 @@ pub(crate) fn body(
                     let response = ui
                         .interact(
                             egui::Rect::from_min_max(
-                                first + egui::vec2(gutter, 0.0),
+                                egui::pos2(code_left, first.y),
                                 egui::pos2(first.x + width, ui.max_rect().bottom()),
                             ),
                             selection_id,
@@ -202,15 +321,15 @@ pub(crate) fn body(
                                 .min(rows.len() - 1);
                         let row = &patch.presentation.rows[index];
                         let line = &patch.lines[row.source];
-                        let origin = first
-                            + egui::vec2(gutter, (index - rows.start) as f32 * row_height + 2.5);
+                        let origin =
+                            first + egui::vec2(gutter, (index - rows.start) as f32 * row_height);
                         let column = line_galley(ui, &font, line, row)
                             .cursor_from_pos(pointer - origin)
                             .index
                             .0;
                         (index, column)
                     };
-                    selection.update(&response, patch, locate);
+                    selection.update(&response, selection::Rows::Inline(patch), locate);
                 }
                 for index in rows {
                     let row = &patch.presentation.rows[index];
@@ -222,22 +341,23 @@ pub(crate) fn body(
                         PatchKind::Deleted => (chrome::FAILED, "−"),
                         _ => (chrome::TEXT, ""),
                     };
-                    if matches!(line.kind, PatchKind::Added | PatchKind::Deleted) {
-                        ui.painter()
-                            .rect_filled(rect, 0.0, color.gamma_multiply(0.13));
+                    if let Some(fill) = row_fill(line.kind) {
+                        let code =
+                            egui::Rect::from_min_max(egui::pos2(code_left, rect.top()), rect.max);
+                        ui.painter().rect_filled(code, 0.0, fill);
                     }
                     let numbers = if single_numbers {
                         line.new.map(|n| n.to_string()).unwrap_or_default()
                     } else {
                         format!(
-                            "{:>6} {:>6}",
+                            "{:>5} {:>5}",
                             line.old.map(|n| n.to_string()).unwrap_or_default(),
                             line.new.map(|n| n.to_string()).unwrap_or_default()
                         )
                     };
-                    let origin = egui::pos2(rect.left(), rect.center().y - row_height * 0.5 + 2.5);
+                    let origin = egui::pos2(left, rect.top());
                     ui.painter().text(
-                        origin + egui::vec2(number_right, 0.0),
+                        origin + egui::vec2(number_right, inset),
                         if single_numbers {
                             egui::Align2::RIGHT_TOP
                         } else {
@@ -245,55 +365,87 @@ pub(crate) fn body(
                         },
                         numbers,
                         font.clone(),
-                        chrome::SECONDARY,
+                        chrome::CODE_GUTTER,
                     );
                     if !marker.is_empty() {
                         ui.painter().text(
-                            origin + egui::vec2(char_width * 14.0, 0.0),
+                            origin + egui::vec2(char_width * 11.5, inset),
                             egui::Align2::LEFT_TOP,
                             marker,
                             font.clone(),
                             color,
                         );
                     }
-                    let text_origin = origin + egui::vec2(gutter, 0.0);
-                    for column in (0..row.indent).step_by(patch.presentation.indent_width.max(1)) {
-                        let x = text_origin.x + column as f32 * char_width;
-                        ui.painter().line_segment(
-                            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                            egui::Stroke::new(
-                                1.0 / ui.ctx().pixels_per_point(),
-                                Color32::from_gray(53),
-                            ),
-                        );
-                    }
-                    let galley = line_galley(ui, &font, line, row);
-                    if let Some((start, end, continues)) = selection.columns(index, &line.text) {
-                        let x = |column| {
-                            text_origin.x + galley.pos_from_cursor(CCursor::new(column)).left()
-                        };
-                        let extra = if continues { char_width * 0.5 } else { 0.0 };
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_max(
-                                egui::pos2(x(start), rect.top()),
-                                egui::pos2(x(end) + extra, rect.bottom()),
-                            ),
-                            0.0,
-                            ui.visuals().selection.bg_fill,
-                        );
-                    }
-                    ui.painter()
-                        .galley(text_origin, galley.clone(), chrome::TEXT);
-                    crate::ui_text::paint_emoji(
-                        ui.painter(),
+                    let text_origin = rect.left_top() + egui::vec2(gutter, 0.0);
+                    let clip = ui.clip_rect();
+                    ui.set_clip_rect(clip.with_min_x(code_left));
+                    paint_code(
+                        ui,
+                        patch,
+                        index,
+                        &font,
                         text_origin,
-                        &galley,
-                        font.size,
-                        chrome::TEXT,
+                        selection.columns(index, &line.text),
+                        None,
                     );
+                    ui.set_clip_rect(clip);
                 }
             });
     });
+}
+
+fn paint_code(
+    ui: &egui::Ui,
+    patch: &crate::git::FilePatch,
+    index: usize,
+    font: &FontId,
+    origin: egui::Pos2,
+    selection: Option<(usize, usize, bool)>,
+    difference: Option<std::ops::Range<usize>>,
+) {
+    let row = &patch.presentation.rows[index];
+    let line = &patch.lines[row.source];
+    let height = crate::appearance::code_line_height();
+    let advance = ui.fonts_mut(|fonts| fonts.glyph_width(font, ' '));
+    for column in (0..row.indent).step_by(patch.presentation.indent_width.max(1)) {
+        let x = origin.x + column as f32 * advance;
+        ui.painter().vline(
+            x,
+            egui::Rangef::new(origin.y, origin.y + height),
+            egui::Stroke::new(1.0 / ui.pixels_per_point(), chrome::CODE_GUIDE),
+        );
+    }
+    let galley = line_galley(ui, font, line, row);
+    let at = |column| origin.x + galley.pos_from_cursor(CCursor::new(column)).left();
+    let paint_span = |start, end, extra, color| {
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(at(start), origin.y),
+                egui::pos2(at(end) + extra, origin.y + height),
+            ),
+            0.0,
+            color,
+        );
+    };
+    if let Some(span) = difference.filter(|range| !range.is_empty()) {
+        let fill = if line.kind == PatchKind::Added {
+            Color32::from_rgb(52, 82, 59)
+        } else {
+            Color32::from_rgb(84, 37, 48)
+        };
+        paint_span(span.start, span.end, 0.0, fill);
+    }
+    if let Some((start, end, continues)) = selection {
+        paint_span(
+            start,
+            end,
+            if continues { advance * 0.5 } else { 0.0 },
+            chrome::CODE_SELECTION,
+        );
+    }
+    ui.painter()
+        .galley(origin, galley.clone(), chrome::CODE_TEXT);
+    crate::ui_text::paint_emoji(ui.painter(), origin, &galley, font.size, chrome::CODE_TEXT);
 }
 
 fn line_galley(
@@ -304,7 +456,7 @@ fn line_galley(
 ) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
     append_styled_line(&mut job, font, &line.text, &row.tokens);
-    crate::ui_text::layout_job(ui.ctx(), job)
+    crate::ui_text::layout_code(ui.ctx(), job)
 }
 
 pub(crate) fn append_styled_line(
@@ -338,6 +490,6 @@ pub(crate) fn append_styled_line(
         }
     }
     if start < line.len() || line.is_empty() {
-        append(&line[start..], chrome::TEXT, false);
+        append(&line[start..], chrome::CODE_TEXT, false);
     }
 }

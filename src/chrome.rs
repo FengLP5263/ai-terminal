@@ -1,5 +1,10 @@
 //! Compact desktop workbench tokens and shared vector controls.
 use egui::{Color32, Rect, Response, Sense, Stroke, Vec2};
+mod navigation;
+pub(crate) use navigation::{
+    NAV_HEIGHT, TOOL_SIZE, breadcrumb_separator, file_breadcrumbs, heading_breadcrumbs,
+    preview_action,
+};
 pub const CONTROL: f32 = 32.0;
 pub const ACTION_ICON: f32 = 16.0;
 pub const AVATAR: f32 = 32.0;
@@ -7,7 +12,13 @@ pub const AVATAR_ICON: f32 = 20.0;
 pub const ROW: f32 = 64.0;
 pub const RAIL_ROW: f32 = 44.0;
 pub const PANEL_RADIUS: u8 = 5;
-pub const DOCUMENT_BG: Color32 = Color32::from_gray(25);
+pub const DOCUMENT_BG: Color32 = Color32::from_rgb(29, 29, 26);
+pub const CODE_LINE: Color32 = Color32::from_rgb(41, 41, 38);
+pub(crate) const CODE_GUTTER: Color32 = Color32::from_rgb(123, 123, 117);
+pub(crate) const CODE_ACTIVE_NUMBER: Color32 = Color32::from_rgb(149, 149, 143);
+pub(crate) const CODE_GUIDE: Color32 = Color32::from_rgb(42, 41, 38);
+pub(crate) const CODE_SELECTION: Color32 = Color32::from_rgb(72, 72, 67);
+pub(crate) const CODE_TEXT: Color32 = Color32::WHITE;
 pub const TEXT: Color32 = Color32::from_gray(225);
 pub const SECONDARY: Color32 = Color32::from_gray(154);
 pub const SELECTED: Color32 = Color32::from_gray(40);
@@ -18,6 +29,23 @@ pub const COMPLETED: Color32 = Color32::from_rgb(74, 232, 155);
 pub const WAITING: Color32 = Color32::from_rgb(255, 208, 82);
 pub const FAILED: Color32 = Color32::from_rgb(255, 103, 120);
 pub const NEW_TERMINAL_ID: &str = "new-terminal-sidebar";
+
+/// Resize targets may be wider than the visible rule.
+pub(crate) fn resize_stroke(ui: &egui::Ui, resize: &Response) -> Stroke {
+    let widgets = &ui.visuals().widgets;
+    let stroke = if resize.dragged() {
+        widgets.active.fg_stroke
+    } else if resize.hovered() {
+        widgets.hovered.fg_stroke
+    } else {
+        widgets.noninteractive.bg_stroke
+    };
+    if resize.hovered() || resize.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    stroke
+}
+
 #[derive(Clone, Copy)]
 pub enum ActionIcon {
     Add,
@@ -90,6 +118,71 @@ pub fn paint_action(painter: &egui::Painter, rect: Rect, icon: ActionIcon, color
     }
 }
 
+pub(crate) const DOCUMENT_INSET: i8 = 8;
+
+/// Only the contents of status messages and tools are inset. Tabs, diff fills
+/// and scrollbars continue to span the entire document.
+pub(crate) fn document_details<R>(
+    ui: &mut egui::Ui,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(DOCUMENT_INSET, 4))
+        .show(ui, |ui| {
+            ui.style_mut().override_font_id = Some(egui::FontId::proportional(13.0));
+            content(ui)
+        })
+        .inner
+}
+
+pub(crate) fn document_notice(ui: &mut egui::Ui, text: &str) -> Response {
+    document_details(ui, |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap())
+    })
+}
+
+pub(crate) fn document_navigation<R>(
+    ui: &mut egui::Ui,
+    salt: &'static str,
+    height: f32,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let spacing = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    ui.spacing_mut().item_spacing.y = spacing;
+
+    let inner = row.shrink2(Vec2::new(DOCUMENT_INSET as f32, 0.0));
+    let mut bar = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(salt)
+            .max_rect(inner)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    bar.set_clip_rect(ui.clip_rect().intersect(row));
+    bar.spacing_mut().item_spacing.x = 4.0;
+    bar.spacing_mut().button_padding = Vec2::new(8.0, 0.0);
+    bar.style_mut().override_font_id = Some(egui::FontId::proportional(13.0));
+    let result = content(&mut bar);
+    let pixel = 1.0 / ui.pixels_per_point();
+    ui.painter().hline(
+        row.x_range(),
+        row.bottom() - pixel / 2.0,
+        Stroke::new(pixel, CODE_GUIDE),
+    );
+    result
+}
+
+pub(crate) fn document_button(label: impl Into<String>) -> egui::Button<'static> {
+    egui::Button::new(label.into())
+        .small()
+        .min_size(Vec2::new(0.0, 20.0))
+        .stroke(Stroke::NONE)
+        .frame_when_inactive(false)
+        .corner_radius(3)
+        .truncate()
+}
+
 pub fn icon_at(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -103,7 +196,7 @@ pub fn icon_at(
     })
 }
 
-fn action_button(
+pub(crate) fn action_button(
     ui: &mut egui::Ui,
     rect: Rect,
     id: egui::Id,
@@ -117,8 +210,10 @@ fn action_button(
     });
     let fill = if response.is_pointer_button_down_on() {
         Color32::from_gray(48)
+    } else if response.has_focus() {
+        Color32::from_gray(54)
     } else if response.hovered() {
-        Color32::from_gray(35)
+        Color32::from_gray(if rect.height() <= TOOL_SIZE { 43 } else { 35 })
     } else {
         if rail {
             Color32::from_gray(29)
@@ -137,15 +232,7 @@ fn action_button(
         ui.painter()
             .circle_filled(disc.center(), disc.width() / 2.0, fill);
     } else {
-        ui.painter().rect_filled(rect, 6, fill);
-    }
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.shrink(0.5),
-            6,
-            Stroke::new(1.0, Color32::from_rgb(136, 180, 246)),
-            egui::StrokeKind::Inside,
-        );
+        ui.painter().rect_filled(rect, 4, fill);
     }
     paint_icon(
         ui.painter(),

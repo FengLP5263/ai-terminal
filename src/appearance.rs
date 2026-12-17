@@ -56,6 +56,43 @@ pub fn font_available(choice: FontChoice) -> bool {
 
 pub const TERMINAL_BG: Color32 = Color32::BLACK;
 pub const SIDEBAR_BG: Color32 = Color32::from_gray(18);
+const CODE_FONT_SIZE: f32 = 14.0;
+pub(crate) const MARKDOWN_STRONG_FAMILY: &str = "markdown-semibold";
+pub(crate) const MARKDOWN_CODE_FAMILY: &str = "markdown-code";
+pub(crate) const MARKDOWN_BODY_FAMILY: &str = "markdown-prose";
+pub(crate) const MARKDOWN_BOLD_FAMILY: &str = "markdown-bold";
+
+// The Windows collections ship the UI cut of YaHei and the monospaced cut
+// of SimSun at index 1. Fall back to the regular UI stack on older systems.
+fn second_face(mut data: FontData) -> Option<FontData> {
+    let count = u32::from_be_bytes(data.font.get(8..12)?.try_into().ok()?);
+    if !data.font.starts_with(b"ttcf") || count < 2 {
+        return None;
+    }
+    data.index = 1;
+    Some(data)
+}
+
+fn document_face(mut face: FontData) -> Arc<FontData> {
+    // Fit horizontal strokes vertically without widening stems or rounding advances.
+    face.tweak.hinting_target =
+        egui::epaint::text::HintingTarget::Smooth(egui::epaint::text::SmoothHinting {
+            light: true,
+            symmetric_rendering: false,
+            preserve_linear_metrics: true,
+        });
+    Arc::new(face)
+}
+
+// Code-OSS Windows editor defaults, applied to the native file surfaces.
+// https://github.com/microsoft/vscode/blob/main/src/vs/editor/common/config/fontInfo.ts
+pub(crate) fn code_font() -> FontId {
+    FontId::new(CODE_FONT_SIZE, FontFamily::Name("file-source".into()))
+}
+
+pub(crate) fn code_line_height() -> f32 {
+    (1.35 * CODE_FONT_SIZE).round()
+}
 
 /// Fonts are embedded so the terminal's Latin metrics do not depend on the PC.
 pub fn setup(ctx: &egui::Context) {
@@ -96,6 +133,16 @@ pub fn set_terminal_font(ctx: &egui::Context, requested: FontChoice) -> FontChoi
     fonts
         .families
         .insert(FontFamily::Name("codicons".into()), vec!["codicons".into()]);
+    let file_icons = crate::file_icons::FONT_FAMILY;
+    fonts.font_data.insert(
+        file_icons.into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../assets/file-icons/aicoding-seti.ttf"
+        ))),
+    );
+    fonts
+        .families
+        .insert(FontFamily::Name(file_icons.into()), vec![file_icons.into()]);
     let embedded = match choice {
         FontChoice::Hack => &HACK,
         FontChoice::JetBrainsMono => &JETBRAINS,
@@ -119,11 +166,28 @@ pub fn set_terminal_font(ctx: &egui::Context, requested: FontChoice) -> FontChoi
             });
         fonts.font_data.insert(name.into(), Arc::new(face));
     }
-    for (name, path) in [("ui-latin", "segoeui.ttf"), ("ui-cjk", "msyh.ttc")] {
-        if let Ok(bytes) = std::fs::read(system_font_directory().join(path)) {
+    // Both YaHei faces borrow the same collection, including across preference changes.
+    static YAHEI: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    let yahei = YAHEI
+        .get_or_init(|| std::fs::read(system_font_directory().join("msyh.ttc")).ok())
+        .as_deref();
+    if let Some(bytes) = yahei {
+        fonts
+            .font_data
+            .insert("ui-cjk".into(), Arc::new(FontData::from_static(bytes)));
+        if let Some(face) = second_face(FontData::from_static(bytes)) {
             fonts
                 .font_data
-                .insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+                .insert("prose-cjk".into(), document_face(face));
+        }
+    }
+    if let Ok(bytes) = std::fs::read(system_font_directory().join("segoeui.ttf")) {
+        fonts
+            .font_data
+            .insert("ui-latin".into(), Arc::new(FontData::from_owned(bytes)));
+    }
+    for name in ["ui-cjk", "ui-latin"] {
+        if fonts.font_data.contains_key(name) {
             fonts
                 .families
                 .entry(FontFamily::Proportional)
@@ -131,10 +195,38 @@ pub fn set_terminal_font(ctx: &egui::Context, requested: FontChoice) -> FontChoi
                 .insert(0, name.into());
         }
     }
-    if fonts.font_data.contains_key("ui-latin") {
-        let ui_family = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
-        ui_family.retain(|name| name != "ui-latin");
-        ui_family.insert(0, "ui-latin".into());
+    for (name, file) in [
+        ("ui-latin-semibold", "seguisb.ttf"),
+        ("prose-bold", "segoeuib.ttf"),
+        ("ui-cjk-bold", "msyhbd.ttc"),
+        ("source-cjk", "simsun.ttc"),
+    ] {
+        if let Ok(bytes) = std::fs::read(system_font_directory().join(file)) {
+            let mut face = FontData::from_owned(bytes);
+            if file.ends_with(".ttc") {
+                let Some(second) = second_face(face) else {
+                    continue;
+                };
+                face = second;
+            }
+            fonts.font_data.insert(name.into(), document_face(face));
+        }
+    }
+    for (family, preferred) in [
+        (MARKDOWN_BODY_FAMILY, ["ui-latin", "prose-cjk"]),
+        (MARKDOWN_STRONG_FAMILY, ["ui-latin-semibold", "ui-cjk-bold"]),
+        (MARKDOWN_BOLD_FAMILY, ["prose-bold", "ui-cjk-bold"]),
+    ] {
+        let mut faces = fonts.families[&FontFamily::Proportional].clone();
+        for name in preferred.into_iter().rev() {
+            if fonts.font_data.contains_key(name) {
+                faces.retain(|face| face != name);
+                faces.insert(0, name.into());
+            }
+        }
+        fonts
+            .families
+            .insert(FontFamily::Name(family.into()), faces);
     }
     let mut fallback = fonts.families[&FontFamily::Monospace].clone();
     if fonts.font_data.contains_key("ui-cjk") {
@@ -162,6 +254,46 @@ pub fn set_terminal_font(ctx: &egui::Context, requested: FontChoice) -> FontChoi
             .unwrap()
             .push("ui-cjk".into());
     }
+    let mut source = Vec::new();
+    for (preferred, name) in [
+        (FontChoice::Consolas, "source-consolas"),
+        (FontChoice::CourierNew, "source-courier-new"),
+    ] {
+        let Some([file, ..]) = preferred.system_faces() else {
+            continue;
+        };
+        if let Ok(bytes) = std::fs::read(system_font_directory().join(file)) {
+            fonts
+                .font_data
+                .insert(name.into(), document_face(FontData::from_owned(bytes)));
+            source.push(name.into());
+        }
+    }
+    if fonts.font_data.contains_key("source-cjk") {
+        source.push("source-cjk".into());
+    }
+    source.push("terminal-regular".into());
+    source.extend(fallback);
+    fonts.families.insert(
+        FontFamily::Name(MARKDOWN_CODE_FAMILY.into()),
+        source.clone(),
+    );
+    fonts.families.insert(code_font().family, source);
+
+    // Keep a monochrome fallback for runs requesting text presentation (VS15).
+    // The monochrome outlines in Segoe UI Emoji can be crosshatched.
+    for family in [
+        MARKDOWN_BODY_FAMILY,
+        MARKDOWN_STRONG_FAMILY,
+        MARKDOWN_BOLD_FAMILY,
+        MARKDOWN_CODE_FAMILY,
+    ] {
+        let faces = fonts.families[&FontFamily::Name(family.into())].clone();
+        fonts
+            .families
+            .insert(FontFamily::Name(format!("{family}-text").into()), faces);
+    }
+
     // Use the system emoji face for complete shaped clusters in UI labels/editors.
     let system_fonts = system_font_directory();
     if let Ok(bytes) = std::fs::read(system_fonts.join("seguiemj.ttf")) {
@@ -173,11 +305,16 @@ pub fn set_terminal_font(ctx: &egui::Context, requested: FontChoice) -> FontChoi
         fonts
             .families
             .insert(FontFamily::Name("ui-emoji".into()), family);
-        fonts
-            .families
-            .get_mut(&FontFamily::Proportional)
-            .unwrap()
-            .insert(2, "ui-emoji".into());
+        for family in [
+            FontFamily::Proportional,
+            FontFamily::Name(MARKDOWN_BODY_FAMILY.into()),
+            FontFamily::Name(MARKDOWN_CODE_FAMILY.into()),
+            FontFamily::Name(MARKDOWN_STRONG_FAMILY.into()),
+            FontFamily::Name(MARKDOWN_BOLD_FAMILY.into()),
+        ] {
+            let faces = fonts.families.get_mut(&family).unwrap();
+            faces.insert(2.min(faces.len()), "ui-emoji".into());
+        }
     }
     ctx.set_fonts(fonts);
     ctx.data_mut(|data| data.insert_temp(egui::Id::new("terminal-font-choice"), choice));

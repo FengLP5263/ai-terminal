@@ -1,58 +1,32 @@
-//! Native document layout around the CommonMark prose renderer.
+//! Native layout of the bounded CommonMark document and prepared media.
 use super::*;
 use pulldown_cmark::{Alignment, Event, Options, Parser, Tag, TagEnd};
-use std::{cell::RefCell, rc::Rc};
+use std::cell::RefCell;
 
 mod emoji;
+mod flow;
 
-pub(super) fn show(
-    ui: &mut egui::Ui,
-    cache: &mut CommonMarkCache,
-    document: Arc<Document>,
-    anchor: Option<&str>,
-) -> Vec<String> {
-    let md = document.markdown.as_ref().unwrap();
-    let clicked = Rc::new(RefCell::new(vec![]));
-    let handler_clicked = clicked.clone();
-    let handler_document = document.clone();
-    let anchor = anchor.map(str::to_owned);
-    let html = move |ui: &mut egui::Ui, raw: &str| {
-        block(
-            ui,
-            raw,
-            handler_document.markdown.as_ref().unwrap(),
-            &handler_clicked,
-            anchor.as_deref(),
-            false,
-            0,
-        )
-    };
-    let math_document = document.clone();
-    let math = move |ui: &mut egui::Ui, tex: &str, inline: bool| {
-        show_math(
-            ui,
-            math_document.markdown.as_ref().unwrap(),
-            tex,
-            inline,
-            None,
-        )
-    };
+const BODY: f32 = 14.0;
+const LINE: f32 = BODY * 1.6;
+const PARAGRAPH: f32 = 16.0;
+const RULE: Color32 = Color32::from_rgb(70, 70, 67);
+const INLINE_CODE: Color32 = Color32::from_rgb(220, 186, 125);
+
+pub(super) fn show(ui: &mut egui::Ui, md: &Markdown, anchor: Option<&str>) -> Vec<String> {
+    let clicked = RefCell::new(vec![]);
+    ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+    let visuals = ui.visuals_mut();
+    visuals.override_text_color = None;
+    visuals.widgets.noninteractive.fg_stroke.color = Color32::WHITE;
+    visuals.weak_text_color = Some(Color32::from_rgb(167, 166, 157));
+    visuals.hyperlink_color = chrome::WORKING;
+    visuals.code_bg_color = Color32::from_rgb(52, 52, 49);
     emoji::paint_labels(ui, md.has_emoji, |ui| {
-        CommonMarkViewer::new()
-            .explicit_image_uri_scheme(true)
-            .render_html_fn(Some(&html))
-            .render_math_fn(Some(&math))
-            .show(ui, cache, &md.text);
+        flow::render(ui, md, &clicked, anchor);
     });
-    let mut result = clicked.borrow_mut().drain(..).collect::<Vec<_>>();
-    result.extend(
-        md.links
-            .iter()
-            .filter(|link| cache.get_link_hook(link) == Some(true))
-            .cloned(),
-    );
-    result
+    clicked.into_inner()
 }
+
 fn show_math(ui: &mut egui::Ui, md: &Markdown, tex: &str, inline: bool, font_size: Option<f32>) {
     let Some(picture) = md.math.get(&(inline, tex.to_owned())) else {
         let delimiter = if inline { "$" } else { "$$" };
@@ -93,115 +67,50 @@ fn show_math(ui: &mut egui::Ui, md: &Markdown, tex: &str, inline: bool, font_siz
     }
 }
 
-fn block(
+fn heading(
     ui: &mut egui::Ui,
-    raw: &str,
+    heading: &project_media::MarkdownHeading,
     md: &Markdown,
     clicked: &RefCell<Vec<String>>,
     anchor: Option<&str>,
     center: bool,
-    depth: usize,
 ) {
-    if depth > 16 {
-        return;
-    }
-    let Some(key) = raw
-        .trim()
-        .strip_prefix(&format!("<{}-", md.code_marker))
-        .and_then(|s| s.strip_suffix(" />"))
-    else {
-        return;
+    let scale = match heading.level {
+        1 => 2.0,
+        2 => 1.5,
+        3 => 1.25,
+        4 => 1.0,
+        5 => 0.875,
+        _ => 0.85,
     };
-    if let Some(heading) = key
-        .strip_prefix("heading-")
-        .and_then(|s| s.parse::<usize>().ok())
-        .and_then(|i| md.headings.get(i))
-    {
-        ui.vertical(|ui| {
-            ui.add_space(if heading.level <= 2 { 16.0 } else { 10.0 });
-            let base = egui::TextStyle::Body.resolve(ui.style()).size;
-            let scale = match heading.level {
-                1 => 2.0,
-                2 => 1.55,
-                3 => 1.25,
-                _ => 1.1,
-            };
-            let response = inline(
-                ui,
-                &heading.text,
-                md,
-                clicked,
-                center,
-                Some(base * scale),
-                true,
-            );
-            if anchor == Some(heading.anchor.as_str()) {
-                response.scroll_to_me_animation(
-                    Some(egui::Align::TOP),
-                    egui::style::ScrollAnimation::none(),
-                );
-            }
-            if heading.level <= 2 {
-                ui.add_space(5.0);
-                ui.separator();
-            }
-            ui.add_space(8.0);
-        });
-    } else if let Some(table) = key
-        .strip_prefix("table-")
-        .and_then(|s| s.parse::<usize>().ok())
-        .and_then(|i| md.tables.get(i))
-    {
-        table_ui(ui, key, table, md, clicked);
-    } else if let Some(body) = key
-        .strip_prefix("center-")
-        .and_then(|s| s.parse::<usize>().ok())
-        .and_then(|i| md.centered.get(i))
-    {
-        centered(ui, body, md, clicked, anchor, depth + 1);
-    } else if let Ok(index) = key.parse::<usize>()
-        && let Some(code) = md.code.get(index)
-        && let Some(source) = md.code_sources.get(index)
-    {
-        super::code_block(ui, code, source, egui::Id::new((&md.code_marker, index)));
+    let size = BODY * scale;
+    let response = inline(ui, &heading.text, md, clicked, center, Some(size), true);
+    if anchor == Some(heading.anchor.as_str()) {
+        response
+            .scroll_to_me_animation(Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+    }
+    if heading.level <= 2 {
+        ui.add_space(size * 0.3);
+        horizontal_rule(ui);
     }
 }
-fn centered(
-    ui: &mut egui::Ui,
-    body: &str,
-    md: &Markdown,
-    clicked: &RefCell<Vec<String>>,
-    anchor: Option<&str>,
-    depth: usize,
-) {
-    ui.vertical(|ui| {
-        ui.set_min_width(ui.available_width());
-        let mut start = None;
-        for (event, span) in
-            Parser::new_ext(body, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH)
-                .into_offset_iter()
-        {
-            match event {
-                Event::Start(Tag::Paragraph) => start = Some(span.start),
-                Event::End(TagEnd::Paragraph) => {
-                    if let Some(begin) = start.take() {
-                        inline(ui, &body[begin..span.end], md, clicked, true, None, false);
-                        ui.add_space(12.0);
-                    }
-                }
-                Event::DisplayMath(tex) if start.is_none() => show_math(ui, md, &tex, false, None),
-                Event::Html(raw) => block(ui, &raw, md, clicked, anchor, true, depth),
-                Event::Rule => {
-                    ui.separator();
-                }
-                _ => {}
-            }
-        }
-    });
+
+fn horizontal_rule(ui: &mut egui::Ui) {
+    let pixel = 1.0 / ui.pixels_per_point();
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), pixel),
+        egui::Sense::hover(),
+    );
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        egui::Stroke::new(pixel, RULE),
+    );
 }
+
 const CELL_SIDE_PADDING: f32 = 10.0;
-const CELL_VERTICAL_PADDING: f32 = 8.0;
-const MIN_ROW_HEIGHT: f32 = 36.0;
+const CELL_VERTICAL_PADDING: f32 = 5.0;
+const MIN_ROW_HEIGHT: f32 = 28.0;
 const COLUMN_WRAP_FLOOR: f32 = 96.0;
 
 fn table_ui(
@@ -257,7 +166,8 @@ fn table_ui(
         }
     }
     ui.vertical(|ui| {
-        ui.add_space(8.0);
+        // Keep a wide table's scrollbar below the table, even inside a scrolled preview.
+        ui.spacing_mut().scroll.floating = false;
         egui::ScrollArea::horizontal()
             .id_salt(id)
             .auto_shrink([true, true])
@@ -271,24 +181,26 @@ fn table_ui(
                             .fold(MIN_ROW_HEIGHT, f32::max);
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-                        let fill = if row_index % 2 == 0 {
-                            Color32::from_rgb(19, 22, 27)
+                        let fill = if row_index == 0 {
+                            Color32::from_rgb(40, 40, 37)
                         } else {
-                            Color32::from_rgb(13, 16, 20)
+                            Color32::from_rgb(31, 31, 28)
                         };
                         ui.painter().rect_filled(rect, 0.0, fill);
-                        let stroke = egui::Stroke::new(1.0, Color32::from_gray(55));
-                        ui.painter()
-                            .rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+                        let rule = if row_index == 0 { 185 } else { 70 };
+                        ui.painter().hline(
+                            rect.x_range(),
+                            rect.bottom() - 0.5,
+                            egui::Stroke::new(1.0, Color32::from_gray(rule)),
+                        );
                         let mut x = rect.left();
                         for (column, (&cell_width, size)) in widths.iter().zip(sizes).enumerate() {
                             let content_width = (cell_width - 2.0 * CELL_SIDE_PADDING).max(1.0);
-                            let center =
-                                table.alignment[column] == Alignment::Center || row_index == 0;
-                            let gutter = if center {
-                                ((content_width - size.x) / 2.0).max(0.0)
-                            } else {
-                                0.0
+                            let extra = (content_width - size.x).max(0.0);
+                            let gutter = match table.alignment[column] {
+                                Alignment::Right => extra,
+                                Alignment::Center => extra / 2.0,
+                                _ => 0.0,
                             };
                             let content_left = x + CELL_SIDE_PADDING;
                             let max_rect = egui::Rect::from_min_size(
@@ -317,14 +229,10 @@ fn table_ui(
                                 row_index == 0,
                             );
                             x += cell_width;
-                            if column + 1 < count {
-                                ui.painter().vline(x, rect.y_range(), stroke);
-                            }
                         }
                     }
                 });
             });
-        ui.add_space(12.0);
     });
 }
 
@@ -366,6 +274,20 @@ fn inline(
     font_size: Option<f32>,
     strong: bool,
 ) -> egui::Response {
+    let events = Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH)
+        .collect::<Vec<_>>();
+    inline_events(ui, &events, md, clicked, center, font_size, strong)
+}
+
+fn inline_events(
+    ui: &mut egui::Ui,
+    events: &[Event<'_>],
+    md: &Markdown,
+    clicked: &RefCell<Vec<String>>,
+    center: bool,
+    font_size: Option<f32>,
+    strong: bool,
+) -> egui::Response {
     if center {
         let available = ui.available_width();
         let mut measure = ui.new_child(
@@ -374,9 +296,9 @@ fn inline(
                 .invisible()
                 .sizing_pass(),
         );
-        let measured = inline(
+        let measured = inline_events(
             &mut measure,
-            text,
+            events,
             md,
             &RefCell::new(vec![]),
             false,
@@ -385,20 +307,13 @@ fn inline(
         );
         let gutter = ((available - measured.rect.width()) / 2.0).max(0.0);
         return ui
-            .horizontal(|ui| {
+            .horizontal_top(|ui| {
                 ui.add_space(gutter);
-                inline(ui, text, md, clicked, false, font_size, strong);
+                inline_events(ui, events, md, clicked, false, font_size, strong);
             })
             .response;
     }
-    let align = if center {
-        egui::Align::Center
-    } else {
-        egui::Align::Min
-    };
-    let layout = egui::Layout::left_to_right(egui::Align::Center)
-        .with_main_wrap(true)
-        .with_main_align(align);
+    let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 0.0), layout, |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let mut bold = strong;
@@ -408,13 +323,16 @@ fn inline(
         let mut image: Option<(String, String)> = None;
         let rich =
             |ui: &egui::Ui, value: &str, bold: bool, emphasis: bool, strike: bool, code: bool| {
-                let mut rich = egui::RichText::new(value);
-                if let Some(size) = font_size {
-                    rich = rich.size(size);
-                }
-                if bold {
-                    rich = rich.strong();
-                }
+                let family = match (code, bold, font_size) {
+                    (true, _, _) => crate::appearance::MARKDOWN_CODE_FAMILY,
+                    (_, true, Some(_)) => crate::appearance::MARKDOWN_STRONG_FAMILY,
+                    (_, true, None) => crate::appearance::MARKDOWN_BOLD_FAMILY,
+                    _ => crate::appearance::MARKDOWN_BODY_FAMILY,
+                };
+                let mut rich = egui::RichText::new(value)
+                    .family(inline_family(family, value))
+                    .size(font_size.unwrap_or(BODY))
+                    .line_height(Some(font_size.map_or(LINE, |size| size * 1.25)));
                 if emphasis {
                     rich = rich.italics();
                 }
@@ -423,12 +341,12 @@ fn inline(
                 }
                 if code {
                     rich = rich
-                        .monospace()
+                        .color(INLINE_CODE)
                         .background_color(ui.visuals().code_bg_color);
                 }
                 rich
             };
-        for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH) {
+        for (index, event) in events.iter().cloned().enumerate() {
             let is_code = matches!(&event, Event::Code(_));
             let inline_math = matches!(&event, Event::InlineMath(_));
             match event {
@@ -447,7 +365,7 @@ fn inline(
                     {
                         let response = ui.link(
                             rich(ui, &title, bold, emphasis, strike, false)
-                                .color(Color32::from_rgb(100, 170, 245)),
+                                .color(ui.visuals().hyperlink_color),
                         );
                         if response.clicked() {
                             clicked.borrow_mut().push(url.clone());
@@ -496,6 +414,9 @@ fn inline(
                         alt.push_str(&value);
                     } else if let Some((_, title)) = &mut link {
                         title.push_str(&value);
+                    } else if is_code && font_size.is_none() {
+                        let label = rich(ui, &value, bold, emphasis, strike, true);
+                        inline_code(ui, label, &value, events.get(index + 1));
                     } else {
                         ui.add(
                             egui::Label::new(rich(ui, &value, bold, emphasis, strike, is_code))
@@ -504,15 +425,78 @@ fn inline(
                         );
                     }
                 }
+                Event::FootnoteReference(name) => {
+                    ui.label(
+                        egui::RichText::new(format!("[{name}]"))
+                            .small()
+                            .raised()
+                            .color(ui.visuals().hyperlink_color),
+                    );
+                }
+                Event::TaskListMarker(done) => {
+                    let mut checked = done;
+                    ui.add_enabled(false, egui::Checkbox::without_text(&mut checked));
+                    ui.add_space(4.0);
+                }
                 Event::SoftBreak => {
-                    ui.label(" ");
+                    ui.label(rich(ui, " ", bold, emphasis, strike, false));
                 }
                 Event::HardBreak => {
-                    ui.label("\n");
+                    ui.end_row();
                 }
                 _ => {}
             }
         }
     })
     .response
+}
+
+fn inline_family(name: &str, text: &str) -> egui::FontFamily {
+    if text.contains('\u{fe0e}') {
+        egui::FontFamily::Name(format!("{name}-text").into())
+    } else {
+        egui::FontFamily::Name(name.into())
+    }
+}
+
+fn inline_code(ui: &mut egui::Ui, label: egui::RichText, value: &str, next: Option<&Event<'_>>) {
+    let font = egui::FontId::new(
+        BODY,
+        inline_family(crate::appearance::MARKDOWN_CODE_FAMILY, value),
+    );
+    let width = ui.fonts_mut(|fonts| {
+        fonts
+            .layout_no_wrap(value.to_owned(), font, INLINE_CODE)
+            .size()
+            .x
+    }) + 6.0;
+    if width > ui.available_width() {
+        ui.add(egui::Label::new(label).selectable(true).wrap());
+        return;
+    }
+    // Keep a short code span with its closing punctuation when it fits on a fresh line.
+    let tail = match next {
+        Some(Event::Text(text))
+            if text.starts_with(['。', '，', '；', '、', '：', '？', '！', '）', '」', '】']) =>
+        {
+            BODY
+        }
+        _ => 0.0,
+    };
+    if (width + tail).min(ui.available_width()) > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
+    ui.add_space(3.0);
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let label = label.background_color(Color32::TRANSPARENT);
+    let response = ui.add(egui::Label::new(label).selectable(true).extend());
+    ui.painter().set(
+        bg,
+        egui::Shape::rect_filled(
+            response.rect.expand2(egui::vec2(3.0, -2.0)),
+            4.0,
+            ui.visuals().code_bg_color,
+        ),
+    );
+    ui.add_space(3.0);
 }

@@ -23,6 +23,21 @@ fn text_rect(output: &egui::FullOutput, value: &str) -> Option<Rect> {
     }
     output.shapes.iter().find_map(|s| find(&s.shape, value))
 }
+fn file_icon_before(output: &egui::FullOutput, label: Rect) -> Option<&egui::epaint::TextShape> {
+    output.shapes.iter().find_map(|shape| {
+        let egui::Shape::Text(text) = &shape.shape else {
+            return None;
+        };
+        let font = &text.galley.job.sections.first()?.format.font_id;
+        let bounds = text.visual_bounding_rect();
+        let gap = label.left() - bounds.right();
+        (matches!(&font.family, egui::FontFamily::Name(name) if name.as_ref() == "file-icons")
+            && (bounds.center().y - label.center().y).abs() < 3.0
+            && (0.0..14.0).contains(&gap))
+        .then_some(text)
+    })
+}
+
 fn wait(client: &mut FileClient, ready: impl Fn(&FileClient) -> bool) {
     let until = Instant::now() + Duration::from_secs(8);
     loop {
@@ -217,7 +232,15 @@ fn source_preview_copies_a_dragged_range_without_line_numbers() {
     let first_rect = text_rect(&output, first).unwrap();
     let second_rect = text_rect(&output, second).unwrap();
     let number = text_rect(&output, "2").unwrap();
-    assert!(number.left() < 24.0 && number.right() < first_rect.left());
+    // Read-only views reserve the same five digits and folding lane as the editor.
+    assert!(
+        (number.right() - (5.0 * number.width() + 3.0)).abs() < 1.0,
+        "{number:?}"
+    );
+    assert!(
+        (first_rect.left() - number.right() - 26.0).abs() < 1.0,
+        "{first_rect:?} {number:?}"
+    );
     assert!(output.shapes.iter().any(|shape| {
         matches!(&shape.shape, egui::Shape::Rect(rect)
             if rect.fill == ai_terminal::chrome::DOCUMENT_BG && rect.rect.height() > 200.0)
@@ -365,6 +388,67 @@ fn direct_edit_marks_dirty_and_supports_cancel_save_or_discard_on_close() {
 }
 
 #[test]
+fn markdown_source_aligns_fallback_glyphs_on_each_code_baseline() {
+    use ai_terminal::i18n::Language;
+
+    let mut fixture = Fixture::new();
+    let path = Path::new("mixed.md");
+    let source = "## 图片\n\n<img src=\"images/照片样式.jpg\" width=\"196\" alt=\"JPEG\">\n\n| 表情 ❤️ | 状态 |\n";
+    std::fs::write(fixture.root.path().join(path), source).unwrap();
+    fixture.files_open = false;
+    i18n::apply(&fixture.ctx, Language::En);
+    fixture
+        .view
+        .open_document(&fixture.ctx, &mut fixture.client, None, path);
+    wait(&mut fixture.client, |client| {
+        client.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    fixture.frame(vec![], 1000.0);
+    fixture.view.preview_mut().set_source(true);
+    fixture.editor(path, 1000.0);
+
+    for zoom in [1.0, 1.33, 1.5, 2.0] {
+        fixture.ctx.set_zoom_factor(zoom);
+        fixture.frame(vec![], 1000.0);
+        let output = fixture.frame(vec![], 1000.0);
+        let galley = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == source => Some(&text.galley),
+                _ => None,
+            })
+            .expect("The source galley keeps the original text");
+        let ppp = fixture.ctx.pixels_per_point();
+        for (i, row) in galley.rows.iter().enumerate() {
+            assert!(
+                (row.pos.y - i as f32 * 19.0).abs() * ppp < 0.51,
+                "row {i} at {ppp}: {:?}",
+                row.pos
+            );
+            assert!((row.rect().bottom() - (i + 1) as f32 * 19.0).abs() * ppp < 0.51);
+        }
+        for (index, ascii, cjk) in [(0, '#', '图'), (2, '<', '照'), (4, '|', '表')] {
+            let ink = galley.rows[index].visuals.mesh_bounds;
+            let line = galley.rows[index].size.y;
+            assert!(
+                (ink.center().y - line * 0.5).abs() * ppp < 3.0,
+                "Expected centered glyphs at {zoom}, row {index}: {ink:?} / {line}"
+            );
+            let row = &galley.rows[index];
+            let ascii = row.glyphs.iter().find(|glyph| glyph.chr == ascii).unwrap();
+            let cjk = row.glyphs.iter().find(|glyph| glyph.chr == cjk).unwrap();
+            assert!(
+                (ascii.pos.y - cjk.pos.y).abs() < 0.01,
+                "Mixed baselines at {zoom}, source row {index}: {} vs {}",
+                ascii.pos.y,
+                cjk.pos.y
+            );
+        }
+    }
+}
+
+#[test]
 fn source_editor_highlights_only_the_focused_caret_line_and_keeps_syntax_colors() {
     let mut f = Fixture::new();
     let path = Path::new("package.json");
@@ -382,7 +466,7 @@ fn source_editor_highlights_only_the_focused_caret_line_and_keeps_syntax_colors(
     let row_at = |output: &egui::FullOutput, y| {
         output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Rect(rect)
-                if rect.fill == egui::Color32::from_gray(37)
+                if rect.fill == ai_terminal::chrome::CODE_LINE
                     && rect.rect.right() >= row_right - 4.0
                     && shape.clip_rect.right() >= row_right - 4.0
                     && rect.rect.y_range().contains(y))
@@ -394,6 +478,24 @@ fn source_editor_highlights_only_the_focused_caret_line_and_keeps_syntax_colors(
             line_three.center().y,
         ))],
         1200.0,
+    );
+    let row = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r) if r.fill == ai_terminal::chrome::CODE_LINE => Some(r.rect),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(r) if r.rect.width() == 1.0
+                && (r.rect.top() - row.top()).abs() <= 0.5
+                && (r.rect.bottom() - row.bottom()).abs() <= 0.5
+                && r.rect.left() >= editor.rect.left() - 1.0
+                && r.rect.left() < editor.rect.left() + 12.0
+        )),
+        "caret must be contained in the active row"
     );
     assert!(row_at(&output, line_one.center().y));
     assert!(!row_at(&output, line_three.center().y));
@@ -529,6 +631,229 @@ fn folded_source_keeps_nested_state_line_numbers_and_full_copy_and_save() {
     f.click(button.rect.center(), 1200.0);
     let output = f.frame(vec![], 1200.0);
     assert!(text_rect(&output, "4").is_some());
+}
+
+#[test]
+fn markdown_chapters_fold_and_jump_to_the_original_source() {
+    let mut f = Fixture::new();
+    let path = Path::new("src/manual.md");
+    let _renderer = egui_term::TextRendererSession::new(&f.ctx);
+    let start = "# 指南 🧪\n\n```md\n# Fenced sample\n```\n\n";
+    let paragraph = "一段可以自动折行的 Markdown，包含中文、code 和彩色表情 👩🏽‍💻。".repeat(24);
+    let prefix = format!("{start}{paragraph}\n{}", "Introduction.\n".repeat(35));
+    let source = format!(
+        "{prefix}## 使用 **说明**\n\n{}",
+        "Instructions.\n".repeat(44)
+    );
+    let full = f.root.path().join(path);
+    std::fs::write(&full, &source).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |client| {
+        client.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    f.frame(vec![], 1200.0);
+    f.view.preview_mut().set_source(true);
+    let editor = f.editor(path, 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    let text = text_rect(&output, &source).unwrap();
+    assert!(
+        text.right() <= f.document_right,
+        "long Markdown rows {text:?} must fit the editor ending at {}",
+        f.document_right
+    );
+    let first = text_rect(&output, "1").unwrap();
+    let second = text_rect(&output, "2").unwrap();
+    assert!((second.top() - first.top() - 19.0).abs() < 1.0);
+    let paragraph = text_rect(&output, "7").unwrap();
+    let following = text_rect(&output, "8").unwrap();
+    assert!(following.top() - paragraph.top() > 3.0 * paragraph.height());
+
+    let fold = f
+        .ctx
+        .read_response(editor.id.with(("fold", 0usize)))
+        .unwrap();
+    f.click(fold.rect.center(), 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    assert!(text_rect(&output, "src").is_some());
+    assert!(text_rect(&output, "manual.md").is_some());
+    assert!(text_rect(&output, "3").is_none());
+
+    let button = text_rect(&output, "# 指南 🧪").unwrap().center();
+    assert!(
+        output.shapes.iter().any(|entry| matches!(&entry.shape,
+            egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default()
+                && (mesh.calc_bounds().center().y - button.y).abs() <= 1.0
+        )),
+        "chapter breadcrumb should use native emoji"
+    );
+    let arrows = output
+        .shapes
+        .iter()
+        .filter_map(|entry| match &entry.shape {
+            egui::Shape::Text(text)
+                if text.galley.text() == "\u{eab6}"
+                    && (text.visual_bounding_rect().center().y - button.y).abs() <= 1.0 =>
+            {
+                Some(text)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(arrows.len(), 2, "path and section use the same chevron");
+    for arrow in arrows {
+        assert_eq!(arrow.galley.job.sections[0].format.font_id.size, 16.0);
+    }
+    assert!(text_rect(&output, "\u{ea93}").is_some());
+    f.click(button, 1200.0);
+    let output = f.frame(vec![], 1200.0);
+    assert!(text_rect(&output, "# Fenced sample").is_none());
+    let target = text_rect(&output, "## 使用 说明").unwrap().center();
+    f.click(target, 1200.0);
+
+    let state = egui::text_edit::TextEditState::load(&f.ctx, editor.id).unwrap();
+    assert_eq!(
+        state.cursor.char_range().unwrap().primary.index,
+        egui::text::CCursor::new(prefix.chars().count()).index
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let output = f.frame(vec![], 1200.0);
+        if text_rect(&output, "## 使用 说明")
+            .is_some_and(|label| (label.center().y - button.y).abs() < 1.0)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "section did not scroll into view"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = f.frame(vec![], 1200.0);
+    let pinned = f
+        .ctx
+        .read_response(editor.id.with(("pinned-heading", 0usize)))
+        .unwrap();
+    assert!(text_rect(&output, "# 指南 🧪").is_some());
+    let target_number = (prefix.lines().count() + 1).to_string();
+    let target = text_rect(&output, &target_number).unwrap();
+    assert!(
+        target.top() >= pinned.rect.bottom() - 0.5,
+        "jump target {target:?} is under {:?}",
+        pinned.rect
+    );
+    assert!(pinned.rect.right() <= f.document_right);
+    let copy = f.frame(
+        vec![
+            Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            },
+            Event::Copy,
+        ],
+        1200.0,
+    );
+    assert!(
+        copy.platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if text == &source)
+        )
+    );
+    f.click(pinned.rect.center(), 1200.0);
+    f.frame(vec![], 1200.0);
+    let state = egui::text_edit::TextEditState::load(&f.ctx, editor.id).unwrap();
+    assert_eq!(
+        state.cursor.char_range().unwrap().primary.index,
+        egui::text::CCursor::new(0).index
+    );
+    assert!(!f.view.has_unsaved_edits());
+    assert_eq!(std::fs::read_to_string(full).unwrap(), source);
+}
+
+#[test]
+fn horizontal_scroll_keeps_line_numbers_in_place_and_home_reveals_the_caret() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let path = Path::new("long.rs");
+    let text = format!("fn main() {{\n    // {}\n}}\n", "1234567890".repeat(60));
+    std::fs::write(f.root.path().join(path), &text).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    let editor = f.editor(path, 680.0);
+    let output = f.frame(vec![], 680.0);
+    let line = text_rect(&output, "2").unwrap();
+    let left = text_rect(&output, &text).unwrap().left();
+    f.click(Pos2::new(editor.rect.left() + 80.0, line.center().y), 680.0);
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    for (k, scrolled) in [(egui::Key::End, true), (egui::Key::Home, false)] {
+        f.frame(vec![key(k)], 680.0);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let output = f.frame(vec![], 680.0);
+            assert!((text_rect(&output, "2").unwrap().left() - line.left()).abs() < 0.5);
+            let current = text_rect(&output, &text).unwrap().left();
+            if (scrolled && current < left - 2000.0) || (!scrolled && (current - left).abs() < 1.0)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Key {k:?} left source at {current}, expected start {left}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn markdown_preview_explains_unsaved_source_and_can_save_it() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let path = Path::new("notes.md");
+    let full = f.root.path().join(path);
+    std::fs::write(&full, "Original\n").unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    f.frame(vec![], 930.0);
+    f.view.preview_mut().set_source(true);
+    let input = f.editor(path, 930.0);
+    f.click(input.rect.left_top() + egui::vec2(0.5, 8.0), 930.0);
+    f.frame(vec![Event::Text("New ".into())], 930.0);
+    f.view.preview_mut().set_source(false);
+    let output = f.frame(vec![], 930.0);
+    let hint = "Preview shows the saved version. Press Ctrl+S to save the source and refresh.";
+    assert!(text_rect(&output, hint).is_some());
+    assert_eq!(std::fs::read_to_string(&full).unwrap(), "Original\n");
+    f.frame(
+        vec![Event::Key {
+            key: egui::Key::S,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }],
+        930.0,
+    );
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let output = f.frame(vec![], 930.0);
+        if text_rect(&output, "New Original").is_some() {
+            assert!(text_rect(&output, hint).is_none());
+            break;
+        }
+        assert!(Instant::now() < deadline, "saved preview did not refresh");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(std::fs::read_to_string(full).unwrap(), "New Original\n");
 }
 
 #[test]
@@ -878,6 +1203,19 @@ fn panel_tabs_are_exclusive_and_the_files_entry_exists_outside_git() {
     let files = text_rect(&output, "\u{ea83} Files").unwrap();
     f.click(files.center(), 1000.0);
     assert!(f.files_open && !f.git_open);
+
+    f.frame(vec![], 440.0);
+    let output = f.frame(vec![], 440.0);
+    let narrow_git = text_rect(&output, "\u{ec6f}").unwrap();
+    let narrow_files = text_rect(&output, "\u{ea83}").unwrap();
+    assert!((narrow_git.center().y - narrow_files.center().y).abs() < 1.0);
+    f.click(narrow_git.center(), 440.0);
+    assert!(f.git_open && !f.files_open);
+    let output = f.frame(vec![], 440.0);
+    let narrow_files = text_rect(&output, "\u{ea83}").unwrap();
+    f.click(narrow_files.center(), 440.0);
+    assert!(f.files_open && !f.git_open);
+
     let mut git_open = false;
     let mut files_open = false;
     let mut frame = |events| {
@@ -933,16 +1271,32 @@ fn markdown_renders_code_switches_to_source_and_routes_only_safe_local_links() {
     f.frame(vec![], 1200.0);
     let output = f.frame(vec![], 1200.0);
     assert!(text_rect(&output, "Preview title").is_some());
+    assert!(output.shapes.iter().any(|s| matches!(
+        &s.shape, egui::Shape::Text(t)
+            if t.galley.text() == "Local file"
+                && t.galley.job.sections[0].format.color == ai_terminal::chrome::WORKING
+    )));
     assert!(
         text_rect(&output, "  \"name\": \"demo\"").is_some_and(|row| text_rect(&output, "{").is_some_and(|first| row.top()>first.top())),
         "fenced code must be rendered"
     );
-    let source_button = text_rect(&output, "Source").unwrap().center();
-    f.click(source_button, 1200.0);
+    let id = egui::Id::new("document-preview-toggle");
+    let action = f.ctx.read_response(id).unwrap().rect;
+    assert_eq!(action.size(), egui::Vec2::splat(24.0));
+    assert!(action.contains(text_rect(&output, "\u{eac4}").unwrap().center()));
+    let encoding = text_rect(&output, &format!("UTF-8 · {} B", source.len())).unwrap();
+    assert!(encoding.top() >= action.bottom());
+    let hover = f.frame(vec![Event::PointerMoved(action.center())], 1200.0);
+    assert!(f.ctx.read_response(id).unwrap().hovered());
+    assert!(!hover.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect.contains(action.center()) && r.rect.width() <= action.width()+2.0 && r.stroke.width > 0.0)));
+    f.click(action.center(), 1200.0);
     f.editor(Path::new("README.md"), 1200.0);
     let output = f.frame(vec![], 1200.0);
     assert!(text_rect(&output, source).is_some());
-    f.click(text_rect(&output, "Preview").unwrap().center(), 1200.0);
+    assert_eq!(f.ctx.read_response(id).unwrap().rect, action);
+    assert!(action.contains(text_rect(&output, "\u{eb28}").unwrap().center()));
+    f.click(action.center(), 1200.0);
     let output = f.frame(vec![], 1200.0);
     let blocked = text_rect(&output, "Blocked").unwrap();
     // Inline galleys include preceding horizontal layout space in their bounding box.
@@ -971,6 +1325,60 @@ fn markdown_renders_code_switches_to_source_and_routes_only_safe_local_links() {
 }
 
 #[test]
+fn markdown_insets_stay_fixed_while_prose_reflows_and_nested_lists_indent() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let prose = "A long sample paragraph with mixed 中文 and English. ".repeat(10);
+    let source = format!("> Quote\n\n- Parent\n  - Child\n\n{prose}\n\n");
+    std::fs::write(f.root.path().join("README.md"), &source).unwrap();
+    f.client.open_file(Path::new("README.md"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    for zoom in [1.0, 1.33] {
+        f.ctx.set_zoom_factor(zoom);
+        let mut narrow = 0.0;
+        for width in [700.0, 1620.0] {
+            f.frame(vec![], width);
+            let output = f.frame(vec![], width);
+            let quote = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill == egui::Color32::from_gray(34)
+                            && rect.rect.width() > 300.0 =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let paragraph = text_rect(&output, prose.trim()).unwrap();
+            assert!((quote.left() - 52.0).abs() < 1.0, "{quote:?}");
+            assert!(
+                (f.document_right - quote.right() - 52.0).abs() < 1.0,
+                "{quote:?} {}",
+                f.document_right
+            );
+            assert!((paragraph.left() - quote.left()).abs() < 1.0);
+            for (label, offset) in [("Parent", 40.0), ("Child", 80.0)] {
+                let item = text_rect(&output, label).unwrap();
+                assert!(
+                    (item.left() - quote.left() - offset).abs() < 1.0,
+                    "{label} {item:?}"
+                );
+            }
+            if width == 700.0 {
+                narrow = paragraph.height();
+            } else {
+                assert!(paragraph.height() < narrow);
+            }
+        }
+    }
+}
+
+#[test]
 fn markdown_html_header_is_centered_and_tables_wrap_without_raw_tags_or_page_overflow() {
     let mut f = Fixture::new();
     f.files_open = false;
@@ -995,7 +1403,7 @@ fn markdown_html_header_is_centered_and_tables_wrap_without_raw_tags_or_page_ove
             "Centered heading at width {width}: {heading:?}"
         );
         let cell = text_rect(&output, description.trim()).unwrap();
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(row) if [egui::Color32::from_rgb(19,22,27), egui::Color32::from_rgb(13,16,20)].contains(&row.fill) && row.rect.shrink(7.0).contains_rect(cell))), "Row borders must remain outside wrapped text: {cell:?}");
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(row) if [egui::Color32::from_rgb(40,40,37), egui::Color32::from_rgb(31,31,28)].contains(&row.fill) && row.rect.shrink(4.0).contains_rect(cell))), "Row borders must remain outside wrapped text: {cell:?}");
         let link = text_rect(&output, "Cell link").unwrap();
         assert!(
             (link.center().y - cell.center().y).abs() < 2.0,
@@ -1068,7 +1476,7 @@ fn compact_markdown_table_keeps_its_content_width_as_the_pane_resizes() {
             .iter()
             .find_map(|shape| match &shape.shape {
                 egui::Shape::Rect(row)
-                    if row.fill == egui::Color32::from_rgb(19, 22, 27)
+                    if row.fill == egui::Color32::from_rgb(40, 40, 37)
                         && row.rect.contains_rect(header) =>
                 {
                     Some(row.rect)
@@ -1112,7 +1520,7 @@ fn wide_markdown_table_scrolls_within_the_document_pane() {
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(row) if row.fill == egui::Color32::from_rgb(19, 22, 27) => {
+            egui::Shape::Rect(row) if row.fill == egui::Color32::from_rgb(40, 40, 37) => {
                 Some((row.rect, shape.clip_rect))
             }
             _ => None,
@@ -1155,6 +1563,69 @@ fn markdown_centered_navigation_scrolls_to_a_generated_section_anchor() {
             .iter()
             .any(|command| matches!(command, egui::OutputCommand::OpenUrl(_)))
     );
+}
+
+#[test]
+#[cfg(windows)]
+fn markdown_inline_runs_share_the_prose_line() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let _renderer = egui_term::TextRendererSession::new(&f.ctx);
+    let source = "正文 Ab `cargo check`、键帽 1️⃣、组合家庭 👨‍👩‍👧‍👦。对照 `❤︎` 和 ❤️ 的文本。";
+    let path = Path::new("README.md");
+    std::fs::write(f.root.path().join(path), source).unwrap();
+    f.client.open_file(path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    for density in [1.0, 1.455, 1.5, 1.995, 2.0] {
+        f.ctx.set_zoom_factor(density);
+        f.frame(vec![], 1400.0);
+        let output = f.frame(vec![], 1400.0);
+        let baseline = |run: &str, ch: char| {
+            output
+                .shapes
+                .iter()
+                .find_map(|entry| {
+                    let egui::Shape::Text(text) = &entry.shape else {
+                        return None;
+                    };
+                    if text.galley.text() != run {
+                        return None;
+                    }
+                    let row = &text.galley.rows[0];
+                    let glyph = row.glyphs.iter().find(|glyph| glyph.chr == ch)?;
+                    Some(text.pos.y + row.pos.y + glyph.pos.y)
+                })
+                .expect(run)
+        };
+        let line = baseline("正文 Ab ", 'A');
+        for (run, ch) in [
+            ("正文 Ab ", '正'),
+            ("cargo check", 'c'),
+            ("❤︎", '❤'),
+            (" 和 ❤️ 的文本。", '和'),
+        ] {
+            assert!(
+                (baseline(run, ch) - line).abs() * density <= 0.5,
+                "{run} at {density}"
+            );
+        }
+        let center = text_rect(&output, "正文 Ab ").unwrap().center().y;
+        let mut count = 0;
+        for entry in &output.shapes {
+            if let egui::Shape::Mesh(mesh) = &entry.shape
+                && mesh.texture_id != egui::TextureId::default()
+            {
+                assert!(
+                    (mesh.calc_bounds().center().y - center).abs() * density <= 0.5,
+                    "Emoji shifted by the text leading at {density}"
+                );
+                count += 1;
+            }
+        }
+        assert_eq!(count, 3, "Keycap, family and color heart only");
+    }
 }
 
 #[test]
@@ -1318,7 +1789,8 @@ fn markdown_code_blocks_share_reading_width_keep_gaps_and_copy_raw_emoji_and_tab
         " --argument=value".repeat(25)
     );
     let source = format!(
-        "Before code\n\n```powershell\n{short}\n```\n\nBetween blocks\n\n```powershell\n{long}\n```\n\nAfter code\n"
+        "Before code\n\n```powershell\n{short}\n```\n\nBetween blocks\n\n```powershell\n{long}\n```\n\nAfter code\n\n{}",
+        "Scrollable content.\n\n".repeat(24)
     );
     std::fs::write(f.root.path().join("README.md"), &source).unwrap();
     f.client.open_file(Path::new("README.md"));
@@ -1334,7 +1806,8 @@ fn markdown_code_blocks_share_reading_width_keep_gaps_and_copy_raw_emoji_and_tab
             .iter()
             .filter_map(|shape| match &shape.shape {
                 egui::Shape::Rect(rect)
-                    if rect.fill == egui::Color32::from_gray(30) && rect.rect.width() > 250.0 =>
+                    if rect.fill == egui::Color32::from_rgb(36, 36, 33)
+                        && rect.rect.width() > 250.0 =>
                 {
                     Some(rect.rect)
                 }
@@ -1348,6 +1821,11 @@ fn markdown_code_blocks_share_reading_width_keep_gaps_and_copy_raw_emoji_and_tab
             "Code blocks must use the same reading width: {blocks:?}"
         );
         let before = text_rect(&output, "Before code").unwrap();
+        let mut rows = short.lines();
+        let first = text_rect(&output, rows.next().unwrap()).unwrap();
+        let second = text_rect(&output, rows.next().unwrap()).unwrap();
+        let ppp = f.ctx.pixels_per_point();
+        assert!(((second.top() - first.top()) * ppp - (19.0 * ppp).round()).abs() <= 1.0);
         let between = text_rect(&output, "Between blocks").unwrap();
         let after = text_rect(&output, "After code").unwrap();
         assert!(blocks[0].top() - before.bottom() >= 10.0);
@@ -1375,6 +1853,22 @@ fn markdown_code_blocks_share_reading_width_keep_gaps_and_copy_raw_emoji_and_tab
     }
     f.ctx.set_zoom_factor(1.0);
     f.frame(vec![], 1000.0);
+    f.frame(
+        vec![
+            Event::PointerMoved(egui::pos2(300.0, 320.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                delta: egui::vec2(0.0, -92.0),
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        1000.0,
+    );
+    // Let pending wheel animation settle before measuring pointer interaction.
+    for _ in 0..40 {
+        f.frame(vec![], 1000.0);
+    }
     let output = f.frame(vec![], 1000.0);
     let copy = output
         .shapes
@@ -1393,16 +1887,35 @@ fn markdown_code_blocks_share_reading_width_keep_gaps_and_copy_raw_emoji_and_tab
         pressed,
         modifiers: Modifiers::NONE,
     };
-    f.frame(vec![Event::PointerMoved(copy), pointer(true)], 1000.0);
+    let first_line = long.lines().next().unwrap();
+    let initial = text_rect(&output, first_line).unwrap();
+    let after = text_rect(&output, "After code").unwrap();
+    let pressed = f.frame(vec![Event::PointerMoved(copy), pointer(true)], 1000.0);
     let copied = f.frame(vec![pointer(false)], 1000.0);
+    let feedback = f.frame(vec![], 1000.0);
+    for frame in [&pressed, &copied, &feedback] {
+        assert_eq!(
+            text_rect(frame, first_line),
+            Some(initial),
+            "code moved after the click"
+        );
+        assert_eq!(
+            text_rect(frame, "After code"),
+            Some(after),
+            "prose moved after the click"
+        );
+    }
+    let copied_position = text_rect(&feedback, "Copied").unwrap().center();
+    assert!(
+        copied_position.distance(copy) <= 1.0,
+        "copy at {copy:?}; feedback at {copied_position:?}"
+    );
     assert!(
         copied.platform_output.commands.iter().any(
             |command| matches!(command, egui::OutputCommand::CopyText(value) if value == &long)
         ),
         "Copy must preserve tabs and the original Unicode text"
     );
-    let first_line = long.lines().next().unwrap();
-    let initial = text_rect(&copied, first_line).unwrap();
     let pointer = egui::pos2(initial.left() + 30.0, initial.center().y);
     f.frame(
         vec![
@@ -1574,23 +2087,18 @@ fn ignored_rows_mute_names_and_keep_icons_and_preview_access() {
     });
     let output = f.frame(vec![], 1200.0);
     assert_eq!(color(&output, "app.rs"), ai_terminal::chrome::SECONDARY);
-    let icon_texture = |name| {
+    let icon_signature = |name| {
         let label = text_rect(&output, name).unwrap();
-        output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Mesh(mesh) => {
-                    let bounds = mesh.calc_bounds();
-                    ((bounds.center().y - label.center().y).abs() < 2.0
-                        && bounds.right() <= label.left())
-                    .then_some(mesh.texture_id)
-                }
-                _ => None,
-            })
-            .unwrap()
+        let text = file_icon_before(&output, label).unwrap();
+        let format = &text.galley.job.sections[0].format;
+        assert_eq!(
+            format.color,
+            ai_terminal::file_icons::icon(name, false).color
+        );
+        assert!(text.visual_bounding_rect().is_positive());
+        (&text.galley.job.text, format.color)
     };
-    assert_eq!(icon_texture("app.rs"), icon_texture("base.rs"));
+    assert_eq!(icon_signature("app.rs"), icon_signature("base.rs"));
     f.click(text_rect(&output, "app.rs").unwrap().center(), 1200.0);
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|s| s.data.is_some())
@@ -1632,6 +2140,7 @@ fn file_toolbar_buttons_share_the_search_hover_surface() {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("{name} did not paint the toolbar hover fill"));
+        assert_eq!(background.stroke.width, 0.0);
         let radius = search_radius.get_or_insert(background.corner_radius);
         assert_eq!(
             *radius, background.corner_radius,
@@ -1652,7 +2161,9 @@ fn files_use_shared_type_icons_and_inherited_font_without_scaling_a_painted_laye
             text_rect(&output, &root_name).is_none(),
             "The panel repeats the project name"
         );
-        let tabs = text_rect(&output, "\u{ea83} Files").unwrap();
+        let tabs = text_rect(&output, "\u{ea83} Files")
+            .or_else(|| text_rect(&output, "\u{ea83}"))
+            .unwrap();
         let collapse = text_rect(&output, "\u{eaf5}").unwrap();
         let refresh = text_rect(&output, "\u{eb37}").unwrap();
         let close = text_rect(&output, "\u{ea76}").unwrap();
@@ -1712,23 +2223,16 @@ fn files_use_shared_type_icons_and_inherited_font_without_scaling_a_painted_laye
             .find(|t| t.galley.job.text == "package.json")
             .unwrap();
         let file_rect = text_rect(&output, "package.json").unwrap();
-        let icon = output
-            .shapes
-            .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Mesh(mesh)
-                    if (mesh.calc_bounds().center().y - file_rect.center().y).abs() < 2.0
-                        && mesh.calc_bounds().right() < file_rect.left() =>
-                {
-                    Some(mesh.calc_bounds())
-                }
-                _ => None,
-            })
-            .unwrap();
-        assert!((icon.width() - file.galley.job.sections[0].format.font_id.size).abs() < 1.0);
-        assert!(file_rect.left() - icon.right() < 12.0);
+        let icon = file_icon_before(&output, file_rect).expect("Seti glyph beside tree label");
+        let file_size = file.galley.job.sections[0].format.font_id.size;
+        let icon_size = icon.galley.job.sections[0].format.font_id.size;
+        assert!((icon_size - file_size * 1.5).abs() < 1.0);
+        assert!(icon.visual_bounding_rect().width() > file_size * 0.5);
         assert!(
-            text_rect(&output, "\u{ec6f} Git").unwrap().right()
+            text_rect(&output, "\u{ec6f} Git")
+                .or_else(|| text_rect(&output, "\u{ec6f}"))
+                .unwrap()
+                .right()
                 < text_rect(&output, "\u{ea76}").unwrap().left()
         );
         f.click(search_center, 520.0);
@@ -1843,37 +2347,44 @@ fn document_title_keeps_the_icon_next_to_the_left_aligned_filename() {
             f.document_right
         );
 
-        let icon = output
-            .shapes
-            .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Mesh(m)
-                    if (m.calc_bounds().center().y - title.center().y).abs() < 3.0
-                        && m.calc_bounds().left() < 40.0 =>
-                {
-                    Some(m.calc_bounds())
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| {
-                panic!(
-                    "Missing title icon: width={width} zoom={zoom} title={title:?} meshes={:?}",
-                    output
-                        .shapes
-                        .iter()
-                        .filter_map(|s| if let egui::Shape::Mesh(m) = &s.shape {
-                            Some(m.calc_bounds())
-                        } else {
-                            None
-                        })
-                        .collect::<Vec<_>>()
-                )
-            });
-        assert!(
-            title.left() >= icon.right() && title.left() - icon.right() < 14.0,
-            "Title separated from its icon"
+        let icon = file_icon_before(&output, title).unwrap_or_else(|| {
+            panic!("Missing adjacent title glyph: width={width} zoom={zoom} title={title:?}")
+        });
+        assert!(icon.visual_bounding_rect().is_positive());
+    }
+}
+
+#[test]
+fn nested_file_breadcrumb_has_a_path_menu() {
+    let mut f = Fixture::new();
+    let path = Path::new("src/nested.md");
+    std::fs::write(f.root.path().join(path), "# Nested").unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    f.frame(vec![], 1000.0);
+    f.view.preview_mut().set_source(true);
+    f.editor(path, 1000.0);
+    let output = f.frame(vec![], 1000.0);
+    let pos = text_rect(&output, "nested.md").unwrap().center();
+    for pressed in [true, false] {
+        f.frame(
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            1000.0,
         );
     }
+    let output = f.frame(vec![], 1000.0);
+    assert!(text_rect(&output, "Copy relative path").is_some());
+    assert!(text_rect(&output, "Copy full path").is_some());
 }
 
 #[test]
@@ -1898,9 +2409,30 @@ fn open_file_tabs_restore_reader_state_and_close_individually() {
     let output = f.frame(vec![], 1000.0);
     let tab = text_rect(&output, "README.md").unwrap();
     let editor = f.editor(code, 1000.0);
-    assert!(editor.rect.top() - tab.bottom() < 24.0);
+    let output = f.frame(vec![], 1000.0);
+    let path = output
+        .shapes
+        .iter()
+        .find_map(|entry| match &entry.shape {
+            egui::Shape::Text(text)
+                if text.galley.text() == "app.rs"
+                    && text.pos.y > tab.bottom()
+                    && text.pos.x < f.document_right =>
+            {
+                Some(Rect::from_min_size(text.pos, text.galley.size()))
+            }
+            _ => None,
+        })
+        .expect("the file name belongs to the breadcrumb below the tabs");
+    assert!(text_rect(&output, "\u{eab6}").is_some());
+    assert!(
+        f.ctx
+            .read_response(egui::Id::new("document-preview-toggle"))
+            .is_none()
+    );
+    assert!(path.top() - tab.bottom() < 24.0);
+    assert!(editor.rect.top() - path.bottom() < 24.0);
     assert!(text_rect(&output, "app.rs").is_some());
-    assert!(text_rect(&output, "src/app.rs").is_none());
     f.click(tab.center(), 1000.0);
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|f| !f.loading)
@@ -1928,6 +2460,42 @@ fn open_file_tabs_restore_reader_state_and_close_individually() {
     assert_eq!(f.client.file.as_ref().unwrap().path, code);
     let output = f.frame(vec![], 1000.0);
     assert!(text_rect(&output, "README.md").is_none());
+
+    for name in [
+        "Development walkthrough.txt",
+        "A long verification checklist.txt",
+        "Reference for integration environments.txt",
+        "Current document.md",
+    ] {
+        let path = Path::new(name);
+        std::fs::write(f.root.path().join(path), "Tab contents").unwrap();
+        f.view.open_document(&f.ctx, &mut f.client, None, path);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|file| !file.loading)
+        });
+        f.frame(vec![], 1300.0);
+    }
+    // egui applies its scroll target on a subsequent frame.
+    let mut close = None;
+    for _ in 0..12 {
+        let output = f.frame(vec![], 420.0);
+        if let Some(current) = text_rect(&output, "Current document.md") {
+            let point = egui::pos2(current.right() + 15.0, current.center().y);
+            // Use this paint pass, as read_response may still have the wide layout.
+            let icon = text_rect(&output, "\u{eac4}").unwrap();
+            assert!(icon.right() <= f.document_right);
+            if point.x + 13.0 < icon.left() {
+                close = Some(point);
+                break;
+            }
+        }
+    }
+    let close = close.expect("active tab and close button visible after resizing");
+    f.click(close, 420.0);
+    assert_ne!(
+        f.client.file.as_ref().unwrap().path,
+        Path::new("Current document.md")
+    );
 }
 
 #[test]

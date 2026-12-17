@@ -165,14 +165,13 @@ impl Node {
         &self,
         painter: &Painter,
         row: Rect,
-        content_bottom: f32,
-        spacing: f32,
+        bottom: f32,
         selected: bool,
+        hovered: bool,
         background: Color32,
     ) {
-        let top = row.top() - spacing * 0.5;
-        let bottom = content_bottom + spacing * 0.5;
-        let bend = row.bottom() + spacing * 0.5;
+        let top = row.top();
+        let bend = row.bottom();
         let x = |lane| row.left() + 8.0 + lane as f32 * LANE_SPACING;
         let center = pos2(x(self.lane), row.center().y);
         let line = track_stroke(self.color);
@@ -222,17 +221,23 @@ impl Node {
             }
         }
 
-        if self.head {
-            painter.circle(center, 5.5, background, Stroke::new(1.5, accent));
-            painter.circle_filled(center, 2.0, accent);
+        // Qoder reveals the outer pixel of the node on row hover. Only grow
+        // the outside edge, keeping both the lane and the inner symbol fixed.
+        let radius = if self.head {
+            6.0
         } else if self.merge || selected {
-            let radius = if selected { 5.0 } else { 4.5 };
-            painter.circle(center, radius, background, Stroke::new(1.5, accent));
-            if self.merge && selected {
+            5.0
+        } else {
+            4.0
+        };
+        painter.circle_filled(center, radius + if hovered { 1.0 } else { 0.0 }, accent);
+        if self.head || self.merge || selected {
+            painter.circle_filled(center, radius - 1.5, background);
+            if self.head {
+                painter.circle_filled(center, 2.0, accent);
+            } else if self.merge && selected {
                 painter.circle_filled(center, 1.55, accent);
             }
-        } else {
-            painter.circle_filled(center, 4.2, accent);
         }
     }
 }
@@ -319,10 +324,18 @@ mod tests {
         ]);
         let ctx = egui::Context::default();
         let output = ctx.run_ui(Default::default(), |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             for node in &layout.nodes {
                 let (row, _) =
-                    ui.allocate_exact_size(egui::vec2(160.0, 28.0), egui::Sense::hover());
-                node.paint(ui.painter(), row, row.bottom(), 4.0, false, Color32::BLACK);
+                    ui.allocate_exact_size(egui::vec2(160.0, 22.0), egui::Sense::hover());
+                node.paint(
+                    ui.painter(),
+                    row,
+                    row.bottom(),
+                    false,
+                    false,
+                    Color32::BLACK,
+                );
             }
         });
         let curves: Vec<_> = output

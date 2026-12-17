@@ -191,6 +191,23 @@ fn widening_preserves_full_row_backgrounds_without_stretching_inline_highlights(
         draw(&mut backend, 600.0);
         backend.process_command(egui_term::BackendCommand::Write(b"\r".to_vec()));
         wait_text(&mut backend, "ROW_READY");
+        let background = egui::Color32::from_rgb(40, 65, 85);
+        let rightmost_background = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == background => Some(rect.rect.right()),
+                    _ => None,
+                })
+                .fold(0.0_f32, f32::max)
+        };
+        let before_resize = draw(&mut backend, 600.0);
+        if padding {
+            assert_eq!(rightmost_background(&before_resize), 588.0);
+        } else {
+            assert!(rightmost_background(&before_resize) < 300.0);
+        }
         let cursor = backend.sync().cursor_point;
         let original: Vec<_> = backend
             .plain_text()
@@ -201,16 +218,7 @@ fn widening_preserves_full_row_backgrounds_without_stretching_inline_highlights(
             draw(&mut backend, width);
             std::thread::sleep(Duration::from_millis(120));
             let output = draw(&mut backend, width);
-            let gray_right = output
-                .shapes
-                .iter()
-                .filter_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(rect) if rect.fill == egui::Color32::from_rgb(40, 65, 85) => {
-                        Some(rect.rect.right())
-                    }
-                    _ => None,
-                })
-                .fold(0.0_f32, f32::max);
+            let gray_right = rightmost_background(&output);
             assert_eq!(
                 gray_right > width - 20.0,
                 fill || (padding && width <= 600.0),

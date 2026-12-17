@@ -717,39 +717,24 @@ impl<T> Term<T> {
         }
         for line in self.grid.topmost_line().0..=self.grid.bottommost_line().0 {
             let row = &mut self.grid[Line(line)];
-            let bg = row[Column(0)].bg;
-            if bg == Color::Named(NamedColor::Background)
+            if row[Column(0)].bg == Color::Named(NamedColor::Background)
                 || row[Column(0)].flags.contains(Flags::FULL_WIDTH_BACKGROUND)
             {
                 continue;
             }
-            // Some TUIs reserve the final column to avoid triggering autowrap.
-            let end = if row[Column(columns - 1)] == Cell::default() {
-                columns - 1
-            } else {
-                columns
+            let Some(end) = Cell::padded_row_width(row[..Column(columns)].iter()) else {
+                continue;
             };
-            let tail = &row[Column(end - 1)];
-            if tail.c == ' '
-                && tail.extra.is_none()
-                && row[..Column(end)].iter().all(|cell| {
-                    cell.bg == bg
-                        && !cell.flags.intersects(
-                            Flags::INVERSE | Flags::WRAPLINE | Flags::ALL_UNDERLINES | Flags::STRIKEOUT,
-                        )
-                })
-            {
-                // Keep one colored blank as the paint anchor. The rest is
-                // presentation padding, not text to wrap into extra blank rows.
-                let keep = row[..Column(end)]
-                    .iter()
-                    .rposition(|cell| cell.c != ' ' || cell.extra.is_some())
-                    .map_or(1, |index| (index + 2).min(end));
-                for cell in &mut row[Column(keep)..Column(end)] {
-                    *cell = Cell::default();
-                }
-                row[Column(0)].flags.insert(Flags::FULL_WIDTH_BACKGROUND);
+            // Keep one colored blank as the paint anchor. The rest is
+            // presentation padding, not text to wrap into extra blank rows.
+            let keep = row[..Column(end)]
+                .iter()
+                .rposition(|cell| cell.c != ' ' || cell.extra.is_some())
+                .map_or(1, |index| (index + 2).min(end));
+            for cell in &mut row[Column(keep)..Column(end)] {
+                *cell = Cell::default();
             }
+            row[Column(0)].flags.insert(Flags::FULL_WIDTH_BACKGROUND);
         }
     }
 

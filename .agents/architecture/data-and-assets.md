@@ -2,7 +2,7 @@
 
 简体中文 | [English](data-and-assets.en.md)
 
-未发布：文件类型图标沿用现有 Tabler SVG。resvg 以目标物理尺寸的四倍渲染覆盖率，按面积缩回目标尺寸，再绘制着色。每个图标缓存至多八张尺寸纹理，各种文件类型配色共用覆盖率纹理。
+0.26.0 采用 Qoder IDE 1.106.3 内置的 AIcoding Seti 文件主题。assets/file-icons/SOURCE.json 记录标注 MIT 的扩展清单、上游 WOFF／主题／许可、从 WOFF 解包的运行时字体，以及从同一安装包内置扩展提取的文件名关联。appearance 注册独立图标字体，egui 按主题的 150% 字形尺寸和当前显示密度绘制。ZIP 保留扩展清单与原始许可声明，旧文件图标制品可继续校验。
 
 未发布：预览恢复记录仅保存在会话内存中。保留路径、有限分页游标、视图控件以及音视频进度和音量。隐藏预览释放正文、解码器和纹理，退出时丢弃恢复记录，无会话文件格式改动。
 
@@ -39,7 +39,7 @@ runtime/ 保存会话级 hook 配置；桥 token 只在进程环境和短消息�
 - assets/fonts/JetBrainsMono-*.ttf：官方 v2.304 的四种原始静态字形，默认英文字体；SOURCE.json 固定提交、归档和逐文件 SHA-256，原始 SIL OFL 1.1 在 LICENSE-JetBrainsMono.txt。
 - assets/branding：项目原创 B「会话叠窗」图标，SVG 与用户选定源字节相同，PNG／ICO 为固定导出；SOURCE.json 记录大小和 SHA-256，治理检查逐项核对。
 - assets/icons：OpenAI／Claude／Qoder 来自 Lobe Icons（MIT）；Kimi Code／ZCode 使用各自官方仓库的产品图标，TRAE 使用官方 CLI 文档站的图标。SOURCE.json 逐文件记录来源、许可声明、原始尺寸、变换、大小与 SHA-256，不跨来源套用许可证。
-- Windows 中文／UI／emoji 字体：读取系统字体（含 Segoe UI Emoji），不复制到 Git 或交付包。
+- Windows 中文／UI／emoji 字体读取系统字体。Markdown 正文优先使用 Segoe UI 和 Microsoft YaHei UI（msyh.ttc），标题和强调分别使用 seguisb.ttf 和 segoeuib.ttf，中文粗体使用 msyhbd.ttc。源码、差异与代码块的中文优先使用新宋体（simsun.ttc）。这些字体集合取索引 1，缺失时沿用原有回退字体。系统字体不复制到 Git 或交付包。
 - vendor/egui_term：MIT，上游固定 revision 和本地补丁记录在 UPSTREAM.md。
 - 其他 Cargo 依赖：见 Cargo.lock 和 THIRD_PARTY_NOTICES.md；打包生成依赖清单并收集本机可获得的许可证。
 
@@ -124,7 +124,7 @@ preview.6 的工作区文件正文同样只存在于当前有界内存结果，�
 
 0.8.0-preview.2 语法数据来自 Cargo.lock 固定的 two-face 0.5.2+bat-0.26.1，使用完整 Oniguruma 变体，不加载第三方主题。assets/syntaxes/LICENSES.json 从该 crate 的 acknowledgement::listing().for_syntaxes() 导出，保留 66 项完整许可文本；SOURCE.json 记录版本、Cargo 归档校验值、导出命令与 SHA-256。治理／打包核对来源，ZIP 携带 Syntax-LICENSES.json／SYNTAX-SOURCE.json，两者计入源码身份。two-face、onig/onig_sys 自身许可另随依赖清单归档。字体字节未变，来源记录新增 terminal-powershell（U+EBC7）、terminal-bash（U+EBCA）、terminal-cmd（U+EBC4）。
 
-当前前景色复用同一锁定依赖中的 Catppuccin Mocha，文档注释采用该调色板的 Subtext 0。主题随程序嵌入，运行时不读取项目配色文件。既有许可导出在 66 项语法许可之后追加锁定依赖中的 Catppuccin MIT 原文，由相同的包内许可入口归档与校验。
+当前源码语法配色复用 Qoder IDE 1.106.3 内置 Qoder Dark 的 TextMate 规则，由现有语法引擎在后台匹配。原版主题和 MIT 扩展清单的路径、版本与摘要见 assets/syntaxes/SOURCE.json。主题随程序嵌入，运行时不读取项目配色文件。制品在既有语法许可证之外附带主题扩展清单和 MIT 声明。
 
 0.8.0-preview.3 不新增字体或图标资产，不修改字体字节或笔画参数；头像缓存按最终像素尺寸命中，保持每个图标至多 12 个尺寸。新表单样式与响应式布局不改变会话配置字段、目录或数据根。
 

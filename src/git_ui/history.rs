@@ -18,8 +18,8 @@ pub(super) fn show(
         view.selected = None;
         view.expanded_details = None;
     }
-    let row_height = ui.text_style_height(&egui::TextStyle::Body).max(18.0) + 10.0;
-    let spacing = ui.spacing().item_spacing.y;
+    let font = super::files::list_font();
+    let row_height = super::files::row_height(ui);
     let graph = graph::Layout::new(&snapshot.commits);
     let indent = graph.indent();
     for (commit, node) in snapshot.commits.iter().zip(&graph.nodes) {
@@ -31,30 +31,30 @@ pub(super) fn show(
             Sense::click(),
         );
         let expanded = view.selected.as_deref() == Some(commit.id.as_str());
-        let highlighted = expanded || response.hovered();
+        let hovered = response.hovered();
+        let highlighted = expanded || hovered || response.has_focus();
         let background = Color32::from_gray(if highlighted { 46 } else { 22 });
         if highlighted {
             ui.painter().rect_filled(rect, 3.0, background);
         }
-        let font = header_font(ui);
-        let mut subject = RichText::new(display_text(&commit.subject, 400));
-        if expanded {
-            subject = subject.strong();
+        if ui.is_rect_visible(rect) {
+            let color = if expanded {
+                Color32::WHITE
+            } else {
+                chrome::TEXT
+            };
+            let galley = crate::ui_text::layout_font_rows(
+                ui.ctx(),
+                &display_text(&commit.subject, 400),
+                font.clone(),
+                color,
+                (rect.width() - indent - 4.0).max(1.0),
+                1,
+            );
+            let pos = rect.left_center() + egui::vec2(indent, -galley.size().y * 0.5);
+            ui.painter().galley(pos, galley.clone(), color);
+            crate::ui_text::paint_emoji(ui.painter(), pos, &galley, font.size, color);
         }
-        let galley = egui::WidgetText::from(subject).into_galley(
-            ui,
-            Some(egui::TextWrapMode::Truncate),
-            (rect.width() - indent - 8.0).max(1.0),
-            font.clone(),
-        );
-        ui.painter().galley(
-            egui::pos2(
-                rect.left() + indent,
-                rect.center().y - galley.size().y * 0.5,
-            ),
-            galley,
-            chrome::TEXT,
-        );
         if response.clicked() {
             view.selected = if expanded {
                 None
@@ -70,7 +70,7 @@ pub(super) fn show(
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_ui(|ui| {
-                ui.style_mut().override_font_id = Some(font);
+                ui.style_mut().override_font_id = Some(font.clone());
                 ui.set_max_width(420.0);
                 let data = view
                     .inspection
@@ -119,7 +119,10 @@ pub(super) fn show(
                             i18n::tr(ui.ctx(), "读取提交文件失败", "Could not read commit files"),
                         )
                         .on_hover_text(format!("{error:?}"));
-                        if ui.button(i18n::tr(ui.ctx(), "重试", "Retry")).clicked() {
+                        if ui
+                            .add(chrome::document_button(i18n::tr(ui.ctx(), "重试", "Retry")))
+                            .clicked()
+                        {
                             actions.inspect = Some(commit.id.clone());
                         }
                     } else {
@@ -139,8 +142,8 @@ pub(super) fn show(
             ui.painter(),
             rect,
             ui.min_rect().bottom(),
-            spacing,
             expanded,
+            hovered,
             background,
         );
     }

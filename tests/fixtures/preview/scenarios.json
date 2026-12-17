@@ -2,9 +2,16 @@
   {
     "id": "files",
     "title": "文件树、连续搜索、文件标签页、预览和文本编辑",
-    "method": "本地样例，含搜索框右侧对齐及框内清除按钮、源码直接编辑、左侧行号、具备折叠与无折叠的源码间距一致、跨语言主题区分普通注释与文档注释和字符串，注释使用斜体、仅随编辑光标显示的行底纹、折叠箭头随行号栏悬停显隐及嵌套代码折叠、折叠时完整复制和保存、标签与正文衔接、未保存圆点、共用标题栏和按钮样式的标签关闭确认与退出前保存确认、草稿保留、编码保留、外部修改冲突和 Esc 退出图片预览",
+    "method": "本地样例，含搜索框右侧对齐及框内清除按钮、紧凑文件树及跨文件树、搜索结果、标签和 Git 共用的 Qoder AIcoding Seti 文件图标（100%／133%／200%）、源码直接编辑、137% 下光标行框与章节菜单彩色表情、吸顶标题下的章节跳转、未保存预览提示与保存刷新、横向滚动固定行号、Markdown 预览的标题层级、正文固定左右留白和随宽度换行、行内代码与正文基线、键帽和家庭表情居中、单色实心与彩色心形、两种视图的中文字体、源码行内代码、预览链接与源码链接地址的蓝色配色、紧凑表格横线、代码块边框及复制前后位置稳定、源码与代码块共用排版、Markdown 路径与章节导航、按编辑区宽度折行、原始行号与换行、带原行号的固定标题、折叠后跳转、左侧行号、低对比缩进线、Qoder Dark 语法色与分层括号色、具备折叠与无折叠的源码间距一致、跨语言主题区分普通注释与文档注释和字符串，注释使用斜体、仅随编辑光标显示的行底纹、折叠箭头随行号栏悬停显隐及嵌套代码折叠、折叠时完整复制和保存、标签栏和滚动条贴合两侧分隔线、标签与正文衔接、路径与章节等大右箭头、预览和源码图标的无边框悬停及窄窗标签避让、Markdown 标题和内嵌 HTML 的中英文基线、未保存圆点、共用标题栏和按钮样式的标签关闭确认与退出前保存确认、草稿保留、编码保留、外部修改冲突和 Esc 退出图片预览",
     "paths": [
       "project/README.md",
+      "project/CHANGELOG.md",
+      "project/.gitignore",
+      "project/.node-version",
+      "project/tsconfig.json",
+      "project/vite.config.ts",
+      "project/compose.local.yml",
+      "project/docs/使用说明.md",
       "project/src/example.py",
       "project/src/example.ts",
       "project/encoding/",
@@ -32,8 +39,11 @@
       "src/project_ui/edit.rs",
       "src/dialogs.rs",
       "src/project_ui/edit/fold.rs",
+      "src/project_ui/edit/outline.rs",
+      "src/chrome/navigation.rs",
       "src/git/syntax.rs",
       "src/project_ui/tabs.rs",
+      "src/project_preview/markdown/flow.rs",
       "src/project_preview/markdown/emoji.rs",
       "src/project_media/math.rs"
     ]
@@ -54,7 +64,7 @@
   {
     "id": "git",
     "title": "Git 变更、提交图、差异标签、冲突和刷新",
-    "method": "本地样例",
+    "method": "本地样例，检验提交历史连续紧凑行、绿色主线与节点悬停放大、展开合并提交后的图线和图标对齐、路径文字与图标垂直对齐、并排差异中线与侧栏拖动样式一致且双击复位、窗口缩放后恢复分栏比例、窄窗口降级、横向滚动时固定独立行号、单侧复制、二进制标签图标和提示边距，核对中英文、100%／133%／200% 缩放下布局按钮与分隔线，以及历史父提交提示与路径对齐",
     "paths": [
       "git-cases/"
     ],
@@ -69,7 +79,9 @@
       "src/git_ui/files.rs",
       "src/git_ui/diff.rs",
       "src/git_ui/diff/selection.rs",
+      "src/git_ui/diff/split.rs",
       "src/project_ui/tabs.rs",
+      "src/git_ui/history.rs",
       "src/git_ui/history/graph.rs"
     ]
   },
@@ -125,7 +137,7 @@
   {
     "id": "terminal",
     "title": "Shell、输入法、剪贴板、缩放、滚动、字体和终端输出",
-    "method": "本地样例与 Windows 原生探针，含 114% 缩放下紧排及带空格的圈号形状和相邻字符位置对照、横图和竖图的放大居中、1920×1080 细线样例与 Esc 关闭放大预览、紧邻标点的行内红心、96 张图片预览的横向滚动、128 张连续粘贴及 40 张截图＋80 个图片文件的保留验证、Claude 删除中间附件后的顺序核对，以及资源管理器复制图片文件的后台解码、原生标记或文件路径确认和删除同步、30 张截图与长路径混合软换行及慢解码隔离、Qoder CN YOLO 首张预览与删除同步",
+    "method": "本地样例与 Windows 原生探针，含右侧文件／Git 面板打开与关闭时终端通栏底色两侧对齐、多档缩放下的终端列宽、114% 缩放下紧排及带空格的圈号形状和相邻字符位置对照、横图和竖图的放大居中、1920×1080 细线样例与 Esc 关闭放大预览、紧邻标点的行内红心、96 张图片预览的横向滚动、128 张连续粘贴及 40 张截图＋80 个图片文件的保留验证、Claude 删除中间附件后的顺序核对，以及资源管理器复制图片文件的后台解码、原生标记或文件路径确认和删除同步、30 张截图与长路径混合软换行及慢解码隔离、Qoder CN YOLO 首张预览与删除同步",
     "paths": [
       "project/terminal/"
     ],
@@ -136,6 +148,7 @@
       "tests/native_pty.rs",
       "tests/terminal_interaction.rs",
       "tests/terminal_typography.rs",
+      "src/app.rs",
       "tests/shell_sessions.rs",
       "examples/bash_probe.rs",
       "examples/composer_probe.rs",

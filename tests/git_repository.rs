@@ -1086,16 +1086,25 @@ fn file_and_git_tabs_keep_distinct_revisions_and_restore_a_session() {
         },
         |ui| assert!(view.document(ui, &mut files, Some(&mut git))),
     );
-    let filenames = output
+    // The breadcrumb now paints the leaf separately from its parent folder.
+    // Distinguish that label from the four revision tabs on the first row.
+    let labels = output
         .shapes
         .iter()
-        .filter(|shape| {
-            matches!(&shape.shape,
-                egui::Shape::Text(text) if text.galley.job.text == "demo.txt"
-            )
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == "demo.txt" => {
+                Some(text.visual_bounding_rect().center().y)
+            }
+            _ => None,
         })
+        .collect::<Vec<_>>();
+    let first_row = labels.iter().copied().reduce(f32::min).unwrap();
+    let tabs = labels
+        .iter()
+        .filter(|&&y| (y - first_row).abs() < 1.0)
         .count();
-    assert_eq!(filenames, 4, "ordinary, two revisions, and working tree");
+    assert_eq!(tabs, 4, "ordinary, two revisions, and working tree");
+    assert_eq!(labels.len() - tabs, 1, "one leaf in the diff breadcrumb");
 
     let saved = view
         .take_documents(&ctx, &mut files, Some(&mut git))

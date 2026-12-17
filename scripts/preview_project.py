@@ -101,7 +101,19 @@ def create_text(project, cases):
     write(project / "回归测试索引.md", "\n".join(regressions))
 
     samples = {
-        "docs/使用说明.md": "# 本地链接已打开\n\n[返回主样例](../README.md)\n\n## 第二节\n\n跨文件锚点目标。👩🏽‍💻\n",
+        "docs/使用说明.md": (
+            "# 本地链接已打开\n\n[返回主样例](../README.md)\n\n"
+            "## 第二节\n\n跨文件锚点目标。👩🏽‍💻\n\n"
+            "这段样例用于对照源码中的中英文、间距和代码块排版。\n\n"
+            "```rust\n"
+            "fn main() {\n"
+            '    let title = "项目文件 · Project files";\n\n'
+            "    // 中文注释与 English 在同一行。\n"
+            '    println!("{title} 👩🏽‍💻");\n'
+            "}\n"
+            "```\n\n"
+            "代码块下方的正文用于核对复制前后的滚动位置。\n"
+        ),
         "docs/中文 空格/链接目标.md": "# 中文和空格路径\n\n[返回主样例](../../README.md)\n",
         "src/示例.rs": 'fn main() {\n    println!("颜色、中文和 emoji ❤️");\n}\n',
         "src/demo.ps1": 'param([string]$Name = "预览")\n# 演示参数和字符串\nWrite-Output "Hello $Name"\n',
@@ -128,6 +140,11 @@ def create_text(project, cases):
         ),
         "src/example.sh": '#!/bin/sh\nprintf "preview: %s\\n" "$1"\n',
         ".env.example": "MODE=preview\n",
+        ".node-version": "22\n",
+        "CHANGELOG.md": "# 更新记录\n\n## 验收样例\n\n项目文件、图片预览和源码编辑。\n",
+        "tsconfig.json": '{\n  "compilerOptions": {\n    "target": "ES2022",\n    "strict": true\n  }\n}\n',
+        "vite.config.ts": "export default { server: { port: 3000 } };\n",
+        "compose.local.yml": "services:\n  preview:\n    image: example.invalid/preview\n",
         ".gitignore": "/ignored/\n",
         "ignored/说明资料/仍可预览.txt": "这是被 Git 忽略的目录里的文件。\n",
         "errors/空文件.txt": "",
@@ -318,6 +335,11 @@ def create_git_cases(stage, project, executable):
     (project / "git-samples/将删除.txt").unlink()
     write(project / "git-samples/未跟踪.txt", "新建但尚未跟踪\n")
     write(project / "git-samples/二进制.bin", b"\x00\x03CHANGED")
+
+    sample = project / "src/example.ts"
+    write(sample, sample.read_text(encoding="utf-8").replace(
+        'const text = "项目名称";', 'const text = "编辑器样例";',
+    ) + '\nexport const defaultName = "本地项目";\n')
 
     conflict = stage / "git-cases/conflict"
     init(conflict)

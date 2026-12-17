@@ -5,14 +5,33 @@
   "repository": "https://codeberg.org/CosmicHarper/two-face",
   "syntax_origin": "bat 0.26.1 curated syntax set, Oniguruma variant",
   "extraction": "cargo run --offline --locked --example git_syntax_probe -- --export-notices assets/syntaxes/LICENSES.json",
-  "theme_origin": "Catppuccin Mocha from the pinned two-face theme bundle, with the Mocha Subtext 0 color for documentation comments",
-  "theme_repository": "https://github.com/catppuccin/bat",
-  "description": "Decoded, unmodified license text from the pinned crate acknowledgement listing for its syntaxes and the Catppuccin theme.",
+  "theme_origin": "TextMate token rules from Qoder Dark (Qoder IDE 1.106.3); original theme and extension metadata are preserved.",
+  "theme_repository": "https://qoder.com/download",
+  "description": "Decoded license text from the pinned two-face acknowledgements and source assets of the editor's token palette.",
   "files": [
     {
       "name": "LICENSES.json",
       "sha256": "a612910a9e2291355c4f92b689117f64a0854b15d8de1bc975ce58fc2e5fe32d",
       "bytes": 191149
+    },
+    {
+      "name": "Qoder-dark.json",
+      "bytes": 40773,
+      "sha256": "63b4b7010d9c83c20b8feb2a1af5fe8bdfb79ce6c628a3588ed69e23e99c6c31"
+    },
+    {
+      "name": "Qoder-theme.package.json",
+      "bytes": 2223,
+      "sha256": "a1b81121fb20862bd6f05b22cda6b4cb67218fcbdc37d16a31b7b0a77fe05a96"
     }
-  ]
+  ],
+  "editor_theme": {
+    "name": "Qoder Dark",
+    "distribution": "Qoder IDE 1.106.3",
+    "extension": "vscode.theme-defaults 1.0.0",
+    "license": "MIT",
+    "theme_path": "extensions/theme-defaults/themes/Qoder_dark_default.json",
+    "extension_manifest_path": "extensions/theme-defaults/package.json",
+    "license_source": "The MIT notice in assets/file-icons/LICENSE.txt for the Code-OSS default themes extension."
+  }
 }

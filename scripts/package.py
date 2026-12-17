@@ -30,6 +30,19 @@ skill_bundle=importlib.util.module_from_spec(_skill_spec)
 _skill_spec.loader.exec_module(skill_bundle)
 NATIVE_REQUIRED={'conpty.dll','OpenConsole.exe','Microsoft-ConPTY-LICENSE.txt','Microsoft-ConPTY-SOURCE.json'}
 CHANGELOGS=('CHANGELOG.md','CHANGELOG.en.md')
+SETI_NOTICES = {
+    'LICENSE.txt': 'Seti-VSCode-LICENSE.txt',
+    'ThirdPartyNotices.txt': 'Qoder-Seti-ThirdPartyNotices.txt',
+}
+SETI_EXTENSION_MANIFEST = 'aicoding-file-icons.package.json'
+SETI_PACKAGED_EXTENSION_MANIFEST = 'Qoder-Seti-extension.json'
+FILE_ICON_LICENSES = {
+    'Qoder AIcoding Seti': set(SETI_NOTICES.values()) | {SETI_PACKAGED_EXTENSION_MANIFEST},
+    'VS Code Seti': {'Seti-VSCode-LICENSE.txt', 'Seti-ThirdPartyNotices.txt'},
+    'Tabler Icons': {'Tabler-Icons-LICENSE.txt'},
+}
+EDITOR_THEME_FILES = {'Qoder-dark.json', 'Qoder-theme.package.json'}
+EDITOR_THEME_NOTICES = {'Qoder-Editor-MIT-LICENSE.txt', 'Qoder-Editor-Theme-Extension.json'}
 UPDATE_ATTACHMENT = 'ai-terminal-windows-x64-update.json'
 
 def release_notes(version,root=ROOT):
@@ -128,7 +141,13 @@ def verify_archive(path):
         if any(name not in expected for name in manifest.get('fonts',{}).get('licenses',[])):raise ValueError('declared font license missing')
         if 'math_fonts' in manifest and not {'KaTeX-FONT-SOURCE.json','KaTeX-FONT-LICENSE.txt','KaTeX-FONT-NOTICE.txt','RaTeX-LICENSE.txt'}.issubset(expected):raise ValueError('math font license/provenance incomplete')
         if 'syntaxes' in manifest and not {'Syntax-LICENSES.json','SYNTAX-SOURCE.json'}.issubset(expected):raise ValueError('syntax license/provenance incomplete')
-        if 'file_icons' in manifest and not {'FILE-ICONS-SOURCE.json','Tabler-Icons-LICENSE.txt'}.issubset(expected):raise ValueError('file icon license/provenance incomplete')
+        if manifest.get('syntaxes', {}).get('editor_theme') and not EDITOR_THEME_NOTICES <= expected.keys():
+            raise ValueError('editor theme license/provenance incomplete')
+        if 'file_icons' in manifest:
+            icons = manifest['file_icons']
+            required = FILE_ICON_LICENSES.get(icons.get('bundle')) if isinstance(icons, dict) else None
+            if required is None or not (required | {'FILE-ICONS-SOURCE.json'}).issubset(expected):
+                raise ValueError('file icon license/provenance incomplete')
         for name,record in manifest['files'].items():
             data=archive.read(name)
             if len(data)!=record['bytes'] or hashlib.sha256(data).hexdigest()!=record['sha256']:raise ValueError('checksum mismatch: '+name)
@@ -229,17 +248,33 @@ def syntax_sources(root=ROOT):
     record=json.loads((base/'SOURCE.json').read_text(encoding='utf-8'))
     locked=next(p for p in tomllib.loads((root/'Cargo.lock').read_text(encoding='utf-8'))['package'] if p['name']=='two-face')
     if record['version']!=locked['version'] or record['cargo_archive_sha256']!=locked['checksum']:raise ValueError('syntax bundle identity mismatch')
-    if [f['name'] for f in record['files']]!=['LICENSES.json']:raise ValueError('unexpected syntax license assets')
+    expected = {'LICENSES.json'}
+    if 'editor_theme' in record:
+        expected |= EDITOR_THEME_FILES
+    names = [item['name'] for item in record['files']]
+    if len(names) != len(expected) or set(names) != expected:
+        raise ValueError('unexpected syntax license assets')
     for item in record['files']:
         path=base/item['name']
         if path.stat().st_size!=item['bytes'] or sha(path)!=item['sha256']:raise ValueError('syntax license identity mismatch')
+    if 'editor_theme' in record:
+        extension = json.loads((base/'Qoder-theme.package.json').read_bytes())
+        if extension.get('license') != 'MIT':
+            raise ValueError('editor theme original license missing')
     return record
 
 def syntax_notices(folder,root=ROOT):
     record=syntax_sources(root)
     shutil.copy2(root/'assets/syntaxes/LICENSES.json',folder/'Syntax-LICENSES.json')
     shutil.copy2(root/'assets/syntaxes/SOURCE.json',folder/'SYNTAX-SOURCE.json')
-    return {'bundle':record['bundle'],'version':record['version'],'source_record':'SYNTAX-SOURCE.json','licenses':['Syntax-LICENSES.json']}
+    result = {'bundle':record['bundle'],'version':record['version'],
+              'source_record':'SYNTAX-SOURCE.json','licenses':['Syntax-LICENSES.json']}
+    if 'editor_theme' in record:
+        shutil.copy2(root/'assets/file-icons/LICENSE.txt', folder/'Qoder-Editor-MIT-LICENSE.txt')
+        shutil.copy2(root/'assets/syntaxes/Qoder-theme.package.json', folder/'Qoder-Editor-Theme-Extension.json')
+        result['editor_theme'] = record['editor_theme']['name']
+        result['licenses'].append('Qoder-Editor-MIT-LICENSE.txt')
+    return result
 
 def icon_notices(folder,root=ROOT):
     source=root/'assets/icons'
@@ -256,14 +291,22 @@ def file_icon_sources(root=ROOT):
         if Path(name).name!=name:raise ValueError('invalid file icon name')
         data=(source/name).read_bytes()
         if len(data)!=expected['bytes'] or hashlib.sha256(data).hexdigest()!=expected['sha256']:raise ValueError('file icon identity mismatch: '+name)
-    if record['license_file'] not in record['files']:raise ValueError('file icon original license missing')
+    if (record['bundle'] != 'Qoder AIcoding Seti'
+            or set(record['licenses']) != set(SETI_NOTICES)
+            or record['extension_manifest'] != SETI_EXTENSION_MANIFEST
+            or not (SETI_NOTICES.keys() | {SETI_EXTENSION_MANIFEST}) <= record['files'].keys()
+            or json.loads((source/SETI_EXTENSION_MANIFEST).read_bytes()).get('license') != 'MIT'):
+        raise ValueError('file icon original license missing')
     return record
 
 def file_icon_notices(folder,root=ROOT):
     source=root/'assets/file-icons';record=file_icon_sources(root)
     shutil.copy2(source/'SOURCE.json',folder/'FILE-ICONS-SOURCE.json')
-    shutil.copy2(source/record['license_file'],folder/'Tabler-Icons-LICENSE.txt')
-    return {'bundle':'Tabler Icons','revision':record['revision'],'source_record':'FILE-ICONS-SOURCE.json','licenses':['Tabler-Icons-LICENSE.txt']}
+    for original, name in SETI_NOTICES.items():
+        shutil.copy2(source/original, folder/name)
+    shutil.copy2(source/SETI_EXTENSION_MANIFEST, folder/SETI_PACKAGED_EXTENSION_MANIFEST)
+    return {'bundle':record['bundle'],'revision':record['revision'],'source_record':'FILE-ICONS-SOURCE.json',
+            'licenses':list(SETI_NOTICES.values()),'extension_manifest':SETI_PACKAGED_EXTENSION_MANIFEST}
 
 def font_notices(folder,root=ROOT):
     source=root/'assets/fonts'
@@ -332,7 +375,7 @@ def build(allow_dirty=False):
     manifest['math_fonts']=math_fonts
     manifest['source_scope']+=', KaTeX math font identities and RaTeX licenses'
     manifest['file_icons']=file_icon_notices(folder)
-    manifest['source_scope']+=', file icon SVG/license/provenance assets'
+    manifest['source_scope']+=', file icon theme/font/license/provenance assets'
     for item in sorted(folder.rglob('*')):
         if item.is_file():manifest['files'][item.relative_to(folder).as_posix()]={'bytes':item.stat().st_size,'sha256':sha(item)}
     (folder/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')

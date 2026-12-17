@@ -7,7 +7,6 @@ use crate::{
     project_media::{self, Markdown, PreviewImage},
 };
 use egui::{Color32, TextureHandle};
-use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 mod markdown;
 use std::{
     collections::BTreeMap,
@@ -62,7 +61,6 @@ pub struct View {
     zoom: Option<f32>,
     texture: Option<TextureHandle>,
     checker: Option<TextureHandle>,
-    markdown: CommonMarkCache,
     images: Arc<PreparedImages>,
     registered: bool,
     uris: Vec<String>,
@@ -95,11 +93,6 @@ impl View {
     }
     pub fn controls(&self) -> (bool, Option<f32>) {
         (self.source, self.zoom)
-    }
-    pub(crate) fn source_switch(ui: &mut egui::Ui, source: &mut bool) {
-        let locale = i18n::locale(ui.ctx());
-        ui.selectable_value(source, false, locale.text("预览", "Preview"));
-        ui.selectable_value(source, true, locale.text("源码", "Source"));
     }
     pub fn media_player(
         &mut self,
@@ -174,7 +167,6 @@ impl View {
         self.player = None;
         self.document = None;
         self.texture = None;
-        self.markdown = CommonMarkCache::default();
         self.note = None;
         self.pending_link = None;
         self.pending_anchor = None;
@@ -218,9 +210,6 @@ impl View {
             self.registered = true;
         }
         if let Some(md) = &data.markdown {
-            for link in &md.links {
-                self.markdown.add_link_hook(link.clone());
-            }
             let locale = i18n::locale(ctx);
             let mut images = self.images.0.lock().unwrap();
             for (uri, result) in &md.images {
@@ -252,14 +241,16 @@ impl View {
                 Ok(player) => player.show(ui),
                 Err(error) => {
                     let locale = i18n::locale(ui.ctx());
-                    ui.colored_label(
-                        chrome::WAITING,
-                        locale.text(
-                            "无法初始化音视频预览，请检查 Windows 媒体组件。",
-                            "Cannot initialize media preview. Check Windows media components.",
-                        ),
-                    );
-                    ui.weak(error.as_str());
+                    chrome::document_details(ui, |ui| {
+                        ui.colored_label(
+                            chrome::WAITING,
+                            locale.text(
+                                "无法初始化音视频预览，请检查 Windows 媒体组件。",
+                                "Cannot initialize media preview. Check Windows media components.",
+                            ),
+                        );
+                        ui.weak(error.as_str());
+                    });
                 }
             }
             return None;
@@ -268,117 +259,155 @@ impl View {
         let paged = data.page.next.is_some() || data.page.cursor.offset > 0;
         let is_markdown = project_media::markdown_path(path);
         let preview_available = data.markdown.is_some();
-        let svg_preview = data.image.is_some()
-            && crate::project_files::edit::is_svg(path)
-            && data.page.total_bytes <= crate::project_files::edit::MAX_EDIT_BYTES as u64;
         let mut previous = false;
         let mut next = false;
-        ui.horizontal_wrapped(|ui| {
-            if preview_available || svg_preview {
-                Self::source_switch(ui, &mut self.source);
-                ui.add_space(8.0);
-            } else if is_markdown {
-                // The file is already being shown as source, with no alternate view.
-                ui.label(locale.text("源码", "Source"));
-                ui.add_space(8.0);
-            }
-            if let Some(image) = &data.image {
-                if ui
-                    .selectable_label(self.zoom.is_none(), locale.text("适应窗口", "Fit"))
-                    .clicked()
-                {
-                    self.zoom = None;
-                }
-                if ui
-                    .selectable_label(self.zoom == Some(1.0), "100%")
-                    .clicked()
-                {
-                    self.zoom = Some(1.0);
-                }
-                if ui.small_button("−").clicked() {
-                    self.zoom = Some((self.zoom.unwrap_or(1.0) / 1.25).max(0.05));
-                }
-                if ui.small_button("+").clicked() {
-                    self.zoom = Some((self.zoom.unwrap_or(1.0) * 1.25).min(8.0));
-                }
-                ui.weak(format!(
-                    "{} × {} · {} · {}",
-                    image.original[0],
-                    image.original[1],
-                    image.format,
-                    byte_size(data.page.total_bytes)
-                ));
-            } else {
-                if paged {
-                    if data.page.cursor.offset > 0
-                        && ui.button(locale.text("开头", "First")).clicked()
-                    {
-                        client.reload_file();
+        if data.image.is_none() && !paged {
+            chrome::document_navigation(
+                ui,
+                "document-reading-navigation",
+                chrome::NAV_HEIGHT,
+                |bar| {
+                    let width = bar.available_width().max(0.0);
+                    bar.allocate_ui_with_layout(
+                        egui::vec2(width, bar.max_rect().height()),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(format!(
+                                        "{} · {}",
+                                        data.encoding,
+                                        byte_size(data.page.total_bytes),
+                                    ))
+                                    .weak(),
+                                )
+                                .truncate(),
+                            );
+                        },
+                    );
+                },
+            );
+        } else {
+            chrome::document_details(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if is_markdown && !preview_available {
+                        // The file is already being shown as source, with no alternate view.
+                        ui.label(locale.text("源码", "Source"));
+                        ui.add_space(8.0);
                     }
-                    previous = ui
-                        .add_enabled(
-                            client.can_previous_page()
-                                && !client.file.as_ref().is_some_and(|f| f.loading),
-                            egui::Button::new(locale.text("上一页", "Previous")),
-                        )
-                        .clicked();
-                    next = ui
-                        .add_enabled(
-                            data.page.next.is_some()
-                                && !client.file.as_ref().is_some_and(|f| f.loading),
-                            egui::Button::new(locale.text("下一页", "Next")),
-                        )
-                        .clicked();
-                    let end = data.page.next.map_or(data.page.total_bytes, |c| c.offset);
-                    ui.weak(format!(
-                        "{}–{} / {}",
-                        byte_size(data.page.cursor.offset),
-                        byte_size(end),
-                        byte_size(data.page.total_bytes)
-                    ));
-                } else {
-                    ui.weak(format!(
-                        "{} · {}",
-                        data.encoding,
-                        byte_size(data.page.total_bytes)
-                    ));
-                }
-            }
-        });
+                    if let Some(image) = &data.image {
+                        if ui
+                            .add(
+                                chrome::document_button(locale.text("适应窗口", "Fit"))
+                                    .selected(self.zoom.is_none())
+                                    .frame_when_inactive(self.zoom.is_none()),
+                            )
+                            .clicked()
+                        {
+                            self.zoom = None;
+                        }
+                        if ui
+                            .add(
+                                chrome::document_button("100%")
+                                    .selected(self.zoom == Some(1.0))
+                                    .frame_when_inactive(self.zoom == Some(1.0)),
+                            )
+                            .clicked()
+                        {
+                            self.zoom = Some(1.0);
+                        }
+                        if ui.add(chrome::document_button("−")).clicked() {
+                            self.zoom = Some((self.zoom.unwrap_or(1.0) / 1.25).max(0.05));
+                        }
+                        if ui.add(chrome::document_button("+")).clicked() {
+                            self.zoom = Some((self.zoom.unwrap_or(1.0) * 1.25).min(8.0));
+                        }
+                        ui.weak(format!(
+                            "{} × {} · {} · {}",
+                            image.original[0],
+                            image.original[1],
+                            image.format,
+                            byte_size(data.page.total_bytes)
+                        ));
+                    } else {
+                        if data.page.cursor.offset > 0
+                            && ui
+                                .add(chrome::document_button(locale.text("开头", "First")))
+                                .clicked()
+                        {
+                            client.reload_file();
+                        }
+                        previous = ui
+                            .add_enabled(
+                                client.can_previous_page()
+                                    && !client.file.as_ref().is_some_and(|f| f.loading),
+                                chrome::document_button(locale.text("上一页", "Previous")),
+                            )
+                            .clicked();
+                        next = ui
+                            .add_enabled(
+                                data.page.next.is_some()
+                                    && !client.file.as_ref().is_some_and(|f| f.loading),
+                                chrome::document_button(locale.text("下一页", "Next")),
+                            )
+                            .clicked();
+                        let end = data.page.next.map_or(data.page.total_bytes, |c| c.offset);
+                        ui.weak(format!(
+                            "{}–{} / {}",
+                            byte_size(data.page.cursor.offset),
+                            byte_size(end),
+                            byte_size(data.page.total_bytes)
+                        ));
+                    }
+                })
+            });
+        }
         if paged {
-            ui.weak(locale.text(
-                "分段查看；长行会折成连续行，内容不会省略。",
-                "Paged view; long lines continue on following rows without omissions.",
-            ));
+            chrome::document_notice(
+                ui,
+                locale.text(
+                    "分段查看；长行会折成连续行，内容不会省略。",
+                    "Paged view; long lines continue on following rows without omissions.",
+                ),
+            );
         }
         if let Some(note) = &self.note {
-            ui.weak(note);
+            chrome::document_notice(ui, note);
         }
         if let Some(image) = &data.image {
             if image.first_frame {
-                ui.weak(locale.text(
-                    "静态预览（动画仅显示首帧）",
-                    "Static preview (first frame for animation)",
-                ));
+                chrome::document_notice(
+                    ui,
+                    locale.text(
+                        "静态预览（动画仅显示首帧）",
+                        "Static preview (first frame for animation)",
+                    ),
+                );
             }
             if image.pixels.size != [image.original[0] as usize, image.original[1] as usize] {
-                ui.weak(locale.text(
-                    "大图已缩采样预览，原文件保持不变。",
-                    "Large image downsampled for preview; original file unchanged.",
-                ));
+                chrome::document_notice(
+                    ui,
+                    locale.text(
+                        "大图已缩采样预览，原文件保持不变。",
+                        "Large image downsampled for preview; original file unchanged.",
+                    ),
+                );
             }
             self.show_image(ui, image);
         } else if preview_available && !self.source {
             self.show_markdown(ui, path);
         } else {
             if is_markdown && !preview_available {
-                ui.weak(locale.text(
-                    "这段内容超出 Markdown 预览上限。",
-                    "This content exceeds the Markdown preview limits.",
-                ));
+                chrome::document_notice(
+                    ui,
+                    locale.text(
+                        "这段内容超出 Markdown 预览上限。",
+                        "This content exceeds the Markdown preview limits.",
+                    ),
+                );
             }
             if data.content.lines.is_empty() {
-                ui.weak(locale.text("文件内容为空。", "File is empty."));
+                chrome::document_notice(ui, locale.text("文件内容为空。", "File is empty."));
             }
             crate::git_ui::diff::body(
                 ui,
@@ -459,24 +488,39 @@ impl View {
     }
     fn show_markdown(&mut self, ui: &mut egui::Ui, path: &Path) {
         ui.style_mut().override_font_id = None;
+        // Reserve the scrollbar gutter only on pages that scroll, outside the text insets.
+        let scroll = &mut ui.spacing_mut().scroll;
+        scroll.floating = true;
+        scroll.floating_allocated_width = 15.0;
+        scroll.floating_width = 9.0;
+        scroll.bar_width = 9.0;
+        scroll.dormant_handle_opacity = 0.15;
+        scroll.active_handle_opacity = 0.35;
+        scroll.interact_handle_opacity = 0.55;
+        scroll.dormant_background_opacity = 0.0;
+        scroll.active_background_opacity = 0.0;
+        scroll.bar_inner_margin = 6.0;
+        scroll.bar_outer_margin = 0.0;
         let target = self.pending_anchor.take();
         let mut links = vec![];
         egui::ScrollArea::vertical()
             .id_salt(("project-markdown", self.reading_view))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Qoder's bundled Code-OSS markdown.css applies 26px on both html and body.
+                // Shrink only when the pane cannot fit the two insets and a word.
                 let available = ui.available_width();
-                let width = (available - 40.0).clamp(1.0, 1040.0);
-                let gutter = ((available - width) / 2.0).max(0.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(gutter);
+                let inset = 52.0_f32.min((available - 64.0).max(0.0) / 2.0);
+                let width = (available - 2.0 * inset).max(1.0);
+                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                ui.horizontal_top(|ui| {
+                    ui.add_space(inset);
                     ui.vertical(|ui| {
                         ui.set_width(width);
                         ui.add_space(14.0);
                         links = markdown::show(
                             ui,
-                            &mut self.markdown,
-                            self.document.as_ref().unwrap().clone(),
+                            self.document.as_ref().unwrap().markdown.as_ref().unwrap(),
                             target.as_deref(),
                         );
                         ui.add_space(24.0);
@@ -503,32 +547,15 @@ fn code_block(ui: &mut egui::Ui, patch: &FilePatch, source: &str, id: egui::Id) 
     let width = ui.available_width();
     ui.vertical(|ui| {
         ui.set_width(width);
-        ui.add_space(12.0);
         egui::Frame::new()
-            .fill(Color32::from_gray(30))
-            .inner_margin(12.0)
-            .corner_radius(6.0)
+            .fill(Color32::from_rgb(36, 36, 33))
+            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(54, 54, 49)))
+            .inner_margin(16.0)
+            .corner_radius(3.0)
             .show(ui, |ui| {
-                ui.set_width((width - 24.0).max(1.0));
-                ui.horizontal(|ui| {
-                    let language = patch.path.strip_prefix("code.").unwrap_or(&patch.path);
-                    ui.weak(match language {
-                        "ps1" => "PowerShell",
-                        "sh" => "Bash",
-                        "rs" => "Rust",
-                        "py" => "Python",
-                        other => other,
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .small_button(i18n::tr(ui.ctx(), "复制", "Copy"))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(source.to_owned());
-                        }
-                    });
-                });
-                ui.add_space(8.0);
+                ui.set_width(ui.available_width().max(1.0));
+                code_header(ui, patch, source, id);
+                ui.add_space(4.0);
                 ui.spacing_mut().scroll.floating = false;
                 ui.spacing_mut().scroll.bar_width = 6.0;
                 ui.spacing_mut().scroll.bar_inner_margin = 4.0;
@@ -537,47 +564,20 @@ fn code_block(ui: &mut egui::Ui, patch: &FilePatch, source: &str, id: egui::Id) 
                     .id_salt(("markdown-code", id))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let font = crate::appearance::code_font();
                         for row in &patch.presentation.rows {
                             let Some(line) = patch.lines.get(row.source) else {
                                 continue;
                             };
                             let mut job = egui::text::LayoutJob::default();
-                            let font = egui::TextStyle::Monospace.resolve(ui.style());
-                            let mut start = 0;
-                            for token in &row.tokens {
-                                let end = (token.end as usize).min(line.text.len());
-                                if let Some(text) = line.text.get(start..end) {
-                                    job.append(
-                                        text,
-                                        0.0,
-                                        egui::TextFormat {
-                                            font_id: font.clone(),
-                                            color: Color32::from_rgb(
-                                                token.color[0],
-                                                token.color[1],
-                                                token.color[2],
-                                            ),
-                                            line_height: Some(font.size * 1.45),
-                                            ..Default::default()
-                                        },
-                                    );
-                                    start = end;
-                                }
-                            }
-                            if start < line.text.len() || job.text.is_empty() {
-                                job.append(
-                                    &line.text[start..],
-                                    0.0,
-                                    egui::TextFormat {
-                                        font_id: font.clone(),
-                                        color: chrome::TEXT,
-                                        line_height: Some(font.size * 1.45),
-                                        ..Default::default()
-                                    },
-                                );
-                            }
-                            let galley = crate::ui_text::layout_job(ui.ctx(), job);
+                            crate::git_ui::diff::append_styled_line(
+                                &mut job,
+                                &font,
+                                &line.text,
+                                &row.tokens,
+                            );
+                            let galley = crate::ui_text::layout_code(ui.ctx(), job);
                             let response =
                                 ui.add(egui::Label::new(galley.clone()).selectable(true));
                             crate::ui_text::paint_emoji(
@@ -590,8 +590,64 @@ fn code_block(ui: &mut egui::Ui, patch: &FilePatch, source: &str, id: egui::Id) 
                         }
                     });
             });
-        ui.add_space(12.0);
     });
+}
+
+fn code_header(ui: &mut egui::Ui, patch: &FilePatch, source: &str, id: egui::Id) {
+    let ctx = ui.ctx().clone();
+    let locale = i18n::locale(&ctx);
+    let action = ui.make_persistent_id(("markdown-code-copy", id));
+    let now = ctx.input(|input| input.time);
+    let copied_until = ctx
+        .data(|data| data.get_temp::<f64>(action))
+        .filter(|until| *until > now);
+    let label = if copied_until.is_some() {
+        locale.text("已复制", "Copied")
+    } else {
+        locale.text("复制", "Copy")
+    };
+
+    // Reserve the whole header once. Copy feedback is painted in a fixed hit area.
+    let (header, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
+    let button = egui::Rect::from_min_max(
+        egui::pos2((header.right() - 52.0).max(header.left()), header.top()),
+        header.max,
+    );
+    let response = chrome::action_button(ui, button, action, label, false, |painter, color| {
+        painter.with_clip_rect(button).text(
+            button.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(13.0),
+            color,
+        );
+    });
+    if response.clicked() {
+        ctx.copy_text(source.to_owned());
+        ctx.data_mut(|data| data.insert_temp(action, now + 2.0));
+        ctx.request_repaint();
+    } else if let Some(until) = copied_until {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+    }
+
+    let title_width = button.left() - header.left() - 8.0;
+    if title_width > 0.0 {
+        let language = match patch.path.strip_prefix("code.").unwrap_or(&patch.path) {
+            "ps1" => "PowerShell",
+            "sh" => "Bash",
+            "rs" => "Rust",
+            "py" => "Python",
+            other => other,
+        };
+        let galley =
+            crate::ui_text::layout_rows(&ctx, language, 13.0, chrome::SECONDARY, title_width, 1);
+        ui.painter().galley(
+            egui::pos2(header.left(), header.center().y - galley.size().y / 2.0),
+            galley,
+            chrome::SECONDARY,
+        );
+    }
 }
 
 pub fn byte_size(bytes: u64) -> String {
