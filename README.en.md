@@ -77,7 +77,7 @@ Click the folder button in the terminal header to browse the current project in 
 
 Click the magnifying glass at the top of the Files tab to search for files and folders by name or path. Search builds its index in the background and reuses it as you type.
 
-Open a supported text file to edit its source in the current tab with line numbers, syntax colors, indentation guides and color emoji. A dot marks unsaved changes. Press Ctrl+S to save. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Close the last tab to return to the terminal. See [project files](docs/files.en.md) for encoding support and read limits.
+Open a supported text file to edit its source in the current tab with line numbers, Qoder Dark syntax colors, indentation guides and color emoji. A dot marks unsaved changes. Press Ctrl+S to save. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Close the last tab to return to the terminal. See [project files](docs/files.en.md) for encoding support and read limits.
 
 Zoom images and switch Markdown between rendered content and source. Text above 2 MiB remains readable through pages. Word and similar Office documents are not previewed, and remote images are not downloaded automatically.
 

@@ -52,8 +52,70 @@ fn text_rect(output: &egui::FullOutput, value: &str) -> Option<Rect> {
     output.shapes.iter().find_map(|s| find(&s.shape, value))
 }
 
+fn file_icon_before(output: &egui::FullOutput, label: Rect) -> Option<&egui::epaint::TextShape> {
+    output.shapes.iter().find_map(|shape| {
+        let egui::Shape::Text(text) = &shape.shape else {
+            return None;
+        };
+        let font = &text.galley.job.sections.first()?.format.font_id;
+        let bounds = text.visual_bounding_rect();
+        let gap = label.left() - bounds.right();
+        let file_icon = matches!(&font.family, egui::FontFamily::Name(name) if name.as_ref() == "file-icons")
+            || text.galley.job.text == "\u{eae8}";
+        (file_icon
+            && (bounds.center().y - label.center().y).abs() < 3.0
+            && (0.0..14.0).contains(&gap))
+        .then_some(text)
+    })
+}
+
 #[test]
-fn historical_diff_copies_selected_text_across_deleted_and_added_rows() {
+fn binary_diff_has_an_inset_notice_and_no_empty_review_controls() {
+    use ai_terminal::git::{FilePatch, PatchResult, PatchSource};
+    use std::sync::Arc;
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    i18n::apply(&ctx, Language::En);
+    let path = "git-samples/sample.bin";
+    let result = PatchResult {
+        source: PatchSource::WorkingTree,
+        path: path.into(),
+        data: Some(Arc::new(FilePatch {
+            source: PatchSource::WorkingTree,
+            path: path.into(),
+            presentation: ai_terminal::git::syntax::prepare(path, &[], || false),
+            lines: vec![],
+            binary: true,
+            partial: false,
+            first_parent: false,
+            max_columns: 0,
+        })),
+        error: None,
+        loading: false,
+    };
+    for scale in [1.0, 1.455, 2.055] {
+        ctx.set_zoom_factor(scale);
+        let mut bounds = Rect::NOTHING;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(630.0, 400.0))),
+                ..Default::default()
+            },
+            |ui| {
+                bounds = ui.available_rect_before_wrap();
+                assert!(!ai_terminal::git_ui::diff::show(ui, &result));
+            },
+        );
+        let notice = text_rect(&output, "Binary file changed; text diff is unavailable.").unwrap();
+        assert!((notice.left() - bounds.left() - 8.0).abs() < 1.0);
+        assert!(notice.top() >= bounds.top() + ai_terminal::chrome::CONTROL + 3.0);
+        assert!(text_rect(&output, "Inline").is_none());
+        assert!(text_rect(&output, "Side by side").is_none());
+    }
+}
+
+#[test]
+fn historical_diff_copies_displayed_text_in_inline_and_split_layouts() {
     use ai_terminal::git::{FilePatch, PatchKind, PatchLine, PatchResult, PatchSource};
     use std::sync::Arc;
 
@@ -63,8 +125,8 @@ fn historical_diff_copies_selected_text_across_deleted_and_added_rows() {
     let source = PatchSource::Commit("1".repeat(40));
     let path = "docs/copy.txt";
     let old_first = "旧版 👩🏽‍💻";
-    let old_second = "  second removed line";
-    let new = "新版 ❤️";
+    let old_second = "  shared declaration: original";
+    let new = "  shared declaration: changed";
     let lines = [
         (PatchKind::Deleted, Some(1), None, old_first),
         (PatchKind::Deleted, Some(2), None, old_second),
@@ -88,24 +150,24 @@ fn historical_diff_copies_selected_text_across_deleted_and_added_rows() {
             lines,
             binary: false,
             partial: false,
-            first_parent: false,
+            first_parent: true,
             max_columns: 32,
         })),
         error: None,
         loading: false,
     };
-    let frame = |result: &PatchResult, events| {
+    let frame = |result: &PatchResult, width, events| {
         ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 600.0))),
                 events,
                 ..Default::default()
             },
             |ui| assert!(!ai_terminal::git_ui::diff::show(ui, result)),
         )
     };
-    frame(&result, vec![]);
-    let rendered = frame(&result, vec![]);
+    frame(&result, 900.0, vec![]);
+    let rendered = frame(&result, 900.0, vec![]);
     let start = text_rect(&rendered, old_first).unwrap();
     let end = text_rect(&rendered, new).unwrap();
     let from = Pos2::new(start.left() + 1.0, start.center().y);
@@ -118,12 +180,13 @@ fn historical_diff_copies_selected_text_across_deleted_and_added_rows() {
     };
     frame(
         &result,
+        900.0,
         vec![Event::PointerMoved(from), pointer(from, true)],
     );
-    frame(&result, vec![Event::PointerMoved(to)]);
-    frame(&result, vec![pointer(to, false)]);
+    frame(&result, 900.0, vec![Event::PointerMoved(to)]);
+    frame(&result, 900.0, vec![pointer(to, false)]);
 
-    let copied = frame(&result, vec![Event::Copy]);
+    let copied = frame(&result, 900.0, vec![Event::Copy]);
     let expected = format!("{old_first}\n{old_second}\n{new}");
     assert!(copied.platform_output.commands.iter().any(
         |command| matches!(command, egui::OutputCommand::CopyText(text) if text == &expected)
@@ -134,23 +197,110 @@ fn historical_diff_copies_selected_text_across_deleted_and_added_rows() {
     refreshed.lines.truncate(1);
     refreshed.presentation = ai_terminal::git::syntax::prepare(path, &refreshed.lines, || false);
     assert!(
-        !frame(&reread, vec![Event::Copy])
+        !frame(&reread, 900.0, vec![Event::Copy])
             .platform_output
             .commands
             .iter()
             .any(|command| matches!(command, egui::OutputCommand::CopyText(_)))
     );
+
+    frame(&result, 1200.0, vec![Event::PointerGone]);
+    let split = frame(&result, 1200.0, vec![]);
+    let old = text_rect(&split, old_first).unwrap();
+    let added = text_rect(&split, new).unwrap();
+    assert!(added.left() - old.left() > 500.0);
+    let last = text_rect(&split, old_second).unwrap();
+    assert!((last.center().y - added.center().y).abs() < 1.0);
+    assert!(old.center().y < added.center().y);
+    let from = Pos2::new(old.left() + 1.0, old.center().y);
+    let to = Pos2::new(last.right() + 5.0, last.center().y);
+    frame(
+        &result,
+        1200.0,
+        vec![Event::PointerMoved(from), pointer(from, true)],
+    );
+    frame(&result, 1200.0, vec![Event::PointerMoved(to)]);
+    frame(&result, 1200.0, vec![pointer(to, false)]);
+    let copied = frame(&result, 1200.0, vec![Event::Copy]);
+    let expected = format!("{old_first}\n{old_second}");
+    assert!(copied.platform_output.commands.iter().any(
+        |command| matches!(command, egui::OutputCommand::CopyText(text) if text == &expected)
+    ));
+
+    for (language, inline, parallel, parent) in [
+        (
+            Language::En,
+            "Inline",
+            "Side by side",
+            "Against first parent",
+        ),
+        (Language::ZhCn, "行内", "并排", "相对第一父提交"),
+    ] {
+        i18n::apply(&ctx, language);
+        for scale in [1.0, 1.33, 2.0] {
+            ctx.set_zoom_factor(scale);
+            let width = 760.0;
+            frame(&result, width, vec![Event::PointerGone]);
+            let output = frame(&result, width, vec![]);
+            let outside = text_rect(&output, inline).unwrap();
+            let inside = text_rect(&output, parallel).unwrap();
+            let parent = text_rect(&output, parent).unwrap();
+            assert!((outside.center().y - inside.center().y).abs() < 1.0);
+            assert!((outside.center().y - parent.center().y).abs() < 1.5);
+            assert!(
+                inside.right() <= width - 8.0 && outside.right() < inside.left(),
+                "{scale}: {inside:?} {outside:?}"
+            );
+            let mut row_border = f32::INFINITY;
+            for clipped in &output.shapes {
+                if let egui::Shape::LineSegment {
+                    points: [left, right],
+                    ..
+                } = &clipped.shape
+                    && (left.y - right.y).abs() < 0.01
+                    && (right.x - left.x) > 730.0
+                    && left.y > outside.center().y
+                {
+                    row_border = row_border.min(left.y);
+                }
+            }
+            assert!(row_border.is_finite() && row_border - outside.bottom() >= 2.0);
+            let split_point = inside.center();
+            frame(
+                &result,
+                width,
+                vec![Event::PointerMoved(split_point), pointer(split_point, true)],
+            );
+            frame(&result, width, vec![pointer(split_point, false)]);
+            let output = frame(&result, width, vec![Event::PointerGone]);
+            assert!(
+                text_rect(&output, new).unwrap().left()
+                    - text_rect(&output, old_first).unwrap().left()
+                    > 320.0
+            );
+            let inline_point = text_rect(&output, inline).unwrap().center();
+            frame(
+                &result,
+                width,
+                vec![
+                    Event::PointerMoved(inline_point),
+                    pointer(inline_point, true),
+                ],
+            );
+            frame(&result, width, vec![pointer(inline_point, false)]);
+            let output = frame(&result, width, vec![Event::PointerGone]);
+            assert!(
+                (text_rect(&output, new).unwrap().left()
+                    - text_rect(&output, old_first).unwrap().left())
+                .abs()
+                    < 2.0
+            );
+        }
+    }
 }
 
-#[test]
-fn file_diff_is_read_only_and_keeps_text_colors_over_red_green_backgrounds() {
-    use ai_terminal::{
-        chrome,
-        git::{FilePatch, PatchKind, PatchLine, PatchResult},
-    };
-    let ctx = egui::Context::default();
-    appearance::setup(&ctx);
-    i18n::apply(&ctx, Language::En);
+fn working_tree_diff() -> ai_terminal::git::PatchResult {
+    use ai_terminal::git::{FilePatch, PatchKind, PatchLine, PatchResult};
     let mut lines = vec![
         PatchLine {
             kind: PatchKind::Deleted,
@@ -180,7 +330,7 @@ fn file_diff_is_read_only_and_keeps_text_colors_over_red_green_backgrounds() {
             .collect(),
         indent_width: 2,
     };
-    let result = PatchResult {
+    PatchResult {
         source: ai_terminal::git::PatchSource::WorkingTree,
         path: "package-lock.json".into(),
         data: Some(std::sync::Arc::new(FilePatch {
@@ -195,7 +345,134 @@ fn file_diff_is_read_only_and_keeps_text_colors_over_red_green_backgrounds() {
         })),
         error: None,
         loading: false,
+    }
+}
+
+#[test]
+fn split_divider_tracks_the_pointer_clamps_resets_and_recovers_after_inline_fallback() {
+    use ai_terminal::git_ui::diff;
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    i18n::apply(&ctx, Language::En);
+    let patch = working_tree_diff();
+    let frame = |width, events| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 600.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                assert!(!diff::show(ui, &patch));
+            },
+        )
     };
+    let divider = |out: &egui::FullOutput| {
+        out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points: [a, b], .. }
+                if a.x == b.x && (a.y - b.y).abs() > 400.0 =>
+            {
+                Some(a.x)
+            }
+            _ => None,
+        })
+    };
+    let pos = |x| Pos2::new(x, 175.0);
+    let start = frame(1200.0, vec![]);
+    let center = divider(&start).unwrap();
+    assert!((center - 600.0).abs() < 1.0);
+    let x = center - 1.0;
+    let hover = frame(1200.0, vec![Event::PointerMoved(pos(x))]);
+    assert_eq!(
+        hover.platform_output.cursor_icon,
+        egui::CursorIcon::ResizeHorizontal
+    );
+    frame(1200.0, pointer(pos(x), true));
+    let drag = frame(1200.0, vec![Event::PointerMoved(pos(x + 180.0))]);
+    assert_eq!(
+        drag.platform_output.cursor_icon,
+        egui::CursorIcon::ResizeHorizontal
+    );
+    assert!((divider(&drag).unwrap() - center - 180.0).abs() < 0.1);
+    let style = ctx.global_style();
+    for (out, expected) in [
+        (&start, style.visuals.widgets.noninteractive.bg_stroke),
+        (&hover, style.visuals.widgets.hovered.fg_stroke),
+        (&drag, style.visuals.widgets.active.fg_stroke),
+    ] {
+        let x = divider(out).unwrap();
+        assert!(out.shapes.iter().any(|entry| matches!(
+            entry.shape,
+            egui::Shape::LineSegment { points: [a,b], stroke }
+                if a.x == x && b.x == x && (a.y-b.y).abs() > 400.0 && stroke == expected
+        )));
+    }
+    for (target, expected) in [(-12.0, 100.5), (1210.0, 1099.5)] {
+        let out = frame(1200.0, vec![Event::PointerMoved(pos(target))]);
+        assert!((divider(&out).unwrap() - expected).abs() < 1.0);
+    }
+    let release = frame(1200.0, pointer(pos(x + 120.0), false));
+    let stop = divider(&release).unwrap();
+    assert!((stop - center - 120.0).abs() < 0.1, "{stop}");
+    let old = text_rect(&release, "old value").unwrap();
+    let new = text_rect(&release, "new value").unwrap();
+    assert_eq!(old.top(), new.top());
+    assert_eq!(old.left(), text_rect(&start, "old value").unwrap().left());
+    assert!((new.left() - text_rect(&start, "new value").unwrap().left() - 120.0).abs() < 1.0);
+
+    // The resized panes must still scroll together when the wheel is over the right pane.
+    frame(
+        1200.0,
+        vec![
+            Event::PointerMoved(pos(stop + 100.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                delta: egui::vec2(0.0, -160.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    for _ in 0..30 {
+        frame(1200.0, vec![]);
+    }
+    let scrolled = frame(1200.0, vec![]);
+    assert!(text_rect(&scrolled, "old value").is_none());
+    assert!(text_rect(&scrolled, "new value").is_none());
+    let rows = scrolled
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.job.text == "context 20" => Some(t.pos),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].x < stop && rows[1].x > stop);
+    assert!((rows[0].y - rows[1].y).abs() < 1.0);
+    assert_eq!(divider(&scrolled), Some(stop));
+
+    assert!(divider(&frame(480.0, vec![Event::PointerGone])).is_none());
+    let restored = frame(1000.0, vec![]);
+    let resized = divider(&restored).unwrap();
+    assert!((resized - 600.0).abs() < 1.0);
+    // Reset works near the bottom of the divider as well as beside the header.
+    let at = Pos2::new(resized, 580.0);
+    for _ in 0..2 {
+        frame(1000.0, pointer(at, true));
+        frame(1000.0, pointer(at, false));
+    }
+    let reset = frame(1000.0, vec![Event::PointerGone]);
+    assert!((divider(&reset).unwrap() - 500.0).abs() < 1.0);
+}
+
+#[test]
+fn file_diff_is_read_only_and_keeps_text_colors_over_red_green_backgrounds() {
+    use ai_terminal::chrome;
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    i18n::apply(&ctx, Language::En);
+    let result = working_tree_diff();
     let frame = |events| {
         let mut close = false;
         let out = ctx.run_ui(
@@ -215,20 +492,7 @@ fn file_diff_is_read_only_and_keeps_text_colors_over_red_green_backgrounds() {
     assert!(text_rect(&out, "Read only").is_some());
     assert!(text_rect(&out, "Local changes").is_some());
     let title = text_rect(&out, "package-lock.json").unwrap();
-    let icon = out
-        .shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            egui::Shape::Mesh(m)
-                if m.calc_bounds().left() < 40.0
-                    && (m.calc_bounds().center().y - title.center().y).abs() < 3.0 =>
-            {
-                Some(m.calc_bounds())
-            }
-            _ => None,
-        })
-        .unwrap();
-    assert!(title.left() >= icon.right() && title.left() - icon.right() < 14.0);
+    assert!(file_icon_before(&out, title).is_some());
 
     assert!(text_rect(&out, "old value").is_some());
     assert!(text_rect(&out, "new value").is_some());
@@ -238,8 +502,8 @@ fn file_diff_is_read_only_and_keeps_text_colors_over_red_green_backgrounds() {
     );
     assert!(out.shapes.len() < 180, "all diff rows were painted");
     for (text, color) in [
-        ("old value", chrome::TEXT),
-        ("new value", chrome::TEXT),
+        ("old value", egui::Color32::WHITE),
+        ("new value", egui::Color32::WHITE),
         ("−", chrome::FAILED),
         ("+", chrome::COMPLETED),
     ] {
@@ -260,8 +524,16 @@ fn file_diff_is_read_only_and_keeps_text_colors_over_red_green_backgrounds() {
             .unwrap();
         assert_eq!(shape.galley.job.sections[0].format.color, color);
     }
-    for color in [chrome::FAILED, chrome::COMPLETED] {
-        assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(rect) if rect.fill == color.gamma_multiply(0.13))), "Diff background must retain the application red/green");
+    for color in [
+        egui::Color32::from_rgb(51, 25, 32),
+        egui::Color32::from_rgb(36, 55, 41),
+    ] {
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Rect(rect) if rect.fill == color)),
+            "Diff background must distinguish old and new lines"
+        );
     }
     assert!(
         (ctx.read_response(egui::Id::new("git-diff-close"))
@@ -551,7 +823,7 @@ fn syntax_coloring_and_indentation_do_not_show_raw_git_headers_or_use_diff_text_
         6,
         "Both deleted and added rows must paint three native color emoji overlays"
     );
-    assert!(out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::LineSegment{stroke,..} if stroke.color==egui::Color32::from_gray(53))));
+    assert!(out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::LineSegment{stroke,..} if stroke.color==egui::Color32::from_rgb(42,41,38))));
 }
 #[test]
 fn real_controls_switch_history_expand_commit_request_more_and_refresh() {
@@ -676,6 +948,88 @@ fn long_commit_subjects_keep_a_compact_row_inside_narrow_panels() {
     assert!(
         rect.height() <= 22.0,
         "The history must keep one row per commit"
+    );
+}
+
+#[test]
+fn history_rows_are_contiguous_at_fractional_scales() {
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    let mut snapshot = fixture();
+    let mut parent = snapshot.commits[0].clone();
+    parent.id = "a".repeat(40);
+    parent.subject = "修复 🧪 mixed title".into();
+    snapshot.commits[0].parents.push(parent.id.clone());
+    snapshot.commits.push(parent);
+    let mut view = GitView::default();
+    view.set_history(true);
+    for scale in [1.0, 1.455, 2.055] {
+        ctx.set_zoom_factor(scale);
+        for _ in 0..2 {
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                view.contents(ui, Some(&snapshot), None, false, false, 50);
+            });
+        }
+        let row = |n: usize| {
+            ctx.read_response(egui::Id::new(("git-commit-row", &snapshot.commits[n].id)))
+                .unwrap()
+                .rect
+        };
+        assert!((row(0).height() - 22.0).abs() < 0.5);
+        assert!((row(0).bottom() - row(1).top()).abs() < 0.5);
+    }
+}
+
+#[test]
+fn hovering_a_commit_subject_only_enlarges_its_own_node() {
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    let mut snapshot = fixture();
+    let mut older = snapshot.commits[0].clone();
+    older.id = "b".repeat(40);
+    older.subject = "Second subject".into();
+    snapshot.commits[0].parents.push(older.id.clone());
+    snapshot.commits.push(older);
+    let mut view = GitView::default();
+    view.set_history(true);
+    let mut frame = |event| {
+        ctx.run_ui(
+            egui::RawInput {
+                events: vec![event],
+                ..Default::default()
+            },
+            |ui| {
+                let actions = view.contents(ui, Some(&snapshot), None, false, false, 50);
+                assert!(!actions.close && actions.file.is_none());
+            },
+        )
+    };
+    let nodes = |out: &egui::FullOutput| {
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Circle(c)
+                    if c.fill == egui::Color32::from_rgb(42, 219, 92) && c.radius >= 4.0 =>
+                {
+                    Some((c.center, c.radius))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    frame(Event::PointerGone);
+    let start = frame(Event::PointerGone);
+    let label = text_rect(&start, "Second subject").unwrap();
+    let before = nodes(&start);
+    assert_eq!(before.len(), 2);
+    let hover = frame(Event::PointerMoved(label.center()));
+    assert_eq!(text_rect(&hover, "Second subject").unwrap(), label);
+    assert_eq!(nodes(&hover), [before[0], (before[1].0, before[1].1 + 1.0)]);
+    let head = frame(Event::PointerMoved(before[0].0));
+    assert_eq!(nodes(&head), [(before[0].0, before[0].1 + 1.0), before[1]]);
+    assert_eq!(
+        nodes(&frame(Event::PointerMoved(Pos2::new(120.0, 260.0)))),
+        before
     );
 }
 
@@ -897,7 +1251,10 @@ fn file_icons_are_shared_by_both_views_align_with_commit_text_and_loading_does_n
         let normal_y = text_rect(&out, "README.md").unwrap().top();
         for (path, _) in examples {
             let label = text_rect(&out, path).unwrap();
-            assert!(out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Mesh(m) if (m.calc_bounds().center().y-label.center().y).abs()<3.0 && m.calc_bounds().right()<label.left() && label.left()-m.calc_bounds().right()<14.0)),"Missing aligned Changes icon for {path}");
+            assert!(
+                file_icon_before(&out, label).is_some(),
+                "Missing aligned Changes icon for {path}"
+            );
         }
         let out = frame(vec![], true, false);
         assert_eq!(
@@ -916,22 +1273,16 @@ fn file_icons_are_shared_by_both_views_align_with_commit_text_and_loading_does_n
         let subject = text_rect(&out, &commit.subject).unwrap();
         for (path, _) in examples {
             let label = text_rect(&out, path).unwrap();
-            let icon = out
-                .shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Mesh(m)
-                        if (m.calc_bounds().center().y - label.center().y).abs() < 3.0
-                            && m.calc_bounds().right() < label.left()
-                            && label.left() - m.calc_bounds().right() < 14.0 =>
-                    {
-                        Some(m.calc_bounds())
-                    }
-                    _ => None,
-                })
-                .expect("Shared expanded-file icon");
+            let icon = file_icon_before(&out, label).expect("Shared expanded-file icon");
+            let font_size = icon.galley.job.sections[0].format.font_id.size;
+            let slot_width = if icon.galley.job.text == "\u{eae8}" {
+                font_size
+            } else {
+                font_size / 1.5
+            };
+            let slot_left = icon.visual_bounding_rect().center().x - slot_width * 0.5;
             assert!(
-                (icon.left() - subject.left()).abs() < 1.0,
+                (slot_left - subject.left()).abs() < 1.0,
                 "Icon not aligned to commit text at {scale}"
             );
         }

@@ -1710,13 +1710,32 @@ impl App {
             .iter()
             .position(|s| Some(&s.spec.id) == self.active.as_ref());
         let mut fallback = None;
-        let surface = if self.project_files.file.is_some() {
+        let document = self.project_view.has_documents();
+        let surface = if document {
             ai_terminal::chrome::DOCUMENT_BG
         } else {
             BG
         };
+        let workspace_margin = egui::Margin::same(12);
+        // File tabs and scrollbars reach the pane edges. Keep the session header
+        // inset independently, including when the terminal owns its right gutter.
+        let terminal = selected.is_some_and(|index| self.sessions[index].backend.is_some());
+        let margin = egui::Margin {
+            left: if document { 0 } else { workspace_margin.left },
+            right: if document || terminal {
+                0
+            } else {
+                workspace_margin.right
+            },
+            ..workspace_margin
+        };
+        let header_margin = egui::Margin {
+            left: workspace_margin.left - margin.left,
+            right: workspace_margin.right - margin.right,
+            ..egui::Margin::ZERO
+        };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(surface).inner_margin(12))
+            .frame(egui::Frame::new().fill(surface).inner_margin(margin))
             .show(ui, |ui| {
                 let Some(index) = selected else {
                     if self.project_view.has_documents()
@@ -1756,21 +1775,23 @@ impl App {
                 }, self.git.as_ref(), &mut self.preferences.git_panel_open, &mut self.preferences.project_files_open, self.project_files.root.as_deref());
                 let live = self.sessions.iter().filter(|s| s.backend.is_some()).count();
                 let busy = self.sessions.iter().filter(|s| s.backend.is_some() && matches!(s.status.activity, Activity::Working | Activity::Waiting)).count();
-                let reset = if let Some(updater) = self.updater.as_mut().filter(|updater| updater.offer.is_some()) {
-                    ui.horizontal(|ui| {
-                        let action_width = ai_terminal::chrome::CONTROL + ui.spacing().item_spacing.x;
-                        let header_width = (ui.available_width() - action_width).max(0.0);
-                        let reset = ui.allocate_ui_with_layout(
-                            egui::vec2(header_width, ai_terminal::chrome::CONTROL),
-                            egui::Layout::top_down(egui::Align::Min),
-                            header,
-                        ).inner;
-                        update_ui::button(ui, updater, live, busy);
-                        reset
-                    }).inner
-                } else {
-                    header(ui)
-                };
+                let reset = egui::Frame::new().inner_margin(header_margin).show(ui, |ui| {
+                    if let Some(updater) = self.updater.as_mut().filter(|updater| updater.offer.is_some()) {
+                        ui.horizontal(|ui| {
+                            let action_width = ai_terminal::chrome::CONTROL + ui.spacing().item_spacing.x;
+                            let header_width = (ui.available_width() - action_width).max(0.0);
+                            let reset = ui.allocate_ui_with_layout(
+                                egui::vec2(header_width, ai_terminal::chrome::CONTROL),
+                                egui::Layout::top_down(egui::Align::Min),
+                                header,
+                            ).inner;
+                            update_ui::button(ui, updater, live, busy);
+                            reset
+                        }).inner
+                    } else {
+                        header(ui)
+                    }
+                }).inner;
                 let focus = editor_focus && self.updater.as_ref().is_none_or(|updater| !updater.open);
                 if !was_git_open && self.preferences.git_panel_open {self.preferences.project_files_open=false;}
                 if was_git_open != self.preferences.git_panel_open || was_files_open != self.preferences.project_files_open {
@@ -1778,7 +1799,7 @@ impl App {
                     self.preferences_changed(&ctx);
                     ctx.request_repaint();
                 }
-                ui.add_space(8.0);
+                ui.add_space(if self.project_view.has_documents() { 2.0 } else { 8.0 });
                 if reset {
                     self.set_ui_scale(1.0, &ctx);
                     self.terminal_focus_pending = true;
@@ -3922,6 +3943,76 @@ Send-State 'state=clear'; Wait-Step 5
     }
 
     #[test]
+    fn entire_window_zoom_keeps_document_flush_with_both_dividers() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, directory.path().into(), false, false);
+        app.project_files.set_root(Some(directory.path()));
+        for path in ["first.md", "second.md"] {
+            std::fs::write(directory.path().join(path), "Content").unwrap();
+            app.project_view.open_document(
+                &ctx,
+                &mut app.project_files,
+                None,
+                std::path::Path::new(path),
+            );
+        }
+        for scale in [0.97, 1.33] {
+            app.set_ui_scale(scale, &ctx);
+            for files in [true, false] {
+                app.preferences.project_files_open = files;
+                app.preferences.git_panel_open = false;
+                let mut pane = egui::Rect::NOTHING;
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1400.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.sidebar(ui);
+                        ai_terminal::project_ui::panel(
+                            ui,
+                            &mut app.project_files,
+                            &mut app.project_view,
+                            app.git.as_ref(),
+                            &mut app.git_view,
+                            &mut app.preferences.git_panel_open,
+                            &mut app.preferences.project_files_open,
+                        );
+                        pane = ui.available_rect_before_wrap();
+                        app.terminal(ui);
+                    },
+                );
+                let strip = output
+                    .shapes
+                    .iter()
+                    .find_map(|entry| match &entry.shape {
+                        egui::Shape::Rect(r)
+                            if r.fill == egui::Color32::from_rgb(23, 23, 22)
+                                && r.rect.width() > pane.width() * 0.5 =>
+                        {
+                            Some(r.rect)
+                        }
+                        _ => None,
+                    })
+                    .expect("document tab strip");
+                assert!(
+                    (strip.left() - pane.left()).abs() * scale <= 0.51,
+                    "{strip:?} / {pane:?}"
+                );
+                assert!(
+                    (strip.right() - pane.right()).abs() * scale <= 0.51,
+                    "{strip:?} / {pane:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn entire_window_zoom_keeps_terminal_attached_to_sidebar_and_right_edge() {
         let directory = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
@@ -3952,36 +4043,62 @@ Send-State 'state=clear'; Wait-Step 5
         app.sessions.push(session);
         app.activate("geometry".into(), &ctx);
         let mut sidebar_physical = Vec::new();
-        for scale in [0.75, 1.0, 1.5, 2.0] {
+        use model::ProjectPanel;
+        for scale in [0.75, 1.0, 1.07, 1.5, 2.0] {
             app.set_ui_scale(scale, &ctx);
-            for _ in 0..3 {
-                let input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1160.0 / scale, 760.0 / scale),
-                    )),
-                    ..Default::default()
-                };
-                let _ = ctx.run_ui(input, |ui| {
-                    app.sidebar(ui);
-                    app.terminal(ui);
-                });
+            for panel in [
+                ProjectPanel::Closed,
+                ProjectPanel::Files,
+                ProjectPanel::Git,
+                ProjectPanel::Closed,
+            ] {
+                app.preferences.project_files_open = panel == ProjectPanel::Files;
+                app.preferences.git_panel_open = panel == ProjectPanel::Git;
+                let mut pane_right = 0.0;
+                for _ in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1160.0 / scale, 760.0 / scale),
+                        )),
+                        ..Default::default()
+                    };
+                    let _ = ctx.run_ui(input, |ui| {
+                        app.sidebar(ui);
+                        ai_terminal::project_ui::panel(
+                            ui,
+                            &mut app.project_files,
+                            &mut app.project_view,
+                            app.git.as_ref(),
+                            &mut app.git_view,
+                            &mut app.preferences.git_panel_open,
+                            &mut app.preferences.project_files_open,
+                        );
+                        pane_right = ui.available_rect_before_wrap().right();
+                        app.terminal(ui);
+                    });
+                }
+                let rect = app.terminal_rect.unwrap();
+                let screen = ctx.content_rect();
+                if panel == ProjectPanel::Closed {
+                    assert!((screen.right() - pane_right).abs() <= 1.0);
+                } else {
+                    assert!(pane_right < screen.right() - 100.0);
+                }
+                assert!(
+                    (rect.left() - app.sidebar_right - 12.0).abs() <= 1.0,
+                    "terminal detached from sidebar at {scale}: {rect:?}"
+                );
+                assert!(
+                    (pane_right - rect.right()).abs() <= 1.0,
+                    "terminal right inset at {scale} with {panel:?}: {rect:?} / {pane_right}"
+                );
+                assert!(
+                    (screen.bottom() - rect.bottom() - 12.0).abs() <= 1.0,
+                    "dead area below terminal"
+                );
+                assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
             }
-            let rect = app.terminal_rect.unwrap();
-            let screen = ctx.content_rect();
-            assert!(
-                (rect.left() - app.sidebar_right - 12.0).abs() <= 1.0,
-                "terminal detached from sidebar at {scale}: {rect:?}"
-            );
-            assert!(
-                (screen.right() - rect.right() - 12.0).abs() <= 1.0,
-                "dead area at right edge at {scale}: {rect:?} / {screen:?}"
-            );
-            assert!(
-                (screen.bottom() - rect.bottom() - 12.0).abs() <= 1.0,
-                "dead area below terminal"
-            );
-            assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
             sidebar_physical.push(app.sidebar_right * ctx.pixels_per_point());
         }
         assert!(

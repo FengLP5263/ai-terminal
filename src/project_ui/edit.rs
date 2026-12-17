@@ -1,4 +1,4 @@
-use super::{FOLD_GUTTER, FileClient, document_surface, font, source_gutter};
+use super::{FOLD_GUTTER, FileClient, document_surface, source_gutter};
 use crate::{
     chrome, dialogs,
     git::{PatchKind, PatchLine, syntax},
@@ -18,7 +18,9 @@ use std::{
 };
 
 mod fold;
+mod outline;
 use fold::Fold;
+use outline::Outline;
 
 type Reply<T> = Receiver<Result<T, FileError>>;
 
@@ -38,6 +40,7 @@ struct SourceStyle {
     text: String,
     presentation: syntax::Presentation,
     folds: Option<Vec<Fold>>,
+    outline: Option<Outline>,
 }
 
 impl SourceStyle {
@@ -53,28 +56,50 @@ impl SourceStyle {
             })
             .collect::<Vec<_>>();
         let presentation = syntax::prepare(&path.to_string_lossy(), &lines, || false);
-        let folds = fold::discover(path, &lines, &presentation);
+        let outline = crate::project_media::markdown_path(path).then(|| Outline::new(&text));
+        let folds = match &outline {
+            Some(outline) => Some(outline.folds()),
+            None => fold::discover(path, &lines, &presentation),
+        };
         Self {
             text,
             presentation,
             folds,
+            outline,
         }
     }
 
-    fn layout(&self, ui: &egui::Ui, text: &str, font: &egui::FontId) -> Arc<egui::Galley> {
+    fn layout(
+        &self,
+        ui: &egui::Ui,
+        text: &str,
+        font: &egui::FontId,
+        width: f32,
+    ) -> Arc<egui::Galley> {
         let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = width;
         for (index, line) in text.split_inclusive('\n').enumerate() {
-            let tokens = self
-                .presentation
-                .rows
-                .get(index)
-                .map_or(&[][..], |row| row.tokens.as_slice());
-            crate::git_ui::diff::append_styled_line(&mut job, font, line, tokens);
+            self.append_line(&mut job, font, index, line);
         }
         if text.is_empty() {
             crate::git_ui::diff::append_styled_line(&mut job, font, "", &[]);
         }
-        crate::ui_text::layout_job(ui.ctx(), job)
+        crate::ui_text::layout_code(ui.ctx(), job)
+    }
+
+    fn append_line(
+        &self,
+        job: &mut egui::text::LayoutJob,
+        font: &egui::FontId,
+        index: usize,
+        line: &str,
+    ) {
+        let tokens = self
+            .presentation
+            .rows
+            .get(index)
+            .map_or(&[][..], |row| row.tokens.as_slice());
+        crate::git_ui::diff::append_styled_line(job, font, line, tokens);
     }
 }
 
@@ -182,6 +207,36 @@ impl Editors {
         }
     }
 
+    pub(super) fn preview_status(&mut self, ui: &mut egui::Ui, root: &Path, path: &Path) {
+        let Some(index) = self.index(root, path) else {
+            return;
+        };
+        let editor = &mut self.entries[index];
+        if !editor.dirty() {
+            return;
+        }
+        let locale = i18n::locale(ui.ctx());
+        chrome::document_notice(
+            ui,
+            locale.text(
+                "预览显示已保存的版本。按 Ctrl+S 保存源码并刷新预览。",
+                "Preview shows the saved version. Press Ctrl+S to save the source and refresh.",
+            ),
+        );
+        if let Some(Err(error)) = &editor.result {
+            chrome::document_details(ui, |ui| {
+                ui.colored_label(chrome::FAILED, edit_error(error, locale))
+            });
+        }
+        if !editor.confirm_close
+            && !editor.saving()
+            && ui.ctx().memory(|memory| memory.top_modal_layer().is_none())
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S))
+        {
+            editor.save(ui.ctx());
+        }
+    }
+
     pub fn has_unsaved(&self) -> bool {
         self.entries.iter().any(Editor::blocks_close)
     }
@@ -222,9 +277,9 @@ impl Editors {
         status
     }
 
-    fn draw(&mut self, ui: &mut egui::Ui, index: usize) {
+    fn draw(&mut self, ui: &mut egui::Ui, index: usize, tabbed: bool) {
         let editor = &mut self.entries[index];
-        editor.show(ui);
+        editor.show(ui, tabbed);
         if self.highlight.is_none()
             && let State::Editing { draft, style, .. } = &editor.state
             && *draft != style.text
@@ -241,9 +296,9 @@ impl Editors {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, root: &Path, path: &Path) {
+    pub fn show(&mut self, ui: &mut egui::Ui, root: &Path, path: &Path, tabbed: bool) {
         if let Some(index) = self.index(root, path) {
-            self.draw(ui, index);
+            self.draw(ui, index, tabbed);
         }
     }
 }
@@ -286,6 +341,8 @@ pub(super) struct Editor {
     focus: bool,
     confirm_close: bool,
     collapsed: Vec<Fold>,
+    visible_section: Option<usize>,
+    pending_jump: Option<usize>,
     discard_on_exit: bool,
     result: Option<Result<(), FileError>>,
 }
@@ -309,6 +366,8 @@ impl Editor {
             focus: true,
             confirm_close: false,
             collapsed: Vec::new(),
+            visible_section: None,
+            pending_jump: None,
             discard_on_exit: false,
             result: None,
         }
@@ -324,7 +383,7 @@ impl Editor {
         matches!(&self.state, State::Editing { source, draft, .. } if draft != &source.text)
     }
 
-    fn saving(&self) -> bool {
+    pub(super) fn saving(&self) -> bool {
         matches!(
             &self.state,
             State::Editing {
@@ -459,8 +518,12 @@ impl Editor {
         let choice = dialogs::window(egui::Id::new(id), title, &mut open, width)
             .modal()
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new(filename.as_ref()).strong())
-                    .on_hover_text(self.root.join(&self.path).to_string_lossy());
+                crate::ui_text::multiline_label(ui, &filename).on_hover_ui(|ui| {
+                    crate::ui_text::multiline_label(
+                        ui,
+                        &self.root.join(&self.path).to_string_lossy(),
+                    );
+                });
                 ui.label(message);
                 if busy {
                     ui.weak(locale.text("正在保存…", "Saving…"));
@@ -493,45 +556,79 @@ impl Editor {
         }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) {
+    fn show(&mut self, ui: &mut egui::Ui, tabbed: bool) {
         document_surface(ui);
         let locale = i18n::locale(ui.ctx());
         let busy = self.saving();
         let blocked = self.confirm_close || busy;
+        let location = (tabbed || self.path.components().count() > 1)
+            .then_some((self.root.as_path(), self.path.as_path()));
         if let Some(Err(error)) = &self.result {
-            ui.colored_label(chrome::FAILED, edit_error(error, locale));
+            chrome::document_details(ui, |ui| {
+                ui.colored_label(chrome::FAILED, edit_error(error, locale))
+            });
         }
         let State::Editing { draft, style, .. } = &mut self.state else {
+            outline::navigation(ui, location, None, None, false);
             if matches!(&self.state, State::Loading(_)) {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.weak(locale.text("正在读取源码…", "Reading source…"));
+                chrome::document_details(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.weak(locale.text("正在读取源码…", "Reading source…"));
+                    })
                 });
             }
             return;
         };
-        if busy {
-            ui.weak(locale.text("正在保存…", "Saving…"));
-        }
         let save = !blocked
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
         let id = draft_id(&self.root, &self.path);
+        let outline = style.outline.as_ref();
+        let ready = !blocked && style.text == *draft;
+        let pending_jump = self.pending_jump.take().filter(|_| ready);
+        if outline.is_none() && location.is_none() {
+            ui.add_space(4.0);
+        }
+        let jump_to = outline::navigation(ui, location, outline, self.visible_section, ready)
+            .or(pending_jump);
+        if let Some(line) = jump_to {
+            self.collapsed.retain(|range| !range.hides(line));
+        }
         let height = ui.available_height().max(1.0);
-        let pane_width = ui.available_width();
-        egui::ScrollArea::both()
+        let menu_open = outline::menu_open(ui);
+        let wrap = outline.is_some();
+        egui::ScrollArea::new([!wrap, true])
+            // Apply cursor reveal requests before the next keystroke (e.g. End, Home).
+            .animated(false)
             .id_salt(id)
             .auto_shrink([false, false])
             .max_height(height)
-            .show(ui, |ui| {
-                let font = font(ui);
-                let digit_width = ui
-                    .painter()
-                    .layout_no_wrap("0".into(), font.clone(), chrome::SECONDARY)
-                    .size()
-                    .x;
+            .show_viewport(ui, |ui, scroll_viewport| {
+                let viewport = egui::Rect::from_min_size(
+                    ui.max_rect().min + scroll_viewport.min.to_vec2(),
+                    scroll_viewport.size(),
+                )
+                .intersect(ui.clip_rect());
+                let viewport_top = viewport.top();
+                let font = crate::appearance::code_font();
+                let (digit_width, space_width) = ui.fonts_mut(|fonts| {
+                    let digit_width = ('0'..='9')
+                        .map(|digit| fonts.glyph_width(&font, digit))
+                        .fold(0.0_f32, f32::max);
+                    (digit_width, fonts.glyph_width(&font, ' '))
+                });
                 let line_count = draft.bytes().filter(|byte| *byte == b'\n').count() + 1;
                 let (number_right, gutter) = source_gutter(line_count, digit_width);
-                let number_x = ui.cursor().left() + number_right;
+                let number_x = viewport.left() + number_right;
+                let code_left = viewport.left() + gutter;
+                let width = (scroll_viewport.width() - gutter).max(1.0);
+                // Code-OSS Markdown contributes a language-specific word-wrap default.
+                // https://github.com/microsoft/vscode/blob/main/extensions/markdown-language-features/package.json
+                let wrap_width = if wrap {
+                    (width - space_width).max(1.0)
+                } else {
+                    f32::INFINITY
+                };
                 let mut before = (!self.collapsed.is_empty()).then(|| draft.clone());
                 let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
                     let text = text.as_str();
@@ -541,18 +638,26 @@ impl Editor {
                         fold::rebase(&mut self.collapsed, previous, text);
                         text.clone_into(previous);
                     }
-                    fold::compact(style.layout(ui, text, &font), &self.collapsed)
+                    fold::compact(style.layout(ui, text, &font, wrap_width), &self.collapsed)
                 };
                 let line_indicator = ui.painter().add(egui::Shape::Noop);
                 let mut output = ui
                     .horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.add_space(gutter);
-                        let width = (pane_width - gutter).max(1.0);
+                        let mut clip = ui.clip_rect();
+                        clip.min.x = code_left;
+                        ui.set_clip_rect(clip);
+                        if busy {
+                            ui.visuals_mut().disabled_alpha = 1.0;
+                        }
                         ui.add_enabled_ui(!blocked, |ui| {
+                            ui.visuals_mut().selection.bg_fill = chrome::CODE_SELECTION;
+                            ui.visuals_mut().text_cursor.preview = false;
                             egui::TextEdit::multiline(draft)
                                 .id(id)
                                 .code_editor()
+                                .cursor_at_end(false)
                                 .font(egui::FontSelection::FontId(font.clone()))
                                 .frame(egui::Frame::NONE)
                                 .margin(egui::Margin::ZERO)
@@ -567,24 +672,51 @@ impl Editor {
                     .inner;
                 let painter = ui.painter().with_clip_rect(output.text_clip_rect);
                 let origin = output.galley_pos;
-                let viewport = ui.clip_rect();
+                let rows = SourceRows::new(&output.galley, wrap);
+                fit_editor_caret(ui, line_indicator, &output);
+                if let Some(line) = jump_to
+                    && let Some(row) = rows
+                        .start(line)
+                        .and_then(|index| output.galley.rows.get(index))
+                {
+                    let index: usize = draft
+                        .split_inclusive('\n')
+                        .take(line)
+                        .map(|line| line.chars().count())
+                        .sum();
+                    let cursor = egui::text::CCursorRange::one(egui::text::CCursor::new(index));
+                    output.cursor_range = Some(cursor);
+                    output.state.cursor.set_char_range(Some(cursor));
+                    output.state.clone().store(ui.ctx(), id);
+                    output.response.request_focus();
+                    let target = row.rect().translate(origin.to_vec2());
+                    let pinned = outline.map_or(0.0, |outline| {
+                        outline.jump_inset(line, viewport.height(), row.size.y)
+                    });
+                    ui.scroll_with_delta_animation(
+                        egui::vec2(0.0, viewport_top + pinned - target.top()),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                }
+                let mut active_line = None;
+                let mut caret_rect = None;
                 if !blocked
                     && output.response.has_focus()
                     && let Some(cursor) = output.cursor_range
                 {
-                    let row = output
+                    active_line =
+                        Some(rows.line(output.galley.layout_from_cursor(cursor.primary).row));
+                    let caret = output
                         .galley
                         .pos_from_cursor(cursor.primary)
-                        .translate(origin.to_vec2())
-                        .y_range();
-                    let code = egui::Rangef::new(
-                        output.response.rect.left().max(viewport.left()),
-                        viewport.right(),
-                    );
+                        .translate(origin.to_vec2());
+                    caret_rect = Some(caret);
+                    let row = caret.y_range();
+                    let code = egui::Rangef::new(code_left, viewport.right());
                     let rect = egui::Rect::from_x_y_ranges(code, row).intersect(viewport);
                     ui.painter().set(
                         line_indicator,
-                        egui::Shape::rect_filled(rect, 0, egui::Color32::from_gray(37)),
+                        egui::Shape::rect_filled(rect, 0, chrome::CODE_LINE),
                     );
                 }
                 crate::ui_text::paint_emoji(
@@ -604,8 +736,9 @@ impl Editor {
                         collapsed: &self.collapsed,
                         font: &font,
                         number_x,
+                        active_line,
                         indent_width: style.presentation.indent_width,
-                        digit_width,
+                        space_width,
                         enabled: !blocked,
                     },
                 ) {
@@ -616,12 +749,14 @@ impl Editor {
                         Err(index) => {
                             self.collapsed.insert(index, range);
                             if output.cursor_range.is_some_and(|cursor| {
-                                range.hides(output.galley.layout_from_cursor(cursor.primary).row)
+                                range.hides(
+                                    rows.line(output.galley.layout_from_cursor(cursor.primary).row),
+                                )
                             }) {
                                 output.state.cursor.set_char_range(Some(
                                     egui::text::CCursorRange::one(header_cursor),
                                 ));
-                                output.state.store(ui.ctx(), id);
+                                output.state.clone().store(ui.ctx(), id);
                             }
                         }
                     }
@@ -630,12 +765,67 @@ impl Editor {
                 } else if output.response.has_focus()
                     && let Some(cursor) = output.cursor_range
                 {
-                    let line = output.galley.layout_from_cursor(cursor.primary).row;
+                    let line = rows.line(output.galley.layout_from_cursor(cursor.primary).row);
                     let count = self.collapsed.len();
                     self.collapsed.retain(|range| !range.hides(line));
                     if self.collapsed.len() != count {
                         ui.ctx().request_repaint();
                     }
+                }
+                let mut pinned_bottom = viewport_top;
+                if let Some(outline) = outline {
+                    let current = style.text == *draft;
+                    let mut pinned_section = None;
+                    if current {
+                        let top = viewport_top - origin.y;
+                        let first = output
+                            .galley
+                            .rows
+                            .partition_point(|row| row.rect().center().y < top);
+                        // Scrolling changes sticky headings independently of the editing cursor.
+                        pinned_section = outline.section_at(rows.line(first));
+                        let cursor_line = active_line.or_else(|| {
+                            let cursor = output.state.cursor.char_range()?.primary;
+                            let row = output.galley.layout_from_cursor(cursor).row;
+                            let y = origin.y + output.galley.rows.get(row)?.rect().center().y;
+                            viewport.y_range().contains(y).then(|| rows.line(row))
+                        });
+                        let section =
+                            cursor_line.map_or(pinned_section, |line| outline.section_at(line));
+                        if !menu_open && self.visible_section != section {
+                            self.visible_section = section;
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    (self.pending_jump, pinned_bottom) = outline.pin_headings(
+                        ui,
+                        &output,
+                        &rows,
+                        pinned_section,
+                        &font,
+                        outline::PinViewport {
+                            bounds: viewport,
+                            number_x,
+                            enabled: current && !blocked,
+                            style,
+                        },
+                    );
+                }
+                // Only follow an active edit or keyboard movement. Scrolling to read
+                // another part of the file must never snap back to the cursor.
+                if let Some(mut caret) = caret_rect
+                    && jump_to.is_none()
+                    && (output.response.changed()
+                        || ui.input(|input| {
+                            input.events.iter().any(|event| {
+                                matches!(event, egui::Event::Key { pressed: true, .. })
+                            })
+                        }))
+                    && (caret.top() < pinned_bottom || caret.left() < code_left)
+                {
+                    caret.min.y -= pinned_bottom - viewport_top;
+                    caret.min.x -= gutter;
+                    ui.scroll_to_rect_animation(caret, None, egui::style::ScrollAnimation::none());
                 }
                 let response = output.response;
                 if std::mem::take(&mut self.focus) && !super::search_has_focus(ui.ctx()) {
@@ -648,13 +838,96 @@ impl Editor {
     }
 }
 
+// egui extends the cursor past both ends of a row. Keep its native blink,
+// selection and IME handling, adjusting only the caret emitted by this edit.
+fn fit_editor_caret(
+    ui: &egui::Ui,
+    before: egui::layers::ShapeIdx,
+    output: &egui::text_edit::TextEditOutput,
+) {
+    let Some(cursor) = output.cursor_range.filter(|_| output.response.has_focus()) else {
+        return;
+    };
+    let caret = output
+        .galley
+        .pos_from_cursor(cursor.primary)
+        .translate(output.galley_pos.to_vec2() - egui::vec2(output.galley.rect.left(), 0.0));
+    if caret.center().x < output.text_clip_rect.left() - 0.5 {
+        return;
+    }
+    let scale = ui.pixels_per_point();
+    let pixels = scale.round().max(1.0);
+    let left = (caret.center().x * scale - pixels / 2.0)
+        .round()
+        .max((output.text_clip_rect.left() * scale).ceil());
+    let rect = egui::Rect::from_min_max(
+        egui::pos2(left / scale, (caret.top() * scale).round() / scale),
+        egui::pos2(
+            (left + pixels) / scale,
+            (caret.bottom() * scale).round() / scale,
+        ),
+    );
+    let layer = ui.layer_id();
+    ui.graphics_mut(|layers| {
+        let list = layers.entry(layer);
+        for index in before.0 + 1..list.next_idx().0 {
+            list.mutate_shape(egui::layers::ShapeIdx(index), |entry| {
+                if let egui::Shape::LineSegment {
+                    points: [a, b],
+                    stroke,
+                } = &entry.shape
+                    && a.x == b.x
+                    && (a.x - caret.center().x).abs() < 0.5
+                    && a.y <= caret.top()
+                    && b.y >= caret.bottom()
+                {
+                    entry.shape = egui::Shape::rect_filled(rect, 0, stroke.color);
+                }
+            });
+        }
+    });
+}
+
+// TextEdit uses visual rows for cursor navigation. Folding and headings use source lines.
+struct SourceRows(Option<Vec<usize>>);
+
+impl SourceRows {
+    fn new(galley: &egui::Galley, wrapped: bool) -> Self {
+        Self(wrapped.then(|| {
+            std::iter::once(0)
+                .chain(
+                    galley
+                        .rows
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, row)| row.ends_with_newline.then_some(index + 1)),
+                )
+                .collect()
+        }))
+    }
+
+    fn line(&self, row: usize) -> usize {
+        self.0.as_ref().map_or(row, |starts| {
+            starts.partition_point(|start| *start <= row) - 1
+        })
+    }
+
+    fn start(&self, line: usize) -> Option<usize> {
+        match &self.0 {
+            Some(starts) => starts.get(line).copied(),
+            None => Some(line),
+        }
+    }
+}
+
 struct Gutter<'a> {
     catalog: &'a [Fold],
     collapsed: &'a [Fold],
     font: &'a egui::FontId,
     number_x: f32,
+    active_line: Option<usize>,
     indent_width: usize,
-    digit_width: f32,
+    space_width: f32,
     enabled: bool,
 }
 
@@ -666,6 +939,7 @@ fn paint_gutter(
 ) -> Option<(Fold, egui::text::CCursor)> {
     let mut toggle = None;
     let clip = ui.clip_rect();
+    let inset = crate::ui_text::code_text_inset(ui.ctx());
     let fold_x = gutter.number_x + 4.0;
     let fold_gutter = egui::Rect::from_x_y_ranges(
         egui::Rangef::new(clip.left(), fold_x + FOLD_GUTTER),
@@ -687,11 +961,15 @@ fn paint_gutter(
             && top + row.size.y > clip.top()
         {
             ui.painter().text(
-                egui::pos2(gutter.number_x, top),
+                egui::pos2(gutter.number_x, top + inset),
                 egui::Align2::RIGHT_TOP,
                 (number + 1).to_string(),
                 gutter.font.clone(),
-                chrome::SECONDARY,
+                if gutter.active_line == Some(number) {
+                    chrome::CODE_ACTIVE_NUMBER
+                } else {
+                    chrome::CODE_GUTTER
+                },
             );
             let range = gutter
                 .collapsed
@@ -746,8 +1024,8 @@ fn paint_gutter(
                     );
                 }
                 if collapsed {
-                    ui.painter().text(
-                        egui::pos2(output.galley_pos.x + row.rect().right() + 6.0, top),
+                    ui.painter().with_clip_rect(output.text_clip_rect).text(
+                        egui::pos2(output.galley_pos.x + row.rect().right() + 6.0, top + inset),
                         egui::Align2::LEFT_TOP,
                         "…",
                         gutter.font.clone(),
@@ -765,11 +1043,11 @@ fn paint_gutter(
                 .map(|ch| if ch == '\t' { 4 } else { 1 })
                 .sum::<usize>();
             for column in (0..indent).step_by(gutter.indent_width.max(1)) {
-                let x = output.galley_pos.x + column as f32 * gutter.digit_width;
+                let x = output.galley_pos.x + column as f32 * gutter.space_width;
                 ui.painter().with_clip_rect(output.text_clip_rect).vline(
                     x,
                     egui::Rangef::new(top, top + row.size.y),
-                    egui::Stroke::new(1.0 / ui.pixels_per_point(), egui::Color32::from_gray(53)),
+                    egui::Stroke::new(1.0 / ui.pixels_per_point(), chrome::CODE_GUIDE),
                 );
             }
         }

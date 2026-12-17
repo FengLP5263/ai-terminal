@@ -6,6 +6,41 @@ use egui::{
 };
 
 #[test]
+fn elided_color_titles_keep_the_visible_prefix_and_opaque_ellipsis() {
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    let _renderer = egui_term::TextRendererSession::new(&ctx);
+    for scale in [1.0, 1.455, 2.055] {
+        ctx.set_zoom_factor(scale);
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let layout = |text, width| ui_text::layout(ui, text, 14.0, Color32::WHITE, width);
+            let width = layout("Markdown …", f32::INFINITY).size().x + 1.5;
+            for name in ["Markdown 与文件 🧪", "Markdown 👩🏽‍💻 long", "Markdown ❤️ long"]
+            {
+                let title = layout(name, width);
+                assert!(title.elided);
+                assert_eq!(title.text(), name);
+                let row = &title.rows[0];
+                let display: String = row.glyphs.iter().map(|glyph| glyph.chr).collect();
+                assert!(
+                    display.starts_with("Markdown") && display.ends_with('…'),
+                    "{display}"
+                );
+                assert!(title.size().x <= width + 1.0);
+                let end = title.size().x - 6.0;
+                assert!(
+                    row.visuals
+                        .mesh
+                        .vertices
+                        .iter()
+                        .any(|v| v.pos.x > end && v.color == Color32::WHITE)
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn wrapped_multiline_labels_keep_complete_emoji_near_line_boundaries() {
     let ctx = egui::Context::default();
     appearance::setup(&ctx);

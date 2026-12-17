@@ -475,7 +475,7 @@ impl GitView {
                     actions.refresh = ui
                         .add_enabled(
                             !loading,
-                            egui::Button::new(if loading {
+                            chrome::document_button(if loading {
                                 locale.text("读取中…", "Reading…")
                             } else {
                                 locale.text("刷新", "Refresh")
@@ -527,6 +527,7 @@ impl GitView {
             }
             return actions;
         };
+        ui.style_mut().override_font_id = Some(files::list_font());
         if snapshot.unborn {
             ui.weak(locale.text("尚无提交", "No commits yet"));
         }
@@ -542,16 +543,27 @@ impl GitView {
             ui.separator();
         }
         ui.horizontal(|ui| {
-            ui.selectable_value(
-                &mut self.history,
-                false,
-                format!(
-                    "{} ({})",
-                    locale.text("更改", "Changes"),
-                    snapshot.total_files
-                ),
+            let changes = format!(
+                "{} ({})",
+                locale.text("更改", "Changes"),
+                snapshot.total_files
             );
-            ui.selectable_value(&mut self.history, true, locale.text("提交历史", "History"));
+            for (history, label) in [
+                (false, changes.as_str()),
+                (true, locale.text("提交历史", "History")),
+            ] {
+                let selected = self.history == history;
+                if ui
+                    .add(
+                        chrome::document_button(label)
+                            .selected(selected)
+                            .frame_when_inactive(selected),
+                    )
+                    .clicked()
+                {
+                    self.history = history;
+                }
+            }
         });
         ui.separator();
         if !self.history && snapshot.files.len() < snapshot.total_files {
@@ -562,6 +574,9 @@ impl GitView {
                 snapshot.total_files
             ));
         }
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // Keep the last visible node and subject as legible as the rest of the graph.
+        ui.spacing_mut().scroll.fade.strength = 0.0;
         let scroll = egui::ScrollArea::vertical()
             .id_salt(if self.history {
                 "git-history-scroll"
@@ -577,7 +592,9 @@ impl GitView {
                 history::show(ui, self, snapshot, &mut actions);
                 if snapshot.more && limit < MAX_COMMITS {
                     actions.more = ui
-                        .button(locale.text("加载更多提交", "Load more commits"))
+                        .add(chrome::document_button(
+                            locale.text("加载更多提交", "Load more commits"),
+                        ))
                         .clicked();
                 } else if snapshot.more {
                     ui.weak(locale.text(

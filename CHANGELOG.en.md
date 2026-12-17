@@ -4,7 +4,28 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
-## [Unreleased]
+## [0.26.0] - 2026-12-17
+
+### Added
+
+- Fold Markdown source by heading. The editor header shows the current section and its parents and opens a list for jumping to any section. Long Markdown lines wrap to fit the editor, and parent and section headings stick to the top with their original line numbers.
+
+### Improved
+
+- File source and Markdown preview code blocks share monospace font and line-height settings. Line numbers and indentation use measured glyph widths.
+- The file tree and search results use compact proportional text. The tree, tabs and Git share Qoder IDE's built-in AIcoding Seti file theme, using its original glyphs, palette and rules for README, Markdown, Git ignore files, and TypeScript and Compose configuration.
+- Source views, Git diffs and Markdown code blocks share the Qoder Dark syntax palette, with italic comments and brighter documentation comments. The editor uses a warm charcoal background, more space between the gutter and code, quieter inactive tabs, and colors for nested bracket pairs. Mixed CJK and Latin text shares a baseline. Matching right chevrons separate folders, files and sections. A borderless title bar icon switches Markdown and SVG between preview and source.
+- Git history uses compact rows for commits and files. Branch lines stay connected as commits expand, and hovering over a row enlarges its node. Drag the side-by-side diff divider to resize the panes or double-click it to restore equal widths.
+- Git diffs support side-by-side and inline layouts. Side-by-side views scroll together vertically and emphasize changed text within paired lines.
+- File tabs and scrollbars now meet the pane dividers. Markdown preview aligns inline code, keycaps and text hearts with the surrounding text. Line numbers align with the text in source and diff views.
+- Markdown preview keeps fixed side insets and fits more text per line in wider panes. Headings, paragraphs, quotes and lists have updated spacing. Preview and source use distinct Chinese typefaces for reading and editing. Preview links and link destinations in Markdown source now share the same blue accent.
+
+### Fixed
+
+- Keep the caret within its row, show color emoji in chapter menus, and inset binary diff messages. Keep line numbers visible during horizontal scrolling and leave room for pinned headings when jumping to a Markdown subsection.
+- Align path labels, chevrons and file icons in the shared navigation bar. The split diff divider now uses the same hover and drag styling as the sidebar. Historical diffs show the first-parent note next to the file path. Narrow panels show Files and Git icons with full names on hover. Resizing keeps the active tab and its close button visible.
+- The Markdown Copy button keeps its position and size while displaying copy feedback.
+- Align both side margins of full-width terminal backgrounds with the right panel open or closed.
 
 ## [0.25.0] - 2026-12-15
 

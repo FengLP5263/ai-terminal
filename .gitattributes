@@ -27,9 +27,16 @@ assets/fonts/LICENSE-JetBrainsMono.txt -text -whitespace
 assets/fonts/LICENSE-Codicons.txt -text -whitespace
 assets/fonts/Codicons-mapping.css -text -whitespace
 
-# Preserve pinned Tabler SVG streams and the original MIT license on Windows.
-assets/file-icons/*.svg -text -whitespace
-assets/file-icons/LICENSE.txt -text -whitespace
+# Preserve the Qoder AIcoding Seti source and font byte identities on Windows.
+assets/file-icons/aicoding-seti.woff binary
+assets/file-icons/aicoding-seti.ttf binary
+assets/file-icons/aicoding-seti-icon-theme.json -text -whitespace
+assets/file-icons/aicoding-file-icons.package.json -text -whitespace
+assets/file-icons/language-associations.json -text -whitespace
+assets/file-icons/*.txt -text -whitespace
 
 # Preserve upstream KaTeX font and RaTeX renderer license bytes.
 assets/math-fonts/*.txt -text -whitespace
+
+# Preserve the original Qoder syntax theme and extension manifest.
+assets/syntaxes/Qoder-*.json -text -whitespace

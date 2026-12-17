@@ -1,3 +1,4 @@
+use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::Point as TerminalGridPoint;
 use alacritty_terminal::term::cell;
 use alacritty_terminal::term::TermMode;
@@ -468,17 +469,21 @@ impl<'a> TerminalView<'a> {
             CornerRadius::ZERO,
             global_bg,
         ))];
-        // Grow the paint of a previously full-width padded row, without adding
-        // colored spaces to the grid (which would change copying and reflow).
-        if !content.terminal_mode.contains(TermMode::ALT_SCREEN) {
-            for row in content.cells.chunk_by(|a, b| a.point.line == b.point.line) {
-                let Some(first) = row.first().filter(|cell| {
-                    cell.point.column.0 == 0
-                        && cell.cell.flags.contains(cell::Flags::FULL_WIDTH_BACKGROUND)
-                }) else {
-                    continue;
-                };
-                let Some(last) = row.iter().rev().find(|cell| {
+        // Carry full-row backgrounds through the unused width before the scrollbar.
+        let normal_screen = !content.terminal_mode.contains(TermMode::ALT_SCREEN);
+        let columns = content.terminal_size.columns();
+        for row in content.cells.chunk_by(|a, b| a.point.line == b.point.line) {
+            let first = &row[0];
+            if first.point.column.0 != 0 || first.cell.bg == Color::Named(NamedColor::Background) {
+                continue;
+            }
+            let last = if normal_screen
+                && first
+                    .cell
+                    .flags
+                    .contains(cell::Flags::FULL_WIDTH_BACKGROUND)
+            {
+                row.iter().rev().find(|cell| {
                     cell.cell.c != ' '
                         || cell.cell.bg != Color::Named(NamedColor::Background)
                         || cell.cell.extra.is_some()
@@ -486,24 +491,30 @@ impl<'a> TerminalView<'a> {
                             .cell
                             .flags
                             .intersects(cell::Flags::INVERSE | cell::Flags::ALL_UNDERLINES)
-                }) else {
-                    continue;
-                };
-                if last.cell.bg == first.cell.bg && last.cell.c == ' ' {
-                    let top = origin.y
-                        + cell_height * (first.point.line.0 + content.display_offset as i32) as f32;
-                    let left = origin.x + cell_width * (last.point.column.0 + 1) as f32;
-                    if left < layout.rect.right() {
-                        backgrounds.push(Shape::Rect(RectShape::filled(
-                            Rect::from_min_max(
-                                egui::pos2(left, top),
-                                egui::pos2(layout.rect.right(), top + cell_height),
-                            ),
-                            CornerRadius::ZERO,
-                            color(first.cell.bg),
-                        )));
-                    }
-                }
+                })
+            } else if row.len() == columns {
+                cell::Cell::padded_row_width(row.iter().map(|cell| &cell.cell))
+                    .map(|width| &row[width - 1])
+            } else {
+                None
+            };
+            let Some(last) =
+                last.filter(|cell| cell.cell.bg == first.cell.bg && cell.cell.c == ' ')
+            else {
+                continue;
+            };
+            let left = origin.x + cell_width * (last.point.column.0 + 1) as f32;
+            if left < layout.rect.right() {
+                let top = origin.y
+                    + cell_height * (first.point.line.0 + content.display_offset as i32) as f32;
+                backgrounds.push(Shape::Rect(RectShape::filled(
+                    Rect::from_min_max(
+                        egui::pos2(left, top),
+                        egui::pos2(layout.rect.right(), top + cell_height),
+                    ),
+                    CornerRadius::ZERO,
+                    color(last.cell.bg),
+                )));
             }
         }
         let mut foregrounds = Vec::new();

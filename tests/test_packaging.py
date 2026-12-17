@@ -65,15 +65,20 @@ class ArchiveVerification(unittest.TestCase):
                     self.assertTrue(record['source'].startswith('https://'))
                     self.assertIn('no standalone license',record['license'])
 
-    def test_outline_icons_preserve_original_license_and_reject_changed_svg(self):
+    def test_seti_icons_preserve_original_notices_and_reject_changed_font(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)/'root';out=Path(folder)/'package';out.mkdir()
             shutil.copytree(packaging.ROOT/'assets/file-icons',root/'assets/file-icons')
             metadata=packaging.file_icon_notices(out,root)
-            self.assertEqual(metadata['bundle'],'Tabler Icons')
-            self.assertEqual((out/'Tabler-Icons-LICENSE.txt').read_bytes(),(root/'assets/file-icons/LICENSE.txt').read_bytes())
+            self.assertEqual(metadata['bundle'],'Qoder AIcoding Seti')
+            self.assertEqual(set(metadata['licenses']),{'Seti-VSCode-LICENSE.txt','Qoder-Seti-ThirdPartyNotices.txt'})
+            for source, notice in [('LICENSE.txt','Seti-VSCode-LICENSE.txt'),('ThirdPartyNotices.txt','Qoder-Seti-ThirdPartyNotices.txt')]:
+                self.assertEqual((out/notice).read_bytes(),(root/'assets/file-icons'/source).read_bytes())
             self.assertEqual((out/'FILE-ICONS-SOURCE.json').read_bytes(),(root/'assets/file-icons/SOURCE.json').read_bytes())
-            icon=root/'assets/file-icons/brand-python.svg'
+            manifest=out/metadata['extension_manifest']
+            self.assertEqual(manifest.read_bytes(),(root/'assets/file-icons/aicoding-file-icons.package.json').read_bytes())
+            self.assertEqual(json.loads(manifest.read_bytes())['license'],'MIT')
+            icon=root/'assets/file-icons/aicoding-seti.ttf'
             icon.write_bytes(icon.read_bytes()+b'tampered')
             with self.assertRaisesRegex(ValueError,'file icon identity mismatch'):
                 packaging.file_icon_notices(out,root)
@@ -94,7 +99,7 @@ class ArchiveVerification(unittest.TestCase):
     def test_source_identity_covers_window_backend_build_sources_and_glow_shaders(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
-            names=['docs/cli.md','docs/cli.en.md','docs/skills.md','docs/skills.en.md','CHANGELOG.md','CHANGELOG.en.md','build.rs','Cargo.toml','Cargo.lock','vendor/egui_term/Cargo.toml','vendor/alacritty_terminal/Cargo.toml','vendor/vte/Cargo.toml','vendor/egui-winit/Cargo.toml','vendor/winit/Cargo.toml','vendor/winit/build.rs','vendor/winit/src/platform_impl/windows/event_loop.rs','vendor/egui_glow/Cargo.toml','vendor/egui_glow/src/painter.rs','vendor/egui_glow/src/shader/fragment.glsl','vendor/alacritty_terminal/src/term/mod.rs','vendor/vte/src/ansi.rs','assets/file-icons/brand-python.svg']
+            names=['docs/cli.md','docs/cli.en.md','docs/skills.md','docs/skills.en.md','CHANGELOG.md','CHANGELOG.en.md','build.rs','Cargo.toml','Cargo.lock','vendor/egui_term/Cargo.toml','vendor/alacritty_terminal/Cargo.toml','vendor/vte/Cargo.toml','vendor/egui-winit/Cargo.toml','vendor/winit/Cargo.toml','vendor/winit/build.rs','vendor/winit/src/platform_impl/windows/event_loop.rs','vendor/egui_glow/Cargo.toml','vendor/egui_glow/src/painter.rs','vendor/egui_glow/src/shader/fragment.glsl','vendor/alacritty_terminal/src/term/mod.rs','vendor/vte/src/ansi.rs','assets/file-icons/aicoding-seti.ttf']
             for name in names:
                 path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'original')
             for name in ['src','vendor/egui_term/src','vendor/egui-winit/src','assets/fonts','assets/icons','assets/branding']:(root/name).mkdir(parents=True,exist_ok=True)
@@ -206,6 +211,22 @@ class ArchiveVerification(unittest.TestCase):
             (root/'Cargo.lock').write_text(lock,encoding='utf-8')
             (base/'LICENSES.json').write_bytes(b'tampered')
             with self.assertRaisesRegex(ValueError,'syntax license identity mismatch'):packaging.syntax_sources(root)
+
+    def test_qoder_editor_theme_provenance_and_license_are_packaged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)/'repo';out=Path(directory)/'package';out.mkdir()
+            shutil.copytree(packaging.ROOT/'assets/syntaxes',root/'assets/syntaxes')
+            shutil.copy2(packaging.ROOT/'Cargo.lock',root/'Cargo.lock')
+            license_file=root/'assets/file-icons/LICENSE.txt'
+            license_file.parent.mkdir()
+            shutil.copy2(packaging.ROOT/'assets/file-icons/LICENSE.txt',license_file)
+            result=packaging.syntax_notices(out,root)
+            self.assertEqual(result['editor_theme'],'Qoder Dark')
+            self.assertEqual((out/'Qoder-Editor-MIT-LICENSE.txt').read_bytes(),license_file.read_bytes())
+            self.assertEqual(json.loads((out/'Qoder-Editor-Theme-Extension.json').read_bytes())['license'],'MIT')
+            (root/'assets/syntaxes/Qoder-dark.json').write_bytes(b'tampered')
+            with self.assertRaisesRegex(ValueError,'syntax license identity mismatch'):
+                packaging.syntax_sources(root)
 
     def test_native_oniguruma_license_is_copied_with_the_rust_wrapper_license(self):
         with tempfile.TemporaryDirectory() as directory:

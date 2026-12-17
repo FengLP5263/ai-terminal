@@ -43,6 +43,7 @@ const CASES: &[(Language, f32, Option<&str>)] = &[
     (Language::ZhCn, 1.33, Some("docs/source.md")),
     (Language::ZhCn, 1.33, Some("src/example.py")),
 ];
+const COPY_STAGE: usize = 14;
 const EXIT_STAGE: usize = CASES.len() - 1;
 const MARKDOWN_SOURCE_STAGE: usize = EXIT_STAGE - 1;
 const COMMENTS_STAGE: usize = MARKDOWN_SOURCE_STAGE - 2;
@@ -139,7 +140,7 @@ impl eframe::App for Probe {
         }
         if matches!(
             self.stage,
-            SOURCE_STAGE | FOLD_STAGE | EDIT_STAGE | EXIT_STAGE
+            COPY_STAGE | SOURCE_STAGE | FOLD_STAGE | EDIT_STAGE | EXIT_STAGE
         ) && let Some(pos) = self.edit_point
         {
             input.focused = true;
@@ -166,6 +167,22 @@ impl eframe::App for Probe {
                 _ => {}
             }
             self.edit_step = (self.edit_step + 1).min(5);
+        }
+        if self.stage == MARKDOWN_SOURCE_STAGE
+            && self.edit_step == 0
+            && let Some(pos) = self.edit_point
+        {
+            input.focused = true;
+            input.events.extend([
+                egui::Event::PointerMoved(pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    phase: egui::TouchPhase::Move,
+                    delta: egui::vec2(0.0, -184.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+            self.edit_step = 1;
         }
         if self.stage == SEARCH_STAGE {
             input.focused = true;
@@ -277,6 +294,19 @@ impl eframe::App for Probe {
                 TerminalView::new(ui, &mut self.terminal).set_font(appearance::terminal_font(14.0));
             ui.add(view);
         }
+        if self.stage == COPY_STAGE {
+            // Inspect the actual copy command from the production view without replacing the system clipboard.
+            ctx.output_mut(|output| {
+                output.commands.retain(|command| {
+                    if let egui::OutputCommand::CopyText(text) = command {
+                        assert_eq!(text, "{\n  \"name\": \"ai-terminal\",\n  \"preview\": true,\n  \"count\": 42\n}");
+                        false
+                    } else {
+                        true
+                    }
+                });
+            });
+        }
         let editor_id = egui::Id::new((
             "project-text-draft",
             self.root.as_path(),
@@ -284,10 +314,13 @@ impl eframe::App for Probe {
         ));
         if self.edit_point.is_none() && self.frames > 3 {
             match self.stage {
-                SOURCE_STAGE | EDIT_STAGE | EXIT_STAGE => {
+                SOURCE_STAGE | EDIT_STAGE | EXIT_STAGE | MARKDOWN_SOURCE_STAGE => {
                     self.edit_point = ctx
                         .read_response(editor_id)
                         .map(|response| response.rect.left_top() + egui::vec2(96.0, 49.0));
+                }
+                COPY_STAGE => {
+                    self.edit_point = painted_label(ui, "复制");
                 }
                 FOLD_STAGE => {
                     self.edit_point = ctx
@@ -338,6 +371,7 @@ impl eframe::App for Probe {
                 .read_response(egui::Id::new(COLLAPSE_BUTTON))
                 .is_some_and(|button| button.hovered());
         let edit_ready = match self.stage {
+            COPY_STAGE => painted_label(ui, "已复制").is_some(),
             SOURCE_STAGE => self.edit_step >= 4 && ctx.memory(|memory| memory.has_focus(editor_id)),
             FOLD_STAGE => {
                 self.edit_step >= 4
@@ -346,7 +380,11 @@ impl eframe::App for Probe {
                         .is_none()
             }
             EDIT_STAGE | EXIT_STAGE => ctx.memory(|memory| memory.top_modal_layer().is_some()),
-            COMMENTS_STAGE..=MARKDOWN_SOURCE_STAGE => ctx.read_response(editor_id).is_some(),
+            MARKDOWN_SOURCE_STAGE => [0usize, 4].into_iter().all(|line| {
+                ctx.read_response(editor_id.with(("pinned-heading", line)))
+                    .is_some()
+            }),
+            COMMENTS_STAGE..MARKDOWN_SOURCE_STAGE => ctx.read_response(editor_id).is_some(),
             _ => true,
         };
         if !self.pending
@@ -363,11 +401,27 @@ impl eframe::App for Probe {
         }
     }
 }
+fn painted_label(ui: &egui::Ui, label: &str) -> Option<egui::Pos2> {
+    ui.ctx().graphics_mut(|graphics| {
+        graphics
+            .entry(ui.layer_id())
+            .all_entries()
+            .find_map(|entry| {
+                let egui::Shape::Text(text) = &entry.shape else {
+                    return None;
+                };
+                let center = text.pos + text.galley.rect.center().to_vec2();
+                (text.galley.text() == label && entry.clip_rect.contains(center)).then_some(center)
+            })
+    })
+}
+
 fn main() -> eframe::Result {
     ai_terminal::launch::prepare_gui_environment();
     let mut args = std::env::args().skip(1);
     let output = PathBuf::from(args.next().expect("fresh output directory"));
     let first_stage = match args.next().as_deref() {
+        Some("copy") => COPY_STAGE,
         Some("search") => SEARCH_STAGE,
         Some("tabs") => PREVIEW_STAGE,
         Some("edit") => SOURCE_STAGE,
@@ -376,6 +430,7 @@ fn main() -> eframe::Result {
         _ => 0,
     };
     let end_stage = match first_stage {
+        COPY_STAGE => COPY_STAGE + 1,
         EXIT_STAGE => CASES.len(),
         COMMENTS_STAGE => EXIT_STAGE,
         SOURCE_STAGE => COMMENTS_STAGE,
@@ -416,10 +471,6 @@ fn main() -> eframe::Result {
             "// 普通行注释。\n\n/** 返回项目的显示名称。 */\nexport function label(name: string): string {\n    const text = \"项目名称\";\n    return text + name;\n}\n",
         ),
         (
-            "docs/source.md",
-            "# 技术手册\n\n用 `config.json` 设置项目名称与语言。\n\n## 相关文件\n\n- [Python 示例](../src/example.py)\n- [TypeScript 示例](../src/example.ts)\n",
-        ),
-        (
             "package.json",
             "{\n  \"name\": \"project-preview\",\n  \"options\": {\n    \"values\": [\n      \"源码预览\",\n      \"[示例]\"\n    ],\n    \"enabled\": true\n  },\n  \"version\": \"1.0.0\"\n}\n",
         ),
@@ -436,6 +487,17 @@ fn main() -> eframe::Result {
     ] {
         std::fs::write(root.join(path), text).unwrap();
     }
+    let checklist = (1..=24)
+        .map(|index| format!("- 检查 {index}：源码区域保留行号与语法配色。\n"))
+        .collect::<String>();
+    std::fs::write(
+        root.join("docs/source.md"),
+        format!(
+            "# 技术手册\n\n用 `config.json` 设置项目名称与语言。\n\n## 相关文件\n\n{}\n\n- [Python 示例](../src/example.py)\n- [TypeScript 示例](../src/example.ts)\n\n{checklist}",
+            "查看项目文件时，即使一行包含大量文字、中文和 English，以及彩色 emoji 👩🏽‍💻，也能在当前编辑区读完整段。".repeat(6),
+        ),
+    )
+    .unwrap();
     let mut legacy = vec![0xff, 0xfe];
     for c in "# UTF-16 示例\r\n$name = '项目'\r\n".encode_utf16() {
         legacy.extend_from_slice(&c.to_le_bytes());

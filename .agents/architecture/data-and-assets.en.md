@@ -2,7 +2,7 @@
 
 [简体中文](data-and-assets.md) | English
 
-Unreleased: File-type icons reuse the embedded Tabler SVGs. resvg renders coverage at four times the target physical dimensions and area-averages it to the final texture. Each icon caches up to eight texture sizes shared across tint colors.
+Version 0.26.0 uses the AIcoding Seti file theme bundled with Qoder IDE 1.106.3. assets/file-icons/SOURCE.json records the MIT-declared extension manifest, original WOFF, theme and notices, unpacked runtime font, and filename associations from extensions bundled in the same installer. appearance registers a dedicated icon font, and egui renders at the theme's 150% glyph size and current display density. ZIPs retain the extension manifest and original notices. Older file-icon archives remain verifiable.
 
 Unreleased: Preview bookmarks live only in session memory. They contain the path, bounded page cursors, viewer controls, and media position and volume. Hidden previews release content, decoders, and textures. Exiting drops the bookmarks without changing the saved session format.
 
@@ -33,7 +33,7 @@ Each of the six original companions uses a 192 × 192 RGBA PNG. Rendering uses e
 - `assets/fonts/JetBrainsMono-*.ttf`: four original static styles from official v2.304, the default Latin family. `SOURCE.json` pins the commit, archive and file SHA-256; `LICENSE-JetBrainsMono.txt` preserves SIL OFL 1.1.
 - `assets/branding`: original B “stacked sessions” icon; SVG matches the selected candidate, PNG/ICO are fixed exports with identities in `SOURCE.json`.
 - `assets/icons`: OpenAI/Claude/Qoder come from Lobe Icons (MIT); Kimi Code/ZCode use their official repositories' product icons, and TRAE uses its official CLI documentation site icon. `SOURCE.json` records provenance, license declarations, original dimensions, transforms, size and SHA-256 per file; licenses do not apply across sources.
-- Windows Chinese/UI/emoji fonts, including Segoe UI Emoji, are system fonts, not copied into Git or packages.
+- Windows Chinese, UI and emoji fonts are read from the system. Markdown body text prefers Segoe UI and Microsoft YaHei UI (msyh.ttc). Headings and strong text use seguisb.ttf and segoeuib.ttf respectively, with msyhbd.ttc for bold Chinese. Source, diffs and code blocks prefer NSimSun (simsun.ttc) for Chinese. The document families select index 1 in these collections and retain existing fallbacks when unavailable. System fonts stay outside Git and packages.
 - `vendor/egui_term` is MIT with revision and patches in `UPSTREAM.md`. Other Cargo dependencies are in `Cargo.lock` and `THIRD_PARTY_NOTICES.md`; packaging records dependencies and collects available licenses.
 
 Font upgrades require all four faces, provenance, hashes, licenses, DPI/baseline tests, and actual screenshots. The package needs the app/helper and project/vendor/font licenses; failed verification is not deliverable.
@@ -105,7 +105,7 @@ preview.6 working-file bodies likewise exist only in the current bounded memory 
 
 0.8.0-preview.2 syntax data comes from Cargo.lock-pinned two-face 0.5.2+bat-0.26.1 using the full Oniguruma variant, without third-party themes. assets/syntaxes/LICENSES.json is exported from the crate acknowledgement::listing().for_syntaxes(), preserving all 66 license texts. SOURCE.json records version, Cargo archive checksum, export command and SHA-256. Governance/packaging check provenance; ZIP includes Syntax-LICENSES.json/SYNTAX-SOURCE.json in its source identity. Licenses for two-face and onig/onig_sys are separately archived with dependencies. Font bytes are unchanged; provenance adds terminal-powershell (U+EBC7), terminal-bash (U+EBCA) and terminal-cmd (U+EBC4).
 
-Current syntax foregrounds reuse Catppuccin Mocha from the same pinned dependency, with Mocha Subtext 0 for documentation comments. The theme is embedded and the runtime reads no project theme files. The notice export appends the dependency's original Catppuccin MIT notice after the 66 grammar notices, using the same package entries and verification.
+Current syntax colors reuse the TextMate rules from Qoder Dark bundled in Qoder IDE 1.106.3, matched by the existing background syntax engine. The original theme and MIT-declared extension manifest are pinned by path, version and hash in assets/syntaxes/SOURCE.json. The theme is embedded and the runtime reads no project theme files. Packages include the theme extension manifest and MIT notice alongside the existing grammar notices.
 
 0.8.0-preview.3 adds no font/icon assets and changes no font bytes or stroke parameters. Avatar caches use final pixel sizes, retaining at most 12 sizes per icon. Form styling/responsive layout changes no workspace fields, directories or data root.
 

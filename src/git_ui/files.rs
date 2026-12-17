@@ -14,7 +14,7 @@ pub(super) struct FileRow<'a> {
 }
 
 pub(super) fn show(ui: &mut egui::Ui, file: FileRow<'_>, id: egui::Id) -> egui::Response {
-    let font = header_font(ui);
+    let font = list_font();
     let height = row_height(ui);
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
@@ -30,7 +30,7 @@ pub(super) fn show(ui: &mut egui::Ui, file: FileRow<'_>, id: egui::Id) -> egui::
             1.0,
             chrome::WORKING,
         );
-    } else if response.hovered() {
+    } else if response.hovered() || response.has_focus() {
         ui.painter().rect_filled(rect, 2.0, Color32::from_gray(40));
     }
     let symbol = icon(file.path, file.binary);
@@ -102,8 +102,13 @@ pub(super) fn show(ui: &mut egui::Ui, file: FileRow<'_>, id: egui::Id) -> egui::
         }
     })
 }
+pub(super) fn list_font() -> egui::FontId {
+    egui::FontId::proportional(13.0)
+}
+
+// File changes and commit subjects use the same compact, contiguous rows.
 pub(super) fn row_height(ui: &egui::Ui) -> f32 {
-    ui.text_style_height(&egui::TextStyle::Body).max(18.0) + 4.0
+    22.0_f32.max(ui.fonts_mut(|fonts| fonts.row_height(&list_font())))
 }
 
 fn status_description(status: &str, locale: i18n::Locale) -> String {

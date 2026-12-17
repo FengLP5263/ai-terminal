@@ -1,85 +1,37 @@
-//! Shared Tabler outline icons with supersampled coverage at final physical size.
-use egui::{Color32, Rect};
-use std::{
-    collections::VecDeque,
-    sync::{Arc, Mutex},
-};
+//! Qoder's AIcoding Seti file icon theme, rendered as native font glyphs.
+use egui::{Color32, FontFamily, FontId, Rect};
+use serde::Deserialize;
+use std::{collections::HashMap, sync::OnceLock};
+
+pub(crate) const FONT_FAMILY: &str = "file-icons";
+const THEME_JSON: &str = include_str!("../assets/file-icons/aicoding-seti-icon-theme.json");
+const LANGUAGES_JSON: &str = include_str!("../assets/file-icons/language-associations.json");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileIcon {
     pub name: &'static str,
-    pub asset: &'static str,
     pub color: Color32,
-    svg: &'static [u8],
+    glyph: char,
 }
-const CACHE_SIZES: usize = 8;
-const SAMPLES_PER_EDGE: usize = 4;
-struct Raster {
-    tree: Option<resvg::usvg::Tree>,
-    sizes: VecDeque<(usize, egui::TextureHandle)>,
-}
+
 impl FileIcon {
-    fn tree(self) -> Option<resvg::usvg::Tree> {
-        resvg::usvg::Tree::from_data(self.svg, &resvg::usvg::Options::default()).ok()
-    }
-    fn cache_id(self) -> egui::Id {
-        egui::Id::new(("file-icon-raster", self.asset))
-    }
-    fn texture(self, ctx: &egui::Context, pixels: usize) -> Option<egui::TextureId> {
-        let cache = ctx.data_mut(|d| {
-            d.get_temp_mut_or_insert_with(self.cache_id(), || {
-                Arc::new(Mutex::new(Raster {
-                    tree: self.tree(),
-                    sizes: VecDeque::new(),
-                }))
-            })
-            .clone()
-        });
-        let mut cache = cache.lock().unwrap();
-        if let Some((_, texture)) = cache.sizes.iter().find(|(size, _)| *size == pixels) {
-            return Some(texture.id());
-        }
-        let tree = cache.tree.as_ref()?;
-        let samples = pixels * SAMPLES_PER_EDGE;
-        let mut bitmap = resvg::tiny_skia::Pixmap::new(samples as u32, samples as u32)?;
-        let scale = resvg::tiny_skia::Transform::from_scale(
-            samples as f32 / tree.size().width(),
-            samples as f32 / tree.size().height(),
-        );
-        resvg::render(tree, scale, &mut bitmap.as_mut());
-        let image = coverage_image(pixels, bitmap.pixels());
-        let texture = ctx.load_texture(
-            format!("file-{}-{pixels}", self.asset),
-            image,
-            egui::TextureOptions::LINEAR,
-        );
-        let id = texture.id();
-        if cache.sizes.len() == CACHE_SIZES {
-            cache.sizes.pop_front();
-        }
-        cache.sizes.push_back((pixels, texture));
-        Some(id)
-    }
     pub fn paint(self, ui: &egui::Ui, rect: Rect) {
         if !ui.is_rect_visible(rect) {
             return;
         }
-        let ppp = ui.ctx().pixels_per_point();
-        let pixels = (rect.width() * ppp).round().clamp(4.0, 256.0) as usize;
-        let min = egui::pos2(
-            (rect.left() * ppp).round() / ppp,
-            (rect.top() * ppp).round() / ppp,
-        );
-        let target = Rect::from_min_size(min, egui::Vec2::splat(pixels as f32 / ppp));
-        if let Some(texture) = self.texture(ui.ctx(), pixels) {
-            ui.painter().image(
-                texture,
-                target,
-                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                self.color,
-            );
-        }
+        let (family, scale) = if self == BINARY {
+            ("codicons", 1.0)
+        } else {
+            (FONT_FAMILY, theme().scale)
+        };
+        let font = FontId::new(rect.width() * scale, FontFamily::Name(family.into()));
+        let galley = ui
+            .painter()
+            .layout_no_wrap(self.glyph.to_string(), font, self.color);
+        let pos = rect.center() - galley.mesh_bounds.center().to_vec2();
+        ui.painter().galley(pos, galley, self.color);
     }
+
     pub fn show(self, ui: &mut egui::Ui, size: f32) -> egui::Response {
         let (rect, response) =
             ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
@@ -90,547 +42,193 @@ impl FileIcon {
         response
     }
 }
-fn coverage_image(
-    pixels: usize,
-    samples: &[resvg::tiny_skia::PremultipliedColorU8],
-) -> egui::ColorImage {
-    let mut coverage = vec![0_u16; pixels * pixels];
-    let stride = pixels * SAMPLES_PER_EDGE;
-    for (y, row) in samples.chunks_exact(stride).enumerate() {
-        let row_start = y / SAMPLES_PER_EDGE * pixels;
-        for (x, group) in row.as_chunks::<SAMPLES_PER_EDGE>().0.iter().enumerate() {
-            coverage[row_start + x] += group
-                .iter()
-                .map(|sample| u16::from(sample.alpha()))
-                .sum::<u16>();
-        }
-    }
-    let area = (SAMPLES_PER_EDGE * SAMPLES_PER_EDGE) as u16;
-    egui::ColorImage::new(
-        [pixels, pixels],
-        coverage
-            .into_iter()
-            .map(|sum| Color32::from_white_alpha(((sum + area / 2) / area) as u8))
-            .collect(),
-    )
+
+const BINARY: FileIcon = FileIcon {
+    name: "file-binary",
+    color: crate::chrome::SECONDARY,
+    glyph: '\u{eae8}',
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThemeSource {
+    file: String,
+    file_names: HashMap<String, String>,
+    file_extensions: HashMap<String, String>,
+    icon_definitions: HashMap<String, GlyphSource>,
+    language_ids: HashMap<String, String>,
+    fonts: Vec<FontSource>,
 }
 
-const BLUE: Color32 = Color32::from_rgb(96, 165, 250);
-const GREEN: Color32 = Color32::from_rgb(134, 239, 172);
-const ORANGE: Color32 = Color32::from_rgb(251, 146, 60);
-const PINK: Color32 = Color32::from_rgb(249, 168, 212);
-const PURPLE: Color32 = Color32::from_rgb(196, 181, 253);
-const RED: Color32 = Color32::from_rgb(252, 165, 165);
-const STEEL: Color32 = Color32::from_rgb(148, 163, 184);
-const YELLOW: Color32 = Color32::from_rgb(253, 224, 71);
-const WHITE: Color32 = Color32::from_rgb(203, 213, 225);
-const CYAN: Color32 = Color32::from_rgb(103, 232, 249);
+#[derive(Deserialize)]
+struct FontSource {
+    size: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GlyphSource {
+    font_character: String,
+    font_color: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LanguageSource {
+    languages: std::collections::BTreeMap<String, LanguageFiles>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct LanguageFiles {
+    filenames: Vec<String>,
+    extensions: Vec<String>,
+    filename_patterns: Vec<String>,
+}
+
+struct Theme {
+    definitions: HashMap<String, (char, Color32)>,
+    file_names: HashMap<String, String>,
+    extensions: HashMap<String, String>,
+    language_names: HashMap<String, String>,
+    language_extensions: HashMap<String, String>,
+    language_patterns: Vec<(String, String)>,
+    default: String,
+    scale: f32,
+}
+
+fn theme() -> &'static Theme {
+    static THEME: OnceLock<Theme> = OnceLock::new();
+    THEME.get_or_init(|| {
+        let source: ThemeSource =
+            serde_json::from_str(THEME_JSON).expect("embedded AIcoding Seti theme");
+        let languages: LanguageSource =
+            serde_json::from_str(LANGUAGES_JSON).expect("embedded Qoder language associations");
+        let mut language_names = HashMap::new();
+        let mut language_extensions = HashMap::new();
+        let mut language_patterns = Vec::new();
+        for (language, files) in languages.languages {
+            let icon = &source.language_ids[&language];
+            language_names.extend(
+                files
+                    .filenames
+                    .into_iter()
+                    .map(|name| (name.to_ascii_lowercase(), icon.clone())),
+            );
+            language_extensions.extend(files.extensions.into_iter().map(|ext| {
+                (
+                    ext.trim_start_matches('.').to_ascii_lowercase(),
+                    icon.clone(),
+                )
+            }));
+            language_patterns.extend(
+                files
+                    .filename_patterns
+                    .into_iter()
+                    .map(|pattern| (pattern.to_ascii_lowercase(), icon.clone())),
+            );
+        }
+        language_patterns.sort_by_key(|(pattern, _)| std::cmp::Reverse(pattern.len()));
+        Theme {
+            definitions: source
+                .icon_definitions
+                .into_iter()
+                .map(|(name, glyph)| {
+                    let code =
+                        u32::from_str_radix(glyph.font_character.trim_start_matches('\\'), 16)
+                            .expect("Seti code point");
+                    let color = glyph.font_color.map_or(crate::chrome::TEXT, |color| {
+                        Color32::from_hex(&color).expect("Seti color")
+                    });
+                    (name, (char::from_u32(code).expect("Seti character"), color))
+                })
+                .collect(),
+            file_names: source.file_names,
+            extensions: source.file_extensions,
+            language_names,
+            language_extensions,
+            language_patterns,
+            default: source.file,
+            scale: source.fonts[0]
+                .size
+                .trim_end_matches('%')
+                .parse::<f32>()
+                .expect("Seti font size")
+                / 100.0,
+        }
+    })
+}
+
+// The pinned upstream filename patterns use only literals, * and ** path segments.
+fn name_matches(pattern: &str, name: &str) -> bool {
+    let Some((prefix, tail)) = pattern.split_once('*') else {
+        return pattern == name;
+    };
+    let Some(name) = name.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some((middle, suffix)) = tail.rsplit_once('*') else {
+        return name.ends_with(tail);
+    };
+    let Some(mut name) = name.strip_suffix(suffix) else {
+        return false;
+    };
+    for part in middle.split('*').filter(|part| !part.is_empty()) {
+        let Some((_, rest)) = name.split_once(part) else {
+            return false;
+        };
+        name = rest;
+    }
+    true
+}
+
+fn path_matches(pattern: &str, path: &str) -> bool {
+    if let Some(rest) = pattern.strip_prefix("**/") {
+        return path_matches(rest, path)
+            || path
+                .match_indices('/')
+                .any(|(index, _)| path_matches(rest, &path[index + 1..]));
+    }
+    match (pattern.split_once('/'), path.split_once('/')) {
+        (Some((p, ps)), Some((part, rest))) => name_matches(p, part) && path_matches(ps, rest),
+        (None, None) => name_matches(pattern, path),
+        _ => false,
+    }
+}
+
 pub fn icon(path: &str, binary: bool) -> FileIcon {
-    let path = path.replace('\\', "/");
-    let name = path
-        .rsplit('/')
-        .next()
-        .unwrap_or(&path)
-        .to_ascii_lowercase();
-    let (kind, color) = match name.as_str() {
-        ".gitignore" => ("git_ignore", Color32::from_gray(128)),
-        ".gitattributes" => ("git", RED),
-        ".gitmodules" => ("git", RED),
-        ".gitconfig" => ("git", RED),
-        ".editorconfig" => ("editorconfig", ORANGE),
-        "package.json" => ("npm", RED),
-        "package-lock.json" => ("npm", RED),
-        ".npmrc" => ("npm", RED),
-        ".yarnrc" => ("yarn", BLUE),
-        "yarn.lock" => ("yarn", BLUE),
-        "cargo.toml" => ("rust", ORANGE),
-        "cargo.lock" => ("rust", ORANGE),
-        "go.mod" => ("go", BLUE),
-        "go.sum" => ("go", BLUE),
-        "pyproject.toml" => ("python", BLUE),
-        "pipfile" => ("python", BLUE),
-        "pipfile.lock" => ("python", BLUE),
-        "requirements.txt" => ("python", BLUE),
-        "setup.py" => ("python", BLUE),
-        "dockerfile" => ("docker", BLUE),
-        "containerfile" => ("docker", BLUE),
-        "compose.yml" => ("docker", BLUE),
-        "compose.yaml" => ("docker", BLUE),
-        "docker-compose.yml" => ("docker", BLUE),
-        "docker-compose.yaml" => ("docker", BLUE),
-        "makefile" => ("makefile", ORANGE),
-        "gnumakefile" => ("makefile", ORANGE),
-        "cmakelists.txt" => ("makefile", BLUE),
-        "jenkinsfile" => ("jenkins", RED),
-        "license" => ("license", YELLOW),
-        "license.md" => ("license", YELLOW),
-        "license.txt" => ("license", YELLOW),
-        "licence" => ("license", YELLOW),
-        "copying" => ("license", YELLOW),
-        ".prettierrc" => ("config", PURPLE),
-        ".eslintrc" => ("eslint", PURPLE),
-        "tsconfig.json" => ("tsconfig", BLUE),
-        "jsconfig.json" => ("javascript", YELLOW),
-        ".babelrc" => ("babel", YELLOW),
-        "gemfile" => ("ruby", RED),
-        "gemfile.lock" => ("ruby", RED),
-        "rakefile" => ("ruby", RED),
-        "pom.xml" => ("maven", RED),
-        "build.gradle" => ("gradle", BLUE),
-        "settings.gradle" => ("gradle", BLUE),
-        _ if name.starts_with(".env.") || name == ".env" => ("config", STEEL),
-        _ if name.starts_with("dockerfile.") || name.starts_with("containerfile.") => {
-            ("docker", BLUE)
-        }
-        _ if name.starts_with("webpack.config.") => ("webpack", BLUE),
-        _ if name.starts_with("eslint.config.") || name.starts_with(".eslintrc.") => {
-            ("eslint", PURPLE)
-        }
-        _ if name.starts_with("babel.config.") || name.starts_with(".babelrc.") => {
-            ("babel", YELLOW)
-        }
-        _ if name.starts_with("requirements") && name.ends_with(".txt") => ("python", BLUE),
-        _ => match name.rsplit_once('.').map_or("", |(_, ext)| ext) {
-            "md" | "mdx" | "markdown" => ("markdown", BLUE),
-            "json" | "jsonc" | "json5" | "cson" => ("json", YELLOW),
-            "py" | "pyw" | "pyi" | "pyx" | "pxd" => ("python", BLUE),
-            "ipynb" => ("notebook", ORANGE),
-            "html" | "htm" | "xhtml" | "shtml" => ("html", ORANGE),
-            "xml" | "xsd" | "xsl" | "xslt" | "plist" => ("xml", ORANGE),
-            "css" => ("css", BLUE),
-            "scss" | "sass" => ("sass", PINK),
-            "less" => ("less", BLUE),
-            "styl" | "stylus" => ("stylus", GREEN),
-            "js" | "mjs" | "cjs" => ("javascript", YELLOW),
-            "ts" | "mts" | "cts" => ("typescript", BLUE),
-            "jsx" => ("react", YELLOW),
-            "tsx" => ("react", BLUE),
-            "vue" => ("vue", GREEN),
-            "svelte" => ("svelte", ORANGE),
-            "rs" => ("rust", ORANGE),
-            "go" => ("go", BLUE),
-            "java" | "class" | "jar" => ("java", RED),
-            "kt" | "kts" => ("kotlin", PURPLE),
-            "c" | "h" => ("c", BLUE),
-            "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => ("cpp", BLUE),
-            "cs" | "csx" => ("c-sharp", BLUE),
-            "fs" | "fsx" | "fsi" => ("f-sharp", BLUE),
-            "swift" => ("swift", ORANGE),
-            "m" | "mm" => ("apple", STEEL),
-            "dart" => ("dart", BLUE),
-            "rb" | "rake" | "gemspec" => ("ruby", RED),
-            "php" | "phtml" => ("php", PURPLE),
-            "lua" => ("lua", BLUE),
-            "pl" | "pm" => ("perl", BLUE),
-            "r" | "rmd" => ("R", BLUE),
-            "scala" | "sc" | "sbt" => ("scala", RED),
-            "jl" => ("julia", PURPLE),
-            "ex" | "exs" => ("elixir", PURPLE),
-            "erl" | "hrl" => ("elixir", RED),
-            "hs" | "lhs" => ("haskell", PURPLE),
-            "clj" | "cljs" | "cljc" | "edn" => ("clojure", GREEN),
-            "ml" | "mli" => ("ocaml", ORANGE),
-            "nim" => ("nim", YELLOW),
-            "zig" => ("zig", ORANGE),
-            "asm" | "s" => ("asm", RED),
-            "coffee" | "litcoffee" => ("coffee", YELLOW),
-            "pug" | "jade" => ("pug", RED),
-            "ejs" => ("ejs", YELLOW),
-            "hbs" | "handlebars" | "mustache" => ("mustache", ORANGE),
-            "jinja" | "jinja2" | "j2" => ("jinja", RED),
-            "twig" => ("twig", GREEN),
-            "graphql" | "gql" => ("graphql", PINK),
-            "prisma" => ("prisma", BLUE),
-            "sql" | "db" | "sqlite" | "sqlite3" | "mdb" => ("db", ORANGE),
-            "ps1" | "psm1" | "psd1" => ("powershell", BLUE),
-            "sh" | "bash" | "zsh" | "fish" | "ksh" => ("shell", GREEN),
-            "cmd" | "bat" => ("windows", BLUE),
-            "yml" | "yaml" => ("yml", PURPLE),
-            "toml" | "ini" | "cfg" | "config" | "conf" | "env" | "properties" | "rc" => {
-                ("config", STEEL)
-            }
-            "lock" => ("lock", YELLOW),
-            "log" => ("info", STEEL),
-            "csv" | "tsv" => ("csv", GREEN),
-            "tf" | "tfvars" => ("terraform", PURPLE),
-            "tex" | "bib" => ("tex", BLUE),
-            "png" | "jpg" | "jpeg" | "gif" | "ico" | "bmp" | "webp" | "avif" | "heic" | "tif"
-            | "tiff" => ("image", PURPLE),
-            "svg" | "svgz" => ("svg", ORANGE),
-            "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "wma" | "mid" | "opus" | "aif"
-            | "aiff" => ("audio", PURPLE),
-            "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" | "mpeg" | "mpg" | "m4v" => {
-                ("video", PURPLE)
-            }
-            "pdf" => ("pdf", RED),
-            "zip" | "7z" | "gz" | "tgz" | "tar" | "rar" | "xz" | "bz2" | "zst" => ("zip", YELLOW),
-            "ttf" | "otf" | "woff" | "woff2" | "eot" => ("font", RED),
-            "doc" | "docx" | "odt" | "rtf" => ("word", BLUE),
-            "xls" | "xlsx" | "ods" => ("xls", GREEN),
-            "exe" | "dll" | "msi" | "com" => ("windows", BLUE),
-            "wasm" | "wat" => ("wasm", PURPLE),
-            "pem" | "key" | "cer" | "crt" | "cert" | "pfx" => ("lock", GREEN),
-            _ if binary => ("hex", STEEL),
-            _ => ("default", WHITE),
-        },
+    let theme = theme();
+    let path = path.replace('\\', "/").to_ascii_lowercase();
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    let extensions = |map: &'static HashMap<String, String>| {
+        name.match_indices('.')
+            .find_map(|(index, _)| map.get(&name[index + 1..]))
     };
-    let (asset, svg): (&str, &[u8]) = match kind {
-        "R" => (
-            "letter-r.svg",
-            include_bytes!("../assets/file-icons/letter-r.svg"),
-        ),
-        "apple" => (
-            "brand-apple.svg",
-            include_bytes!("../assets/file-icons/brand-apple.svg"),
-        ),
-        "asm" => ("cpu.svg", include_bytes!("../assets/file-icons/cpu.svg")),
-        "audio" => (
-            "volume.svg",
-            include_bytes!("../assets/file-icons/volume.svg"),
-        ),
-        "babel" => (
-            "brand-javascript.svg",
-            include_bytes!("../assets/file-icons/brand-javascript.svg"),
-        ),
-        "c" => (
-            "letter-c.svg",
-            include_bytes!("../assets/file-icons/letter-c.svg"),
-        ),
-        "c-sharp" => (
-            "brand-c-sharp.svg",
-            include_bytes!("../assets/file-icons/brand-c-sharp.svg"),
-        ),
-        "clojure" => (
-            "code-circle.svg",
-            include_bytes!("../assets/file-icons/code-circle.svg"),
-        ),
-        "coffee" => (
-            "coffee.svg",
-            include_bytes!("../assets/file-icons/coffee.svg"),
-        ),
-        "config" => (
-            "settings.svg",
-            include_bytes!("../assets/file-icons/settings.svg"),
-        ),
-        "cpp" => (
-            "brand-cpp.svg",
-            include_bytes!("../assets/file-icons/brand-cpp.svg"),
-        ),
-        "css" => (
-            "brand-css3.svg",
-            include_bytes!("../assets/file-icons/brand-css3.svg"),
-        ),
-        "csv" => (
-            "file-type-csv.svg",
-            include_bytes!("../assets/file-icons/file-type-csv.svg"),
-        ),
-        "dart" => (
-            "code-dots.svg",
-            include_bytes!("../assets/file-icons/code-dots.svg"),
-        ),
-        "db" => (
-            "database.svg",
-            include_bytes!("../assets/file-icons/database.svg"),
-        ),
-        "default" => (
-            "file-description.svg",
-            include_bytes!("../assets/file-icons/file-description.svg"),
-        ),
-        "docker" => (
-            "brand-docker.svg",
-            include_bytes!("../assets/file-icons/brand-docker.svg"),
-        ),
-        "editorconfig" => (
-            "file-settings.svg",
-            include_bytes!("../assets/file-icons/file-settings.svg"),
-        ),
-        "ejs" => (
-            "file-code.svg",
-            include_bytes!("../assets/file-icons/file-code.svg"),
-        ),
-        "elixir" => (
-            "droplet.svg",
-            include_bytes!("../assets/file-icons/droplet.svg"),
-        ),
-        "eslint" => (
-            "brand-javascript.svg",
-            include_bytes!("../assets/file-icons/brand-javascript.svg"),
-        ),
-        "f-sharp" => (
-            "math-function.svg",
-            include_bytes!("../assets/file-icons/math-function.svg"),
-        ),
-        "font" => (
-            "typography.svg",
-            include_bytes!("../assets/file-icons/typography.svg"),
-        ),
-        "git" => (
-            "brand-git.svg",
-            include_bytes!("../assets/file-icons/brand-git.svg"),
-        ),
-        "git_ignore" => (
-            "file-off.svg",
-            include_bytes!("../assets/file-icons/file-off.svg"),
-        ),
-        "go" => (
-            "brand-golang.svg",
-            include_bytes!("../assets/file-icons/brand-golang.svg"),
-        ),
-        "gradle" => (
-            "brand-android.svg",
-            include_bytes!("../assets/file-icons/brand-android.svg"),
-        ),
-        "graphql" => (
-            "brand-graphql.svg",
-            include_bytes!("../assets/file-icons/brand-graphql.svg"),
-        ),
-        "haskell" => (
-            "math-function.svg",
-            include_bytes!("../assets/file-icons/math-function.svg"),
-        ),
-        "hex" => (
-            "binary.svg",
-            include_bytes!("../assets/file-icons/binary.svg"),
-        ),
-        "html" => ("code.svg", include_bytes!("../assets/file-icons/code.svg")),
-        "image" => (
-            "photo.svg",
-            include_bytes!("../assets/file-icons/photo.svg"),
-        ),
-        "info" => (
-            "file-text.svg",
-            include_bytes!("../assets/file-icons/file-text.svg"),
-        ),
-        "java" => (
-            "coffee.svg",
-            include_bytes!("../assets/file-icons/coffee.svg"),
-        ),
-        "javascript" => (
-            "brand-javascript.svg",
-            include_bytes!("../assets/file-icons/brand-javascript.svg"),
-        ),
-        "jenkins" => (
-            "automation.svg",
-            include_bytes!("../assets/file-icons/automation.svg"),
-        ),
-        "jinja" => (
-            "template.svg",
-            include_bytes!("../assets/file-icons/template.svg"),
-        ),
-        "json" => (
-            "braces.svg",
-            include_bytes!("../assets/file-icons/braces.svg"),
-        ),
-        "julia" => (
-            "circles.svg",
-            include_bytes!("../assets/file-icons/circles.svg"),
-        ),
-        "kotlin" => (
-            "brand-kotlin.svg",
-            include_bytes!("../assets/file-icons/brand-kotlin.svg"),
-        ),
-        "less" => (
-            "brand-css3.svg",
-            include_bytes!("../assets/file-icons/brand-css3.svg"),
-        ),
-        "license" => (
-            "license.svg",
-            include_bytes!("../assets/file-icons/license.svg"),
-        ),
-        "lock" => ("lock.svg", include_bytes!("../assets/file-icons/lock.svg")),
-        "lua" => (
-            "moon-stars.svg",
-            include_bytes!("../assets/file-icons/moon-stars.svg"),
-        ),
-        "makefile" => (
-            "hammer.svg",
-            include_bytes!("../assets/file-icons/hammer.svg"),
-        ),
-        "markdown" => (
-            "markdown.svg",
-            include_bytes!("../assets/file-icons/markdown.svg"),
-        ),
-        "maven" => (
-            "package.svg",
-            include_bytes!("../assets/file-icons/package.svg"),
-        ),
-        "mustache" => (
-            "template.svg",
-            include_bytes!("../assets/file-icons/template.svg"),
-        ),
-        "nim" => (
-            "crown.svg",
-            include_bytes!("../assets/file-icons/crown.svg"),
-        ),
-        "notebook" => (
-            "notebook.svg",
-            include_bytes!("../assets/file-icons/notebook.svg"),
-        ),
-        "npm" => (
-            "brand-npm.svg",
-            include_bytes!("../assets/file-icons/brand-npm.svg"),
-        ),
-        "ocaml" => (
-            "lambda.svg",
-            include_bytes!("../assets/file-icons/lambda.svg"),
-        ),
-        "pdf" => (
-            "file-type-pdf.svg",
-            include_bytes!("../assets/file-icons/file-type-pdf.svg"),
-        ),
-        "perl" => ("code.svg", include_bytes!("../assets/file-icons/code.svg")),
-        "php" => (
-            "brand-php.svg",
-            include_bytes!("../assets/file-icons/brand-php.svg"),
-        ),
-        "powershell" => (
-            "terminal.svg",
-            include_bytes!("../assets/file-icons/terminal.svg"),
-        ),
-        "prisma" => (
-            "triangle.svg",
-            include_bytes!("../assets/file-icons/triangle.svg"),
-        ),
-        "pug" => (
-            "template.svg",
-            include_bytes!("../assets/file-icons/template.svg"),
-        ),
-        "python" => (
-            "brand-python.svg",
-            include_bytes!("../assets/file-icons/brand-python.svg"),
-        ),
-        "react" => (
-            "brand-react.svg",
-            include_bytes!("../assets/file-icons/brand-react.svg"),
-        ),
-        "ruby" => (
-            "diamond.svg",
-            include_bytes!("../assets/file-icons/diamond.svg"),
-        ),
-        "rust" => (
-            "brand-rust.svg",
-            include_bytes!("../assets/file-icons/brand-rust.svg"),
-        ),
-        "sass" => (
-            "brand-sass.svg",
-            include_bytes!("../assets/file-icons/brand-sass.svg"),
-        ),
-        "scala" => (
-            "stairs.svg",
-            include_bytes!("../assets/file-icons/stairs.svg"),
-        ),
-        "shell" => (
-            "terminal-2.svg",
-            include_bytes!("../assets/file-icons/terminal-2.svg"),
-        ),
-        "stylus" => (
-            "brand-css3.svg",
-            include_bytes!("../assets/file-icons/brand-css3.svg"),
-        ),
-        "svelte" => (
-            "brand-svelte.svg",
-            include_bytes!("../assets/file-icons/brand-svelte.svg"),
-        ),
-        "svg" => (
-            "file-type-svg.svg",
-            include_bytes!("../assets/file-icons/file-type-svg.svg"),
-        ),
-        "swift" => (
-            "brand-swift.svg",
-            include_bytes!("../assets/file-icons/brand-swift.svg"),
-        ),
-        "terraform" => (
-            "brand-terraform.svg",
-            include_bytes!("../assets/file-icons/brand-terraform.svg"),
-        ),
-        "tex" => (
-            "math-function.svg",
-            include_bytes!("../assets/file-icons/math-function.svg"),
-        ),
-        "tsconfig" => (
-            "file-settings.svg",
-            include_bytes!("../assets/file-icons/file-settings.svg"),
-        ),
-        "twig" => (
-            "template.svg",
-            include_bytes!("../assets/file-icons/template.svg"),
-        ),
-        "typescript" => (
-            "brand-typescript.svg",
-            include_bytes!("../assets/file-icons/brand-typescript.svg"),
-        ),
-        "video" => (
-            "movie.svg",
-            include_bytes!("../assets/file-icons/movie.svg"),
-        ),
-        "vue" => (
-            "brand-vue.svg",
-            include_bytes!("../assets/file-icons/brand-vue.svg"),
-        ),
-        "wasm" => (
-            "binary.svg",
-            include_bytes!("../assets/file-icons/binary.svg"),
-        ),
-        "webpack" => ("box.svg", include_bytes!("../assets/file-icons/box.svg")),
-        "windows" => (
-            "brand-windows.svg",
-            include_bytes!("../assets/file-icons/brand-windows.svg"),
-        ),
-        "word" => (
-            "file-type-doc.svg",
-            include_bytes!("../assets/file-icons/file-type-doc.svg"),
-        ),
-        "xls" => (
-            "file-spreadsheet.svg",
-            include_bytes!("../assets/file-icons/file-spreadsheet.svg"),
-        ),
-        "xml" => (
-            "file-type-xml.svg",
-            include_bytes!("../assets/file-icons/file-type-xml.svg"),
-        ),
-        "yarn" => (
-            "brand-yarn.svg",
-            include_bytes!("../assets/file-icons/brand-yarn.svg"),
-        ),
-        "yml" => (
-            "file-settings.svg",
-            include_bytes!("../assets/file-icons/file-settings.svg"),
-        ),
-        "zig" => (
-            "letter-z.svg",
-            include_bytes!("../assets/file-icons/letter-z.svg"),
-        ),
-        "zip" => (
-            "file-zip.svg",
-            include_bytes!("../assets/file-icons/file-zip.svg"),
-        ),
-        _ => unreachable!("icon kind comes from the static association table"),
-    };
-    FileIcon {
-        name: kind,
-        asset,
-        color: if kind == "python" { CYAN } else { color },
-        svg,
+    // Name and extension overrides in the icon theme precede its language IDs.
+    let selected = theme
+        .file_names
+        .get(name)
+        .or_else(|| extensions(&theme.extensions))
+        .or_else(|| theme.language_names.get(name))
+        .or_else(|| {
+            theme
+                .language_patterns
+                .iter()
+                .find(|(pattern, _)| {
+                    if pattern.contains('/') {
+                        path_matches(pattern, &path)
+                    } else {
+                        name_matches(pattern, name)
+                    }
+                })
+                .map(|(_, icon)| icon)
+        })
+        .or_else(|| extensions(&theme.language_extensions));
+    if selected.is_none() && binary {
+        return BINARY;
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn svg_cache_is_bounded_and_reuses_coverage_across_tints() {
-        let ctx = egui::Context::default();
-        let icon = icon("sample.py", false);
-        for pixels in 8..30 {
-            assert!(icon.texture(&ctx, pixels).is_some());
-        }
-        let cache = ctx.data_mut(|d| d.get_temp::<Arc<Mutex<Raster>>>(icon.cache_id()).unwrap());
-        assert_eq!(cache.lock().unwrap().sizes.len(), CACHE_SIZES);
-        let jsx = super::icon("a.jsx", false);
-        let tsx = super::icon("a.tsx", false);
-        assert_ne!(jsx.color, tsx.color);
-        let coverage = jsx.texture(&ctx, 24);
-        assert!(coverage.is_some());
-        assert_eq!(coverage, tsx.texture(&ctx, 24));
-    }
+    let (name, &(glyph, color)) = theme
+        .definitions
+        .get_key_value(selected.unwrap_or(&theme.default))
+        .expect("Seti association");
+    FileIcon { name, color, glyph }
 }

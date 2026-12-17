@@ -20,30 +20,7 @@ pub(super) fn discover(
     syntax: &syntax::Presentation,
 ) -> Option<Vec<Fold>> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    if !matches!(
-        ext.as_str(),
-        "json"
-            | "jsonc"
-            | "js"
-            | "jsx"
-            | "mjs"
-            | "cjs"
-            | "ts"
-            | "tsx"
-            | "mts"
-            | "cts"
-            | "rs"
-            | "c"
-            | "h"
-            | "cc"
-            | "cpp"
-            | "hpp"
-            | "cs"
-            | "go"
-            | "java"
-            | "kt"
-            | "swift"
-    ) {
+    if !syntax::bracket_language(&ext) {
         return None;
     }
 
@@ -125,7 +102,8 @@ pub(super) fn compact(mut galley: Arc<Galley>, collapsed: &[Fold]) -> Arc<Galley
     view.mesh_bounds = Rect::NOTHING;
     view.num_indices = 0;
     view.num_vertices = 0;
-    for (line, placed) in view.rows.iter_mut().enumerate() {
+    let mut line = 0;
+    for placed in &mut view.rows {
         while folds.peek().is_some_and(|fold| fold.header < line) {
             hide_until = hide_until.max(folds.next().unwrap().close);
         }
@@ -144,6 +122,7 @@ pub(super) fn compact(mut galley: Arc<Galley>, collapsed: &[Fold]) -> Arc<Galley
             view.num_indices += placed.visuals.mesh.indices.len();
             view.num_vertices += placed.visuals.mesh.vertices.len();
         }
+        line += usize::from(placed.ends_with_newline);
     }
     view.rect.max.x = right;
     view.rect.max.y -= hidden_height;

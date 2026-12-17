@@ -67,7 +67,38 @@ pub(crate) fn layout_font_rows(
             },
         );
     }
-    finish_layout(ctx, job, has_emoji)
+    let galley = finish_layout(ctx, job, has_emoji);
+    if has_emoji && rows == 1 && galley.elided {
+        // An ellipsis may inherit a transparent emoji section. End the title
+        // on a complete grapheme and shape the ellipsis in the regular face.
+        let mut remaining = galley.end().index.0.saturating_sub(1);
+        let mut short = egui::text::LayoutJob::default();
+        for (offset, cluster) in text.grapheme_indices(true) {
+            let len = cluster.chars().count();
+            if len > remaining || cluster.contains('\n') {
+                break;
+            }
+            remaining -= len;
+            let format = galley.job.format_at_byte(egui::text::ByteIndex(offset));
+            short.append(cluster, 0.0, format.clone());
+        }
+        short.append(
+            "…",
+            0.0,
+            egui::TextFormat {
+                font_id,
+                color,
+                ..Default::default()
+            },
+        );
+        let mut result = finish_layout(ctx, short, true);
+        // Preserve the full source for accessibility, selection and tooltips.
+        let shaped = Arc::make_mut(&mut result);
+        shaped.elided = true;
+        shaped.job = galley.job.clone();
+        return result;
+    }
+    galley
 }
 
 /// Preserve styled source text while reserving complete grapheme slots for color emoji.
@@ -149,6 +180,15 @@ fn finish_layout(ctx: &egui::Context, job: egui::text::LayoutJob, has_emoji: boo
         // outline geometry so selection cannot bring back monochrome emoji ghosts.
         // Keep shaped glyph/cursor positions and selection backgrounds untouched.
         for placed in &mut Arc::make_mut(&mut galley).rows {
+            if !placed
+                .visuals
+                .mesh
+                .vertices
+                .iter()
+                .any(|v| v.color == Color32::TRANSPARENT)
+            {
+                continue;
+            }
             for vertex in &mut Arc::make_mut(&mut placed.row).visuals.mesh.vertices {
                 if vertex.color == Color32::TRANSPARENT {
                     vertex.pos = Pos2::ZERO;
@@ -159,6 +199,126 @@ fn finish_layout(ctx: &egui::Context, job: egui::text::LayoutJob, has_emoji: boo
     galley
 }
 
+// Center the capital height in the line box. The system code face can have a
+// large gap below its baseline, which puts letters above centered emoji.
+fn capital(ctx: &egui::Context, font: FontId) -> Arc<Galley> {
+    ctx.fonts_mut(|fonts| fonts.layout_no_wrap("H".into(), font, Color32::WHITE))
+}
+
+pub(crate) fn baseline_from_center(ctx: &egui::Context, font: FontId) -> f32 {
+    let sample = capital(ctx, font);
+    sample.rows[0].glyphs[0].pos.y - sample.mesh_bounds.center().y
+}
+
+/// Gutter labels use Painter::text with its natural top, outside the source galley.
+pub(crate) fn code_text_inset(ctx: &egui::Context) -> f32 {
+    let sample = capital(ctx, crate::appearance::code_font());
+    let inset = crate::appearance::code_line_height() * 0.5 - sample.mesh_bounds.center().y;
+    (inset * sample.pixels_per_point).round() / sample.pixels_per_point
+}
+
+pub(crate) fn layout_code(ctx: &egui::Context, mut job: egui::text::LayoutJob) -> Arc<Galley> {
+    let line_height = crate::appearance::code_line_height();
+    for section in &mut job.sections {
+        section.format.line_height = Some(line_height);
+    }
+    let mut galley = layout_job(ctx, job);
+    // The editor requests the entire galley again on caret blinks. Keep only
+    // the last multiline result, tied to egui's cached job (including font atlas).
+    struct SourceLayout(Arc<Galley>);
+    type Recent = egui::cache::FramePublisher<(), SourceLayout>;
+    let multiline = galley.rows.len() > 1;
+    if multiline
+        && let Some(hit) = ctx.memory_mut(|memory| {
+            let recent = memory.caches.cache::<Recent>();
+            let cached = &recent.get(&())?.0;
+            if !Arc::ptr_eq(&cached.job, &galley.job) {
+                return None;
+            }
+            let result = cached.clone();
+            recent.set((), SourceLayout(result.clone()));
+            Some(result)
+        })
+    {
+        return hit;
+    }
+    // Keep the 19-point rhythm at fractional display scales. Snapping each
+    // line's height independently would add half a pixel per row at 150% DPI.
+    let ppp = galley.pixels_per_point;
+    let step = line_height * ppp;
+    if multiline && (step - step.round()).abs() > 0.001 {
+        let view = Arc::make_mut(&mut galley);
+        let mut top = 0.0;
+        view.mesh_bounds = Rect::NOTHING;
+        for (i, placed) in view.rows.iter_mut().enumerate() {
+            let bottom = ((i + 1) as f32 * step).round() / ppp;
+            placed.pos.y = top;
+            if (placed.size.y - (bottom - top)).abs() > 0.001 {
+                Arc::make_mut(&mut placed.row).size.y = bottom - top;
+            }
+            view.mesh_bounds |= placed.visuals.mesh_bounds.translate(placed.pos.to_vec2());
+            top = bottom;
+        }
+        view.rect.max.y = top;
+    }
+    let offset = baseline_from_center(ctx, crate::appearance::code_font());
+    align_baselines(&mut galley, line_height * 0.5 + offset);
+    if multiline {
+        ctx.memory_mut(|memory| {
+            memory
+                .caches
+                .cache::<Recent>()
+                .set((), SourceLayout(galley.clone()))
+        });
+    }
+    galley
+}
+
+/// Move ink to the primary face's baseline without moving line boxes,
+/// selection positions or the slots used by native color emoji.
+pub(crate) fn align_baselines(galley: &mut Arc<Galley>, target: f32) {
+    let density = galley.pixels_per_point;
+    let baseline = (target * density).round() / density;
+    let needs_alignment = |row: &egui::epaint::text::Row| {
+        row.glyphs
+            .iter()
+            .any(|glyph| (baseline - glyph.pos.y).abs() > 0.01)
+    };
+    if !galley.rows.iter().any(|row| needs_alignment(row)) {
+        return;
+    }
+    let galley = Arc::make_mut(galley);
+    let mut bounds = Rect::NOTHING;
+    for placed in &mut galley.rows {
+        if needs_alignment(placed) {
+            let row = Arc::make_mut(&mut placed.row);
+            let last_vertex = row.visuals.glyph_vertex_range.end;
+            for index in 0..row.glyphs.len() {
+                let end = row
+                    .glyphs
+                    .get(index + 1)
+                    .map_or(last_vertex, |next| next.first_vertex as usize);
+                let glyph = &mut row.glyphs[index];
+                let vertices = &mut row.visuals.mesh.vertices[glyph.first_vertex as usize..end];
+                if vertices
+                    .first()
+                    .is_none_or(|vertex| vertex.color == Color32::TRANSPARENT)
+                {
+                    continue;
+                }
+                let shift = baseline - glyph.pos.y;
+                glyph.pos.y = baseline;
+                for vertex in vertices {
+                    vertex.pos.y += shift;
+                }
+            }
+            row.visuals.mesh_bounds = row.visuals.mesh.calc_bounds();
+        }
+        bounds = bounds.union(placed.visuals.mesh_bounds.translate(placed.pos.to_vec2()));
+    }
+    galley.mesh_bounds = bounds;
+}
+
 pub fn paint_emoji(
     painter: &Painter,
     origin: Pos2,
@@ -167,10 +327,18 @@ pub fn paint_emoji(
     fallback_color: Color32,
 ) {
     let font = crate::appearance::current_terminal_font(painter.ctx(), size);
+    let end = if galley.elided {
+        galley.end().index.0.saturating_sub(1)
+    } else {
+        usize::MAX
+    };
     let mut index = 0;
     for cluster in galley.job.text.graphemes(true) {
         let start = index;
         index += cluster.chars().count();
+        if index > end {
+            break;
+        }
         if !is_emoji(cluster) {
             continue;
         }
@@ -241,6 +409,16 @@ pub fn label_with_width(
     width: f32,
 ) -> egui::Response {
     label_with_font(ui, text, FontId::proportional(size), color, width)
+}
+
+/// Preserve native text selection and path menus in the single-document header.
+pub(crate) fn document_path(ui: &mut Ui, path: &str, font: FontId) -> egui::Response {
+    let size = font.size;
+    let color = ui.visuals().strong_text_color();
+    let galley = layout_font_rows(ui.ctx(), path, font, color, ui.available_width(), 1);
+    let response = ui.add(egui::Label::new(galley.clone()).selectable(true).truncate());
+    paint_emoji(ui.painter(), response.rect.min, &galley, size, color);
+    response
 }
 
 pub fn label_with_font(

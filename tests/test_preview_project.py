@@ -36,7 +36,11 @@ class PreviewProjectTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             project = root / "project"
+            preview.create_text(project, preview.scenario_catalog())
             preview.create_git_cases(root, project, git)
+            diff = preview.run([git, "diff", "--", "src/example.ts"], cwd=project).stdout
+            self.assertIn('const text = "项目名称";', diff)
+            self.assertIn('const text = "编辑器样例";', diff)
             parents = preview.run(
                 [git, "log", "--topo-order", "--format=%P", "HEAD"], cwd=project,
             ).stdout.splitlines()

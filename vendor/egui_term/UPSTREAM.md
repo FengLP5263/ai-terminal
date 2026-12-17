@@ -137,3 +137,5 @@ Unreleased: optional host observer receives the pre-paste viewport when an image
 The opt-in paste observer now distinguishes a native bitmap from the exact raw CF_HDROP paths. Paths are still quoted and written unchanged; the vendor never opens file contents.
 
 The Windows rasterizer uses DirectWrite ink bounds to fit overflowing non-ASCII glyphs proportionally on a cache miss. Circled numbers scale around their natural vertical center. An isolated one-column circle may extend up to half a column into each adjoining plain, unselected space with the same background and no cursor. Consecutive circles share the same one-column sizing. Columns, cursor placement, selection and copying use the PTY grid, and glyphs retain the ANSI foreground color.
+
+Terminal painting and grid resizing share the padded row background check. A solid background across the current row is painted up to the scrollbar, including when a TUI leaves the final cell empty to avoid autowrap. This paint preserves the actual grid, cursor coordinates and copied text.

@@ -155,6 +155,32 @@ impl Default for Cell {
 }
 
 impl Cell {
+    /// Width of a uniformly colored row ending in padding.
+    ///
+    /// TUIs can leave the final cell empty to avoid triggering autowrap.
+    pub fn padded_row_width<'a>(
+        mut cells: impl DoubleEndedIterator<Item = &'a Self> + ExactSizeIterator,
+    ) -> Option<usize> {
+        let mut width = cells.len();
+        if width < 4 {
+            return None;
+        }
+        let mut tail = cells.next_back()?;
+        if *tail == Self::default() {
+            tail = cells.next_back()?;
+            width -= 1;
+        }
+        let bg = tail.bg;
+        let decorations = Flags::INVERSE | Flags::WRAPLINE | Flags::ALL_UNDERLINES | Flags::STRIKEOUT;
+        (bg != Color::Named(NamedColor::Background)
+            && tail.c == ' '
+            && tail.extra.is_none()
+            && cells
+                .chain(std::iter::once(tail))
+                .all(|cell| cell.bg == bg && !cell.flags.intersects(decorations)))
+        .then_some(width)
+    }
+
     /// Zerowidth characters stored in this cell.
     #[inline]
     pub fn zerowidth(&self) -> Option<&[char]> {
