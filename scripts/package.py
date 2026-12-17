@@ -141,7 +141,7 @@ def verify_archive(path):
         if any(name not in expected for name in manifest.get('fonts',{}).get('licenses',[])):raise ValueError('declared font license missing')
         if 'math_fonts' in manifest and not {'KaTeX-FONT-SOURCE.json','KaTeX-FONT-LICENSE.txt','KaTeX-FONT-NOTICE.txt','RaTeX-LICENSE.txt'}.issubset(expected):raise ValueError('math font license/provenance incomplete')
         if 'syntaxes' in manifest and not {'Syntax-LICENSES.json','SYNTAX-SOURCE.json'}.issubset(expected):raise ValueError('syntax license/provenance incomplete')
-        if manifest.get('syntaxes', {}).get('editor_theme') and not EDITOR_THEME_NOTICES <= expected.keys():
+        if manifest.get('syntaxes', {}).get('editor_theme') and not EDITOR_THEME_NOTICES.issubset(expected):
             raise ValueError('editor theme license/provenance incomplete')
         if 'file_icons' in manifest:
             icons = manifest['file_icons']
