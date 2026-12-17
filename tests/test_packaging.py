@@ -14,9 +14,12 @@ spec=importlib.util.spec_from_file_location('local_package',Path(__file__).resol
 packaging=importlib.util.module_from_spec(spec);spec.loader.exec_module(packaging)
 
 class ArchiveVerification(unittest.TestCase):
-    def fixture(self,path,tamper=False,unsafe=False):
+    def fixture(self,path,tamper=False,unsafe=False,*,extra_files=(),syntaxes=None):
         files={name:b'fixture bytes' for name in ['ai-terminal.exe','ai-terminal-hook.exe','LICENSE.txt','Hack-LICENSE.txt','egui-term-LICENSE.txt']}
+        files.update({name:b'fixture bytes' for name in extra_files})
         manifest={'version':'test','files':{name:{'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()} for name,data in files.items()}}
+        if syntaxes is not None:
+            manifest['syntaxes']=syntaxes
         with zipfile.ZipFile(path,'w') as archive:
             for name,data in files.items():archive.writestr(name,b'changed bytes' if tamper and name=='ai-terminal.exe' else data)
             archive.writestr('manifest.json',json.dumps(manifest))
@@ -227,6 +230,24 @@ class ArchiveVerification(unittest.TestCase):
             (root/'assets/syntaxes/Qoder-dark.json').write_bytes(b'tampered')
             with self.assertRaisesRegex(ValueError,'syntax license identity mismatch'):
                 packaging.syntax_sources(root)
+
+    def test_archive_requires_both_notices_only_when_editor_theme_is_declared(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / 'theme.zip'
+            syntax = {'bundle': 'two-face'}
+            grammar = {'Syntax-LICENSES.json', 'SYNTAX-SOURCE.json'}
+            self.fixture(archive, extra_files=grammar, syntaxes=syntax)
+            self.assertTrue(packaging.verify_archive(archive)['ok'])
+
+            syntax['editor_theme'] = 'Qoder Dark'
+            notices = {'Qoder-Editor-MIT-LICENSE.txt', 'Qoder-Editor-Theme-Extension.json'}
+            self.fixture(archive, extra_files=grammar | notices, syntaxes=syntax)
+            self.assertTrue(packaging.verify_archive(archive)['ok'])
+            for missing in notices:
+                with self.subTest(missing=missing):
+                    self.fixture(archive, extra_files=grammar | (notices - {missing}), syntaxes=syntax)
+                    with self.assertRaisesRegex(ValueError, 'editor theme license/provenance incomplete'):
+                        packaging.verify_archive(archive)
 
     def test_native_oniguruma_license_is_copied_with_the_rust_wrapper_license(self):
         with tempfile.TemporaryDirectory() as directory:
