@@ -89,6 +89,8 @@ Unreleased: optional host observer receives the pre-paste viewport when an image
 
 The opt-in paste observer now distinguishes a native bitmap from the exact raw CF_HDROP paths. Paths are still quoted and written unchanged; the vendor never opens file contents.
 
-The Windows rasterizer uses DirectWrite ink bounds to fit overflowing non-ASCII glyphs proportionally on a cache miss. Circled numbers scale around their natural vertical center. An isolated one-column circle may extend up to half a column into each adjoining plain, unselected space with the same background and no cursor. Consecutive circles share the same one-column sizing. Columns, cursor placement, selection and copying use the PTY grid, and glyphs retain the ANSI foreground color.
+On a cache miss, the Windows rasterizer uses DirectWrite ink bounds to fit italic and bold italic CJK glyphs within their terminal cells. It shifts the glyph horizontally and reduces only its width if necessary, preserving height and baseline. Other overflowing non-ASCII glyphs still scale proportionally. Circled numbers scale around their natural vertical center. An isolated one-column circle may extend up to half a column into each adjoining plain, unselected space with the same background and no cursor. Consecutive circles share the same one-column sizing. Columns, cursor placement, selection and copying use the PTY grid, and glyphs retain the ANSI foreground color.
 
 Terminal painting and grid resizing share the padded row background check. A solid background across the current row is painted up to the scrollbar, including when a TUI leaves the final cell empty to avoid autowrap. This paint preserves the actual grid, cursor coordinates and copied text.
+
+The terminal history thumb keeps its normal gray on hover and drag, with a one-point corner radius. The three-point width and twelve-point input area are unchanged.

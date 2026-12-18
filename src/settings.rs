@@ -1,6 +1,6 @@
 //! Immediate, auto-saved preferences in a scoped native workbench form.
 use crate::{
-    appearance, dialogs,
+    appearance, chrome, dialogs,
     font_choice::FontChoice,
     i18n::{self, Language},
     model::UiSettings,
@@ -78,50 +78,48 @@ pub fn show_with_diagnostics(
                 ui,
                 locale.text("界面语言", "Interface language"),
                 |ui, width| {
-                    egui::ComboBox::from_id_salt("language-preference")
+                    let combo = egui::ComboBox::from_id_salt("language-preference")
                         .width(width)
-                        .selected_text(preferences.language.label(locale))
-                        .show_ui(ui, |ui| {
-                            for language in [Language::System, Language::ZhCn, Language::En] {
-                                ui.selectable_value(
-                                    &mut preferences.language,
-                                    language,
-                                    language.label(locale),
-                                );
-                            }
-                        })
-                        .response
+                        .selected_text(preferences.language.label(locale));
+                    chrome::scrollable_combo(ui, combo, |ui| {
+                        for language in [Language::System, Language::ZhCn, Language::En] {
+                            ui.selectable_value(
+                                &mut preferences.language,
+                                language,
+                                language.label(locale),
+                            );
+                        }
+                    })
                 },
             );
             row(
                 ui,
                 locale.text("终端字体", "Terminal font"),
                 |ui, width| {
-                    egui::ComboBox::from_id_salt("terminal-font-preference")
+                    let combo = egui::ComboBox::from_id_salt("terminal-font-preference")
                         .width(width)
-                        .selected_text(preferences.terminal_font.family())
-                        .show_ui(ui, |ui| {
-                            for choice in FontChoice::ALL {
-                                let available = appearance::font_available(choice);
-                                ui.add_enabled_ui(available, |ui| {
-                                    let label = if available {
-                                        choice.family().to_owned()
-                                    } else {
-                                        format!(
-                                            "{} {}",
-                                            choice.family(),
-                                            locale.text("（未安装）", "(Not installed)")
-                                        )
-                                    };
-                                    ui.selectable_value(
-                                        &mut preferences.terminal_font,
-                                        choice,
-                                        label,
-                                    );
-                                });
-                            }
-                        })
-                        .response
+                        .selected_text(preferences.terminal_font.family());
+                    chrome::scrollable_combo(ui, combo, |ui| {
+                        for choice in FontChoice::ALL {
+                            let available = appearance::font_available(choice);
+                            ui.add_enabled_ui(available, |ui| {
+                                let label = if available {
+                                    choice.family().to_owned()
+                                } else {
+                                    format!(
+                                        "{} {}",
+                                        choice.family(),
+                                        locale.text("（未安装）", "(Not installed)")
+                                    )
+                                };
+                                ui.selectable_value(
+                                    &mut preferences.terminal_font,
+                                    choice,
+                                    label,
+                                );
+                            });
+                        }
+                    })
                 },
             );
             if !appearance::font_available(preferences.terminal_font) {

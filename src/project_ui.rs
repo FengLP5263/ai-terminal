@@ -19,6 +19,7 @@ mod tabs;
 pub use edit::ExitSaveStatus;
 pub use tabs::{DocumentTabs, SessionTab};
 
+const PANEL_SNAP_DISTANCE: f32 = 24.0;
 const SEARCH_BUTTON_ID: &str = "project-file-search-toggle";
 const SEARCH_INPUT_ID: &str = "project-file-search";
 const FOLD_GUTTER: f32 = 14.0;
@@ -393,7 +394,7 @@ impl FileView {
             scroll =
                 scroll.vertical_scroll_offset(row as f32 * (height + ui.spacing().item_spacing.y));
         }
-        scroll.show_rows(ui, height, self.tree.rows.len(), |ui, range| {
+        chrome::scroll_rows(ui, scroll, height, self.tree.rows.len(), |ui, range| {
             for index in range {
                 match &self.tree.rows[index] {
                     Row::Note(path, depth, note) => {
@@ -670,7 +671,8 @@ fn search_results(
     if reset_scroll {
         scroll = scroll.vertical_scroll_offset(0.0);
     }
-    scroll.show_rows(ui, row_height, results.entries.len(), |ui, range| {
+    let count = results.entries.len();
+    chrome::scroll_rows(ui, scroll, row_height, count, |ui, range| {
         for entry in &results.entries[range] {
             let path = &entry.path;
             let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row_height));
@@ -771,31 +773,84 @@ pub fn panel(
         return PanelActions::default();
     }
     let mut result = PanelActions::default();
-    let maximum = (ui.available_width() * 0.55).max(80.0);
-    let mut expanded = true;
-    let right = ui.available_rect_before_wrap().right();
-    let id = egui::Id::new("repository-inspector");
-    let previous = egui::containers::panel::PanelState::load(ui.ctx(), id);
-    egui::Panel::right(id)
-        .resizable(true)
-        .default_size(340.0)
-        .min_size(240.0_f32.min(maximum))
-        .max_size(maximum)
+    let bounds = ui.available_rect_before_wrap();
+    let grip = egui::Id::new("project-panel-divider");
+    let primary = egui::PointerButton::Primary;
+    // Keep the last committed width separate from the live layout, including
+    // while the pointer is beyond the window and the panel occupies no space.
+    let maximum = bounds.width() - (bounds.width() * 0.45).min(180.0);
+    let mut width = ui
+        .data_mut(|data| data.get_persisted::<f32>(grip))
+        .unwrap_or_else(|| 340.0_f32.min(bounds.width() * 0.55))
+        .min(maximum);
+    if let Some(drag) = ui.read_response(grip)
+        && (drag.dragged_by(primary) || drag.drag_stopped_by(primary))
+        && let Some(pointer) = drag.interact_pointer_pos()
+    {
+        let distance = bounds.right() - pointer.x;
+        if distance <= PANEL_SNAP_DISTANCE {
+            if drag.drag_stopped_by(primary) {
+                *git_open = false;
+                *files_open = false;
+                view.hide_search(ui.ctx(), client);
+            } else {
+                // Retain capture without drawing a panel or changing session preferences.
+                panel_divider(ui, bounds.right(), grip, false);
+            }
+            return result;
+        }
+        width = distance.min(maximum);
+        if drag.drag_stopped_by(primary) {
+            ui.data_mut(|data| data.insert_persisted(grip, width));
+        }
+    }
+    let panel = egui::Panel::right("repository-inspector")
+        .resizable(false)
+        .show_separator_line(false)
+        .exact_size(width)
         .frame(
             egui::Frame::new()
                 .fill(Color32::from_gray(22))
-                .inner_margin(12),
+                .inner_margin(egui::Margin::symmetric(
+                    if width < 110.0 { 4 } else { 12 },
+                    12,
+                )),
         )
-        .show_collapsible(ui, &mut expanded, |ui| {
+        .show(ui, |panel| {
+            // A long filename or a Git toolbar may be wider than the visible
+            // slice. Keep their minimum widths out of the panel's measurement.
+            let mut contents = panel.new_child(egui::UiBuilder::new().max_rect(panel.max_rect()));
+            let ui = &mut contents;
             ui.style_mut().override_font_id = Some(font(ui));
             let locale = i18n::locale(ui.ctx());
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.spacing_mut().button_padding.x = 4.0;
                 ui.horizontal(|ui| {
-                    let controls = 4.0;
+                    // Drop secondary actions one at a time before they overlap the tabs.
+                    let slots = ((ui.available_width() + 4.0) / (chrome::CONTROL + 4.0)) as usize;
+                    if slots < 3 {
+                        let size =
+                            egui::vec2(ui.available_width().min(chrome::CONTROL), chrome::CONTROL);
+                        ui.add_space((ui.available_width() - size.x).max(0.0));
+                        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        if chrome::icon_at(
+                            ui,
+                            rect,
+                            egui::Id::new("project-panel-close"),
+                            chrome::ActionIcon::Close,
+                            locale.text("收起面板", "Close panel"),
+                        )
+                        .clicked()
+                        {
+                            *git_open = false;
+                            *files_open = false;
+                        }
+                        return;
+                    }
+                    let controls = (slots - 2).min(4);
                     let available =
-                        (ui.available_width() - controls * (chrome::CONTROL + 4.0) - 8.0).max(0.0);
+                        ui.available_width() - controls as f32 * (chrome::CONTROL + 4.0) - 4.0;
                     let font = font(ui);
                     let files_label = locale.text("文件", "Files");
                     let file_width = font.size
@@ -850,13 +905,14 @@ pub fn panel(
                             *git_open = false;
                             *files_open = false;
                         }
-                        if toolbar_icon(
-                            ui,
-                            "project-panel-refresh",
-                            "\u{eb37}",
-                            locale.text("刷新", "Refresh"),
-                        )
-                        .clicked()
+                        if controls >= 2
+                            && toolbar_icon(
+                                ui,
+                                "project-panel-refresh",
+                                "\u{eb37}",
+                                locale.text("刷新", "Refresh"),
+                            )
+                            .clicked()
                         {
                             if *files_open {
                                 client.refresh();
@@ -864,7 +920,7 @@ pub fn panel(
                                 result.git.refresh = true;
                             }
                         }
-                        if *files_open {
+                        if *files_open && controls >= 3 {
                             let collapse = toolbar_icon(
                                 ui,
                                 "project-file-collapse-all",
@@ -874,8 +930,7 @@ pub fn panel(
                             if collapse.clicked() {
                                 view.collapse_all(client);
                             }
-                            // The toolbar budget above leaves one slot to the left of collapse.
-                            if client.root.is_some() && !ui.is_sizing_pass() {
+                            if controls >= 4 && client.root.is_some() && !ui.is_sizing_pass() {
                                 let search = collapse.rect.translate(egui::vec2(
                                     -chrome::CONTROL - ui.spacing().item_spacing.x,
                                     0.0,
@@ -928,28 +983,19 @@ pub fn panel(
                 result.git.file = actions.file;
             }
         });
-    // egui signals collapse as soon as the minimum is crossed. Keep the
-    // narrowest readable width until the handle is pulled near the edge.
-    let snap = (maximum * 0.5).min(72.0);
-    if !expanded
-        && ui.input(|input| {
-            input
-                .pointer
-                .interact_pos()
-                .is_some_and(|p| p.x >= right - snap)
-        })
-    {
-        // A fast drag may reach the edge and release in one frame. egui
-        // would otherwise store the minimum width on that release.
-        if let Some(previous) = previous {
-            ui.data_mut(|data| data.insert_persisted(id, previous));
-        }
-        *git_open = false;
-        *files_open = false;
-        view.hide_search(ui.ctx(), client);
-        ui.ctx().request_repaint();
-    }
+    panel_divider(ui, panel.response.rect.left(), grip, true);
     result
+}
+
+fn panel_divider(ui: &mut egui::Ui, x: f32, id: egui::Id, visible: bool) {
+    let bounds = ui.available_rect_before_wrap();
+    let hit = egui::Rect::from_x_y_ranges(x - 3.0..=x + 3.0, bounds.y_range());
+    let response = ui.interact(hit, id, egui::Sense::drag());
+    let stroke = chrome::resize_stroke(ui, &response);
+    if visible {
+        ui.painter()
+            .vline(x + stroke.width * 0.5, bounds.y_range(), stroke);
+    }
 }
 
 impl FileView {
@@ -1092,7 +1138,6 @@ impl FileView {
                 patch,
                 session,
                 readers.editors,
-                switch.as_mut(),
             )
         } else {
             None
@@ -1128,7 +1173,8 @@ impl FileView {
                     switch.as_mut(),
                 );
             let source = switch.unwrap_or(true);
-            if switch.is_some() {
+            let mut navigation_switch = switch.filter(|_| tabbed);
+            if !tabbed && switch.is_some() {
                 readers.preview.set_source(source);
             }
             if let Some(root) = &root
@@ -1145,16 +1191,16 @@ impl FileView {
                     .is_some_and(|editor| editor.unavailable().is_none());
             // Tab actions refer to the strip as drawn. Never pop an image
             // with Escape first and then apply a click to a stale tab index.
-            if close
+            let link = if close
                 || (action.is_none()
                     && !editing
                     && state.data.as_ref().is_some_and(|data| data.image.is_some())
                     && ctx.memory(|memory| memory.top_modal_layer().is_none())
                     && ui.input_mut(|input| {
                         input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                    }))
-            {
+                    })) {
                 tabs.close_current(&ctx, &mut readers, false);
+                None
             } else if editing && let Some(root) = &root {
                 if switch.is_none() && crate::project_media::markdown_path(&state.path) {
                     document_surface(ui);
@@ -1175,21 +1221,34 @@ impl FileView {
                     root,
                     &state.path,
                     tabbed || switch.is_some(),
+                    navigation_switch.as_mut(),
                     &mut picker,
                 );
-                if let Some(path) = picker.selected {
-                    tabs.open(&ctx, &mut readers, &path);
-                }
+                picker.selected
             } else {
+                document_surface(ui);
+                if let Some(data) = &state.data {
+                    crate::project_preview::View::reading_navigation(
+                        ui,
+                        data,
+                        navigation_switch.as_mut(),
+                    );
+                }
                 if !source
                     && dirty
                     && let Some(root) = &root
                 {
                     readers.editors.preview_status(ui, root, &state.path);
                 }
-                if let Some(link) = show_file(ui, readers.client, readers.preview, &state) {
-                    tabs.open(&ctx, &mut readers, &link);
-                }
+                show_file(ui, readers.client, readers.preview, &state)
+            };
+            if let Some(next) = navigation_switch
+                && next != source
+            {
+                readers.preview.set_source(next);
+            }
+            if let Some(link) = link {
+                tabs.open(&ctx, &mut readers, &link);
             }
         } else if let Some(patch) = patch {
             if tabbed {
@@ -1240,7 +1299,6 @@ fn show_file(
     let locale = i18n::locale(ui.ctx());
     let font = font(ui);
     ui.style_mut().override_font_id = Some(font.clone());
-    document_surface(ui);
     if state.loading && state.data.is_none() {
         chrome::document_notice(ui, locale.text("正在读取文件…", "Reading file…"));
     }
@@ -1292,7 +1350,7 @@ fn show_file(
     state
         .data
         .as_ref()
-        .and_then(|data| preview.show(ui, client, data, &state.path))
+        .and_then(|data| preview.show_contents(ui, client, data, &state.path))
 }
 
 fn file_header(

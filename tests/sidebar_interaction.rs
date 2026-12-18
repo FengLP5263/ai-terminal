@@ -363,6 +363,11 @@ fn sidebar_scrollbar_stays_thin_and_clear_of_rows_during_hover_wheel_and_drag() 
                     && shape.rect.height() > 24.0
                     && shape.fill != egui::Color32::TRANSPARENT =>
             {
+                assert_eq!(shape.corner_radius, egui::CornerRadius::same(1));
+                assert_eq!(
+                    shape.fill,
+                    egui::Color32::from_gray(180).gamma_multiply(0.55)
+                );
                 Some(shape.rect)
             }
             egui::Shape::Vec(shapes) => shapes
@@ -452,6 +457,7 @@ fn sidebar_scrollbar_stays_thin_and_clear_of_rows_during_hover_wheel_and_drag() 
                 vec![Event::PointerMoved(thumb.center() + egui::vec2(0.0, 70.0))],
                 collapsed,
             );
+            assert!(bar(&h, width).width() <= 3.01);
             let action = h.frame(
                 Harness::pointer(thumb.center() + egui::vec2(0.0, 70.0), false),
                 collapsed,

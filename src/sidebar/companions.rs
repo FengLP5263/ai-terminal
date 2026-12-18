@@ -504,10 +504,14 @@ pub(super) fn picker(
         }
     });
     if !library.is_empty() {
-        egui::ScrollArea::vertical()
-            .id_salt(("avatar-library", entry.id))
-            .max_height(120.0)
-            .show_rows(ui, 48.0, library.len().div_ceil(3), |ui, rows| {
+        chrome::scroll_rows(
+            ui,
+            egui::ScrollArea::vertical()
+                .id_salt(("avatar-library", entry.id))
+                .max_height(120.0),
+            48.0,
+            library.len().div_ceil(3),
+            |ui, rows| {
                 for row in rows {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -572,7 +576,8 @@ pub(super) fn picker(
                         }
                     });
                 }
-            });
+            },
+        );
     }
     if ui
         .button(locale.text("上传自定义头像…", "Upload custom avatar…"))

@@ -179,10 +179,12 @@ fn body(
             rect.max - Vec2::new(6.0, 6.0) * ratio,
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt(("group-members", &group.id))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
+            chrome::scroll(
+                ui,
+                egui::ScrollArea::vertical()
+                    .id_salt(("group-members", &group.id))
+                    .auto_shrink([false, false]),
+                |ui| {
                     for (index, item) in group.items.iter().enumerate() {
                         let (row, response) = ui.allocate_exact_size(
                             Vec2::new(content.width(), 48.0 * ratio),
@@ -271,7 +273,8 @@ fn body(
                             }
                         }
                     }
-                });
+                },
+            );
         });
     });
     selected

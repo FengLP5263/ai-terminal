@@ -202,11 +202,15 @@ impl Pane<'_> {
         let id = ui.make_persistent_id(("split-diff-selection", self.side));
         ui.spacing_mut().item_spacing.y = 0.0;
         let code_left = ui.available_rect_before_wrap().left() + gutter;
-        ScrollArea::both()
-            .id_salt(("split-diff", self.side))
-            .vertical_scroll_offset(scroll_y)
-            .auto_shrink([false, false])
-            .show_rows(ui, row_height, self.split.len(), |ui, visible| {
+        chrome::scroll_rows(
+            ui,
+            ScrollArea::both()
+                .id_salt(("split-diff", self.side))
+                .vertical_scroll_offset(scroll_y)
+                .auto_shrink([false, false]),
+            row_height,
+            self.split.len(),
+            |ui, visible| {
                 let first = ui.max_rect().min;
                 let origin = first + vec2(gutter, 0.0);
                 let focus = if !self.occupied.is_empty() && !visible.is_empty() {
@@ -307,10 +311,11 @@ impl Pane<'_> {
                     super::paint_code(ui, self.patch, index, self.font, origin, selected, emphasis);
                     ui.set_clip_rect(clip);
                 }
-            })
-            .state
-            .offset
-            .y
+            },
+        )
+        .state
+        .offset
+        .y
     }
 }
 

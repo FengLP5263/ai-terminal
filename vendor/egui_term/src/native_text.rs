@@ -267,7 +267,7 @@ impl Engine {
     ) -> windows::core::Result<(IDWriteTextLayout, f32, f32)> {
         let format = self.format(pixels, style)?;
         unsafe {
-            let cjk=text.chars().any(|c|matches!(c as u32,0x2e80..=0x9fff|0xf900..=0xfaff|0xff00..=0xffef|0x20000..=0x3134f));
+            let cjk = text.chars().any(is_cjk);
             let text: Vec<u16> = text.encode_utf16().collect();
             let layout = self
                 .factory
@@ -328,7 +328,7 @@ impl Engine {
                 right: key.width as f32,
                 bottom: key.height as f32,
             };
-            let (scale, left, top) = if key.style & 4 != 0 {
+            let (scale_x, scale_y, left, top) = if key.style & 4 != 0 {
                 // DirectWrite reports signed ink overhangs relative to the layout box.
                 // Fit the painted cluster within the columns allocated by the terminal.
                 let ink = layout.GetOverhangMetrics()?;
@@ -339,7 +339,7 @@ impl Engine {
                     .min(1.0);
                 let left = (key.width as f32 - ink_width * scale) * 0.5 + ink.left * scale;
                 let top = (key.height as f32 - ink_height * scale) * 0.5 + ink.top * scale;
-                (scale, left, top)
+                (scale, scale, left, top)
             } else {
                 let width = f32::from(key.width);
                 let mut left = if key.text.chars().any(|c| c as u32 >= 0x2E80) {
@@ -347,7 +347,8 @@ impl Engine {
                 } else {
                     0.0
                 };
-                let mut scale = 1.0;
+                let mut scale_x = 1.0;
+                let mut scale_y = 1.0;
                 let mut top = f32::from(key.baseline) - baseline;
                 if !key.text.is_ascii() {
                     // A fallback font can paint beyond the PTY's assigned columns.
@@ -361,22 +362,31 @@ impl Engine {
                         let ink_bottom = layout.GetMaxHeight() + ink.bottom;
                         let height = f32::from(key.height);
                         let ink_height = (ink_bottom - ink_top).max(1.0);
-                        scale = ((width - 1.0).max(1.0) / ink_width)
+                        scale_x = ((width - 1.0).max(1.0) / ink_width)
                             .min((height - 1.0).max(1.0) / ink_height)
                             .min(1.0);
-                        left = (width - ink_width * scale) * 0.5 - start * scale;
+                        scale_y = scale_x;
+                        left = (width - ink_width * scale_x) * 0.5 - start * scale_x;
                         // Keep the fitted circle centered on its natural text position.
                         let center = top + (ink_top + ink_bottom) * 0.5;
-                        let fitted_height = ink_height * scale;
+                        let fitted_height = ink_height * scale_y;
                         top = (center - fitted_height * 0.5).clamp(0.0, height - fitted_height)
-                            - ink_top * scale;
+                            - ink_top * scale_y;
+                    } else if key.style & 2 != 0 && key.text.chars().any(is_cjk) {
+                        // DirectWrite's italic overhang varies by glyph. Shift into the
+                        // cell first, fitting only X if necessary to keep a common baseline.
+                        scale_x = ((width - 1.0).max(1.0) / ink_width).min(1.0);
+                        let min_left = 0.5 - start * scale_x;
+                        let max_left = width - 0.5 - end * scale_x;
+                        left = left.clamp(min_left, max_left.max(min_left));
                     } else if start + left < -0.5 || end + left > width + 0.5 {
-                        scale = ((width - 2.0).max(1.0) / ink_width).min(1.0);
-                        left = (width - ink_width * scale) * 0.5 - start * scale;
-                        top = f32::from(key.baseline) - baseline * scale;
+                        scale_x = ((width - 2.0).max(1.0) / ink_width).min(1.0);
+                        left = (width - ink_width * scale_x) * 0.5 - start * scale_x;
+                        scale_y = scale_x;
+                        top = f32::from(key.baseline) - baseline * scale_y;
                     }
                 }
-                (scale, left, top)
+                (scale_x, scale_y, left, top)
             };
             self.target.BeginDraw();
             self.target
@@ -384,10 +394,10 @@ impl Engine {
             self.target.Clear(Some(&color([0; 4])));
             self.brush.SetColor(&color([255; 4]));
             self.target.SetTransform(&windows_numerics::Matrix3x2 {
-                M11: scale,
+                M11: scale_x,
                 M12: 0.0,
                 M21: 0.0,
-                M22: scale,
+                M22: scale_y,
                 M31: left,
                 M32: top,
             });
@@ -571,6 +581,10 @@ pub fn emoji_shape(
     )
 }
 
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x3134f)
+}
+
 pub(crate) fn is_circled_number(c: char) -> bool {
     matches!(
         c as u32,
@@ -649,6 +663,46 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn italic_chinese_keeps_the_upright_height_and_baseline() {
+        let mut engine = Engine::new(&native()).unwrap();
+        for (pixels, width) in [(19, 22), (21, 26), (24, 28), (42, 50)] {
+            let (cell, baseline) = engine.measure(pixels).unwrap();
+            for style in [1, 0] {
+                for ch in "我对项目的理解第一轮已完成的优化验证结果".chars() {
+                    let mut key = Key {
+                        text: ch.to_string(),
+                        pixels,
+                        style,
+                        width,
+                        height: cell.height as u16,
+                        baseline: baseline as u16,
+                    };
+                    let bounds = |bitmap: &[u8]| {
+                        let mut rows = bitmap
+                            .chunks_exact(usize::from(width) * 4)
+                            .map(|row| row.as_chunks::<4>().0.iter().any(|p| p[3] > 48));
+                        let top = rows.clone().position(|ink| ink).unwrap();
+                        let bottom = rows.rposition(|ink| ink).unwrap();
+                        (top, bottom)
+                    };
+                    let upright_pixels = engine.raster(&key).unwrap();
+                    key.style |= 2;
+                    let italic_pixels = engine.raster(&key).unwrap();
+                    if ch == '目' {
+                        assert_ne!(upright_pixels, italic_pixels, "italic style was lost");
+                    }
+                    let upright = bounds(&upright_pixels);
+                    let italic = bounds(&italic_pixels);
+                    assert!(
+                        upright.0.abs_diff(italic.0) <= 1 && upright.1.abs_diff(italic.1) <= 1,
+                        "{ch} at {pixels}px, style {style}: upright {upright:?}, italic {italic:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn circled_numbers_use_the_available_width_without_stretching() {
         let mut engine = Engine::new(&native()).unwrap();

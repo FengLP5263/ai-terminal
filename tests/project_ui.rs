@@ -2,6 +2,7 @@ use ai_terminal::{
     appearance,
     git_ui::GitView,
     i18n::{self, Language},
+    model::{Agent, SessionAvatar},
     project_files::FileClient,
     project_ui::{self, ExitSaveStatus, FileView},
 };
@@ -58,6 +59,7 @@ struct Fixture {
     files_open: bool,
     git_open: bool,
     session: Option<&'static str>,
+    session_icon: (Agent, SessionAvatar),
     icons: ai_terminal::sidebar::Icons,
     document_right: f32,
     exit_review: Option<ExitSaveStatus>,
@@ -85,6 +87,7 @@ impl Fixture {
             files_open: true,
             git_open: false,
             session: None,
+            session_icon: (Agent::Cmd, SessionAvatar::Sunny),
             icons,
             document_right: 0.0,
             exit_review: None,
@@ -119,8 +122,8 @@ impl Fixture {
                     self.session.map(|name| project_ui::SessionTab {
                         id: "fixture",
                         name,
-                        agent: ai_terminal::model::Agent::Cmd,
-                        avatar: ai_terminal::model::SessionAvatar::Sunny,
+                        agent: self.session_icon.0,
+                        avatar: self.session_icon.1,
                         icons: &self.icons,
                     }),
                 ) {
@@ -566,7 +569,10 @@ fn source_editor_highlights_only_the_focused_caret_line_and_keeps_syntax_colors(
 fn folded_source_keeps_nested_state_line_numbers_and_full_copy_and_save() {
     let mut f = Fixture::new();
     let path = Path::new("config.json");
+    // More than 256 escaped spans on one line must not drop the outer folds.
     let source = "{\n  \"options\": {\n    \"values\": [\n      \"[示例 ❤️]\",\n      \"}\"\n    ]\n  },\n  \"enabled\": true\n}\n";
+    let source = source.replace("示例", &r#"示例(\"}]\")"#.repeat(150));
+    let source = source.as_str();
     let full = f.root.path().join(path);
     std::fs::write(&full, source).unwrap();
     f.view.open_document(&f.ctx, &mut f.client, None, path);
@@ -613,7 +619,10 @@ fn folded_source_keeps_nested_state_line_numbers_and_full_copy_and_save() {
     assert!(text_rect(&output, "3").is_some());
     assert!(text_rect(&output, "4").is_none(), "nested fold survived");
     let last = text_rect(&output, "8").unwrap().center();
-    f.click(egui::pos2(editor.rect.right() - 30.0, last.y), 1200.0);
+    f.click(
+        egui::pos2(editor.interact_rect.right() - 30.0, last.y),
+        1200.0,
+    );
     f.frame(vec![Event::Text(" ".into())], 1200.0);
     let output = f.frame(vec![], 1200.0);
     assert!(
@@ -647,6 +656,75 @@ fn folded_source_keeps_nested_state_line_numbers_and_full_copy_and_save() {
     f.click(button.rect.center(), 1200.0);
     let output = f.frame(vec![], 1200.0);
     assert!(text_rect(&output, "4").is_some());
+}
+
+#[test]
+fn document_scrollbar_expands_on_hover_and_keeps_its_gray_and_small_corners() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let path = Path::new("README.md");
+    std::fs::write(f.root.path().join(path), "Example text\n\n".repeat(80)).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    let width = 1000.0;
+    f.frame(vec![], width);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let thumb = |out: egui::FullOutput| {
+        out.shapes
+            .into_iter()
+            .find_map(|entry| match entry.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.right() >= width - 1.0
+                        && r.rect.width() <= 12.0
+                        && (45.0..550.0).contains(&r.rect.height()) =>
+                {
+                    Some(r)
+                }
+                _ => None,
+            })
+            .expect("document scrollbar")
+    };
+    for source in [true, false] {
+        f.view.preview_mut().set_source(source);
+        if source {
+            f.editor(path, width);
+        }
+        let settle = |f: &mut Fixture, pos| {
+            f.frame(vec![Event::PointerMoved(pos)], width);
+            for _ in 0..16 {
+                f.frame(vec![], width);
+            }
+            thumb(f.frame(vec![], width))
+        };
+        let body = egui::pos2(220.0, 200.0);
+        let normal = settle(&mut f, body);
+        assert_eq!(normal.rect.width(), 2.0, "idle width, source={source}");
+        // The grab zone extends inward beyond the thin thumb.
+        let pos = egui::pos2(normal.rect.right() - 5.0, normal.rect.center().y);
+        let hovered = settle(&mut f, pos);
+        assert!(hovered.rect.contains(pos));
+        let held = thumb(f.frame(vec![button(pos, true)], width));
+        let down = pos + egui::vec2(0.0, 48.0);
+        let dragged = thumb(f.frame(vec![Event::PointerMoved(down)], width));
+        f.frame(vec![button(down, false)], width);
+        assert!(dragged.rect.top() > normal.rect.top() + 40.0);
+        assert!(normal.fill.a() > 0 && normal.fill.a() < 200);
+        let restored = settle(&mut f, body);
+        assert_eq!(restored.rect.width(), normal.rect.width());
+        assert_eq!(dragged.rect.width(), hovered.rect.width());
+        for bar in [&normal, &hovered, &held, &dragged, &restored] {
+            assert_eq!(bar.rect.right(), normal.rect.right());
+            assert_eq!(bar.fill, normal.fill);
+            assert_eq!(bar.corner_radius, egui::CornerRadius::same(1));
+        }
+    }
 }
 
 #[test]
@@ -1456,6 +1534,72 @@ fn markdown_renders_code_switches_to_source_and_routes_only_safe_local_links() {
         std::fs::read_to_string(f.root.path().join("README.md")).unwrap(),
         source
     );
+}
+
+#[test]
+fn tabbed_markdown_switch_stays_in_the_navigation_row_when_editing_or_reading() {
+    let mut f = Fixture::new();
+    f.session = Some("Agent");
+    f.files_open = false;
+    let path = Path::new("src/guide.md");
+    let source = "# A long heading that must leave room for the action\n\nBody\n";
+    std::fs::write(f.root.path().join(path), source).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| !s.loading)
+    });
+    let id = egui::Id::new("document-preview-toggle");
+    for width in [1000.0, 285.0] {
+        f.frame(vec![], width);
+        let output = f.frame(vec![], width);
+        let action = f.ctx.read_response(id).unwrap().rect;
+        let tab = f
+            .ctx
+            .read_response(egui::Id::new("project-session-tab"))
+            .unwrap()
+            .rect;
+        assert!(action.top() >= tab.bottom());
+        assert_eq!(action.size(), egui::Vec2::splat(24.0));
+        assert!((f.document_right - action.right() - 8.0).abs() < 1.0);
+        let encoding = text_rect(&output, &format!("UTF-8 · {} B", source.len())).unwrap();
+        assert!((action.center().y - encoding.center().y).abs() <= 2.0);
+        f.click(action.center(), width);
+        f.editor(path, width);
+        let output = f.frame(vec![], width);
+        assert_eq!(f.ctx.read_response(id).unwrap().rect, action);
+        let chevron = text_rect(&output, "\u{eab6}").unwrap();
+        assert!((chevron.center().y - action.center().y).abs() <= 2.0);
+        assert!(chevron.right() < action.left());
+        assert!(text_rect(&output, "\u{eb28}").is_some());
+        f.click(action.center(), width);
+        f.frame(vec![], width);
+        assert!(!f.view.preview_mut().controls().0);
+    }
+}
+
+#[test]
+fn tabbed_svg_keeps_the_toggle_above_zoom_controls_and_switches_back() {
+    let mut f = Fixture::new();
+    f.session = Some("Agent");
+    f.files_open = false;
+    let path = Path::new("sample.svg");
+    std::fs::write(f.root.path().join(path), r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="12" height="20"/></svg>"#).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| !s.loading)
+    });
+    let width = 480.0;
+    f.frame(vec![], width);
+    let output = f.frame(vec![], width);
+    let id = egui::Id::new("document-preview-toggle");
+    let action = f.ctx.read_response(id).unwrap().rect;
+    assert!(text_rect(&output, "Fit").unwrap().top() >= action.bottom());
+    f.click(action.center(), width);
+    f.editor(path, width);
+    assert_eq!(f.ctx.read_response(id).unwrap().rect, action);
+    f.click(action.center(), width);
+    let output = f.frame(vec![], width);
+    assert!(text_rect(&output, "Fit").is_some());
 }
 
 #[test]
@@ -2546,17 +2690,85 @@ fn session_avatar_and_file_icons_share_the_same_tab_grid() {
             .unwrap()
             .visual_bounding_rect();
         let center = icon.center() - egui::vec2(session.width(), 0.);
-        assert!(
-            output.shapes.iter().any(|shape| {
-                let egui::Shape::Mesh(mesh) = &shape.shape else {
-                    return false;
-                };
-                let bounds = mesh.calc_bounds();
-                bounds.center().distance(center) <= 1.5
-                    && (bounds.size() - egui::Vec2::splat(14.)).length() < 1.5
-            }),
-            "missing session avatar at {center:?}"
-        );
+        assert_tab_icon(&output, center, f.session_icon);
+    }
+}
+
+fn assert_tab_icon(out: &egui::FullOutput, center: Pos2, icon: (Agent, SessionAvatar)) {
+    let bounds = out.shapes.iter().find_map(|s| {
+        let rect = match &s.shape {
+            egui::Shape::Mesh(mesh) => mesh.calc_bounds(),
+            egui::Shape::Text(text)
+                if matches!(&text.galley.job.sections.first()?.format.font_id.family,
+                    egui::FontFamily::Name(name) if name.as_ref() == "codicons") =>
+            {
+                text.visual_bounding_rect()
+            }
+            _ => return None,
+        };
+        (rect.center().distance(center) <= 1.5).then_some(rect)
+    });
+    let bounds = bounds.unwrap_or_else(|| panic!("missing {icon:?} at {center:?}"));
+    assert!(
+        (12.0..=15.0).contains(&bounds.size().max_elem()),
+        "{icon:?} has bounds {bounds:?}"
+    );
+}
+
+#[test]
+fn session_tab_does_not_inset_agent_icons_inside_the_avatar_slot() {
+    let mut f = Fixture::new();
+    f.session = Some("Test");
+    f.files_open = false;
+    f.icons = f.icons.with_custom_avatars(f.root.path().to_owned());
+    let custom = f
+        .icons
+        .import_custom_avatar(image::RgbaImage::from_pixel(
+            192,
+            192,
+            image::Rgba([40, 150, 225, 255]),
+        ))
+        .unwrap();
+    let path = Path::new("src/app.rs");
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    f.editor(path, 960.0);
+    let agents = [
+        Agent::Codex,
+        Agent::Claude,
+        Agent::Qoder,
+        Agent::QoderCn,
+        Agent::Kimi,
+        Agent::ZCode,
+        Agent::Trae,
+        Agent::Shell,
+        Agent::Cmd,
+        Agent::Bash,
+    ];
+    let avatars = SessionAvatar::COMPANIONS.into_iter().chain([
+        SessionAvatar::Custom(custom),
+        SessionAvatar::Custom(uuid::Uuid::nil()),
+    ]);
+    for icon in agents
+        .into_iter()
+        .map(|a| (a, SessionAvatar::Agent))
+        .chain(avatars.map(|a| (Agent::Codex, a)))
+    {
+        f.session_icon = icon;
+        for width in [960.0, 160.0] {
+            f.frame(vec![], width);
+            let out = f.frame(vec![], width);
+            let tab = f
+                .ctx
+                .read_response(egui::Id::new("project-session-tab"))
+                .unwrap()
+                .rect;
+            let center = if width == 160.0 {
+                tab.center()
+            } else {
+                tab.left_center() + egui::vec2(16., 0.)
+            };
+            assert_tab_icon(&out, center, icon);
+        }
     }
 }
 
@@ -2788,6 +3000,15 @@ fn dragging_the_files_or_git_divider_to_the_edge_closes_and_restores_its_width()
         f.frame(vec![], width);
         f.frame(vec![], width);
         let start = egui::pos2(f.document_right, 300.0);
+        if !git {
+            let search = f
+                .ctx
+                .read_response(egui::Id::new("project-file-search-toggle"))
+                .unwrap();
+            f.click(search.rect.center(), width);
+            f.frame(vec![Event::Text("app.rs".into())], width);
+            assert!(f.client.search_state().is_some());
+        }
         let resized = start - egui::vec2(74.0, 0.0);
         f.frame(
             vec![Event::PointerMoved(start), pointer(start, true)],
@@ -2802,26 +3023,47 @@ fn dragging_the_files_or_git_divider_to_the_edge_closes_and_restores_its_width()
             vec![Event::PointerMoved(resized), pointer(resized, true)],
             width,
         );
+        // Cross both old limits (240 points and 55% of the workspace).
+        // The live width changes in the very frame that receives each move.
+        for distance in [180.0, 70.0, 25.0, 12.0, -12.0, 55.0, 720.0, 8.0] {
+            let pos = egui::pos2(width - distance, 300.0);
+            f.frame(vec![Event::PointerMoved(pos)], width);
+            assert_eq!((f.files_open, f.git_open), (!git, git));
+            assert_eq!(f.client.search_state().is_some(), !git);
+            let expected = if distance <= 24.0 { width } else { pos.x };
+            assert!(
+                (f.document_right - expected).abs() < 1.0,
+                "{distance}: {}",
+                f.document_right
+            );
+        }
+        // The final position can arrive only with the release.
+        let narrow = egui::pos2(width - 130.0, 300.0);
+        f.frame(vec![pointer(narrow, false)], width);
+        f.frame(vec![], width);
+        assert_eq!((f.files_open, f.git_open), (!git, git));
+        assert!((f.document_right - narrow.x).abs() < 1.0);
         f.frame(
-            vec![Event::PointerMoved(egui::pos2(width - 180.0, 300.0))],
+            vec![Event::PointerMoved(narrow), pointer(narrow, true)],
             width,
         );
-        assert_eq!((f.files_open, f.git_open), (!git, git));
-        let edge = egui::pos2(width - 30.0, 300.0);
+        let edge = egui::pos2(width - 20.0, 300.0);
         if git {
             f.frame(vec![Event::PointerMoved(edge), pointer(edge, false)], width);
-            f.frame(vec![], width);
         } else {
             f.frame(vec![Event::PointerMoved(edge)], width);
-            assert!(!f.files_open && !f.git_open);
+            f.frame(vec![], width);
+            assert_eq!((f.files_open, f.git_open), (true, false));
+            assert!((f.document_right - width).abs() < 1.0);
             f.frame(vec![pointer(edge, false)], width);
         }
         assert!(!f.files_open && !f.git_open);
+        assert!(f.client.search_state().is_none());
         assert!((f.document_right - width).abs() < 1.0);
         f.files_open = !git;
         f.git_open = git;
         f.frame(vec![], width);
-        assert!((f.document_right - resized.x).abs() < 2.0);
+        assert!((f.document_right - narrow.x).abs() < 1.0);
     }
 }
 
@@ -2922,7 +3164,8 @@ fn open_file_tabs_restore_reader_state_and_close_individually() {
             // Use this paint pass, as read_response may still have the wide layout.
             let icon = text_rect(&output, "\u{ec68}").unwrap();
             assert!(icon.right() <= f.document_right);
-            if point.x + 13.0 < icon.left() {
+            assert!(icon.top() >= current.bottom());
+            if point.x + 13.0 <= f.document_right {
                 close = Some(point);
                 break;
             }

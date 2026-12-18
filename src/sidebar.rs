@@ -285,6 +285,20 @@ impl Icons {
         id: egui::Id,
         hovered: bool,
     ) {
+        if !self.paint_portrait(painter, rect, avatar, id, hovered) {
+            self.paint(painter, rect, agent);
+        }
+    }
+
+    /// Return false for the default icon or a missing custom portrait.
+    pub(crate) fn paint_portrait(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        avatar: SessionAvatar,
+        id: egui::Id,
+        hovered: bool,
+    ) -> bool {
         if let SessionAvatar::Custom(key) = avatar
             && let Some(custom) = &self.custom
         {
@@ -299,12 +313,10 @@ impl Icons {
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                     Color32::WHITE,
                 );
-                return;
+                return true;
             }
         }
-        if !self.companions.paint(painter, rect, avatar, id, hovered) {
-            self.paint(painter, rect, agent);
-        }
+        self.companions.paint(painter, rect, avatar, id, hovered)
     }
 
     pub fn paint(&self, painter: &egui::Painter, rect: Rect, agent: Agent) {
@@ -314,6 +326,10 @@ impl Icons {
         let avatar_pixels = (rect.width() * ppp).round();
         let icon_pixels = (avatar_pixels * chrome::AVATAR_ICON / chrome::AVATAR).round();
         let icon = chrome::avatar_square(rect.center(), icon_pixels / ppp, ppp);
+        self.paint_agent_icon(painter, icon, agent);
+    }
+
+    pub(crate) fn paint_agent_icon(&self, painter: &egui::Painter, icon: Rect, agent: Agent) {
         match agent {
             Agent::Codex
             | Agent::Claude
@@ -715,17 +731,17 @@ pub fn show_with_groups(
         scroll_style.bar_outer_margin = 0.0;
         scroll_style.dormant_background_opacity = 0.0;
         scroll_style.active_background_opacity = 0.0;
-        scroll_style.interact_background_opacity = 0.0;
         scroll_style.dormant_handle_opacity = 0.0;
         scroll_style.active_handle_opacity = if pointer_inside { 0.55 } else { 0.0 };
-        scroll_style.interact_handle_opacity = if pointer_inside { 0.8 } else { 0.0 };
         // Keep the card inset even when the floating scrollbar is hidden.
         // The scrollbar itself remains next to the divider in this gutter.
         let row_right = ui.max_rect().right() - 7.0;
-        egui::ScrollArea::vertical()
-            .id_salt("session-list-scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        chrome::scroll(
+            ui,
+            egui::ScrollArea::vertical()
+                .id_salt("session-list-scroll")
+                .auto_shrink([false, false]),
+            |ui| {
                 let drag = egui::DragAndDrop::payload::<DragSession>(ui.ctx());
                 let pointer = ui.input(|i| i.pointer.interact_pos());
                 let source = drag
@@ -1067,7 +1083,8 @@ pub fn show_with_groups(
                         );
                     }
                 }
-            });
+            },
+        );
     });
     let panel = response.response.rect;
     actions.width = panel.width();

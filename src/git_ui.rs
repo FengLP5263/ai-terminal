@@ -585,7 +585,7 @@ impl GitView {
             })
             .auto_shrink([false, false]);
         if self.history {
-            scroll.show(ui, |ui| {
+            chrome::scroll(ui, scroll, |ui| {
                 if snapshot.commits.is_empty() {
                     ui.weak(locale.text("当前分支尚无提交。", "This branch has no commits yet."));
                 }
@@ -607,8 +607,9 @@ impl GitView {
             if snapshot.files.is_empty() {
                 ui.label(locale.text("工作区干净", "Working tree clean"));
             }
-            scroll.show_rows(
+            chrome::scroll_rows(
                 ui,
+                scroll,
                 files::row_height(ui),
                 snapshot.files.len(),
                 |ui, rows| {

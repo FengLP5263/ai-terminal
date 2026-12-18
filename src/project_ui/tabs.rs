@@ -327,7 +327,6 @@ impl Tabs {
         patch: Option<&PatchResult>,
         session: Option<SessionTab<'_>>,
         editors: &super::edit::Editors,
-        switch: Option<&mut bool>,
     ) -> Option<TabAction> {
         if let Some(tab) = self.active.map(|active| &mut self.entries[active])
             && let Target::Diff(source, path) = &tab.target
@@ -337,11 +336,6 @@ impl Tabs {
             tab.binary = data.binary;
         }
         let band = ui.available_rect_before_wrap();
-        let rail = if switch.is_some() {
-            chrome::TOOL_SIZE + 12.0
-        } else {
-            0.0
-        };
         let locale = i18n::locale(ui.ctx());
         let font = super::navigation_font(ui);
         let mut action = None;
@@ -359,7 +353,7 @@ impl Tabs {
         } else {
             TAB_WIDTH
         };
-        let width = preferred.min(((band.width() - chrome::TOOL_SIZE - 12.0) * 0.5).max(88.0));
+        let width = preferred.min((band.width() * 0.5).max(88.0));
         let divider = egui::Stroke::new(
             1.0 / ui.pixels_per_point(),
             egui::Color32::from_rgb(48, 48, 45),
@@ -371,15 +365,8 @@ impl Tabs {
         );
         ui.painter()
             .hline(band.x_range(), band.top() + height, divider);
-        if let Some(source) = switch {
-            let rect = egui::Rect::from_center_size(
-                egui::pos2(band.right() - rail * 0.5, band.top() + height * 0.5),
-                egui::Vec2::splat(chrome::TOOL_SIZE),
-            );
-            chrome::preview_action(ui, rect, source);
-        }
         let session_width = session.map_or(0.0, |session| {
-            let compact = band.width() < 2.0 * 88.0 + chrome::TOOL_SIZE + 12.0;
+            let compact = band.width() < 2.0 * 88.0;
             let size = egui::vec2(if compact { height } else { width }, height);
             let rect = egui::Rect::from_min_size(band.min, size);
             if session_tab(ui, session, self.active.is_none(), rect, divider)
@@ -389,7 +376,7 @@ impl Tabs {
             }
             size.x
         });
-        let tab_width = (band.width() - rail - session_width).max(1.0);
+        let tab_width = (band.width() - session_width).max(1.0);
         let resized = self
             .viewport_width
             .replace(tab_width)
@@ -407,17 +394,17 @@ impl Tabs {
                 bar_inner_margin: 0.0,
                 dormant_background_opacity: 0.0,
                 active_background_opacity: 0.0,
-                interact_background_opacity: 0.0,
                 dormant_handle_opacity: 0.13,
                 active_handle_opacity: 0.24,
-                interact_handle_opacity: 0.38,
                 ..egui::style::ScrollStyle::floating()
             };
             ui.spacing_mut().scroll.fade.strength = 0.0;
-            egui::ScrollArea::horizontal()
-                .id_salt("project-document-tabs")
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
+            chrome::scroll(
+                ui,
+                egui::ScrollArea::horizontal()
+                    .id_salt("project-document-tabs")
+                    .auto_shrink([false, true]),
+                |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         for (index, tab) in self.entries.iter().enumerate() {
@@ -632,14 +619,19 @@ fn session_tab(
         painter.galley(pos, label.clone(), color);
         ui_text::paint_emoji(&painter, pos, &label, font.size, color);
     }
-    session.icons.paint_avatar(
+    // The tab slot already matches a file icon. Only sidebar and floating discs need padding.
+    let icon = chrome::avatar_square(icon.center(), icon.width(), ui.pixels_per_point());
+    if !session.icons.paint_portrait(
         ui.painter(),
         icon,
-        session.agent,
         session.avatar,
         egui::Id::new(("tab-avatar", session.id)),
         hovered,
-    );
+    ) {
+        session
+            .icons
+            .paint_agent_icon(ui.painter(), icon, session.agent);
+    }
     if response.clicked() {
         response.surrender_focus();
     }

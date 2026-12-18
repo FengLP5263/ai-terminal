@@ -1712,7 +1712,7 @@ impl App {
         let mut fallback = None;
         // egui hit rectangles include both edges. Give the right divider
         // ownership of its boundary pixel, even next to a live scrollbar.
-        let divider = if self.preferences.project_files_open || self.preferences.git_panel_open {
+        let divider = if ui.available_rect_before_wrap().right() < ui.ctx().content_rect().right() {
             (1.0 / ui.pixels_per_point()).min(1.0)
         } else {
             0.0
@@ -1730,6 +1730,7 @@ impl App {
         let terminal = selected.is_some_and(|index| self.sessions[index].backend.is_some());
         let margin = egui::Margin {
             left: if tabs { 0 } else { workspace_margin.left },
+            bottom: if document { 0 } else { workspace_margin.bottom },
             right: if tabs || terminal {
                 0
             } else {
@@ -3686,6 +3687,12 @@ Send-State 'state=clear'; Wait-Step 5
             vec![egui::Event::PointerMoved(start), button(start, true)],
         );
         frame(&mut app, vec![egui::Event::PointerMoved(edge)]);
+        assert!(app.preferences.project_files_open);
+        assert_eq!(divider.get().x, 1200.0);
+        let back = egui::pos2(1100.0, start.y);
+        frame(&mut app, vec![egui::Event::PointerMoved(back)]);
+        assert!(app.preferences.project_files_open);
+        assert_eq!(divider.get().x, back.x);
         frame(&mut app, vec![button(edge, false)]);
         assert!(!app.preferences.project_files_open && !app.preferences.git_panel_open);
         assert_eq!(app.active, id);
@@ -4121,6 +4128,71 @@ Send-State 'state=clear'; Wait-Step 5
                     "{strip:?} / {pane:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn long_source_scrollbar_reaches_the_bottom_without_changing_color() {
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, directory.path().into(), false, false);
+        app.project_files.set_root(Some(directory.path()));
+        let path = std::path::Path::new("long.json");
+        std::fs::write(
+            directory.path().join(path),
+            format!("[\"{}\"]", "text".repeat(200)),
+        )
+        .unwrap();
+        app.project_view
+            .open_document(&ctx, &mut app.project_files, None, path);
+        let mut frame = |events| {
+            app.project_files.poll();
+            app.project_view.poll_editors(&mut app.project_files);
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900., 600.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.terminal(ui),
+            )
+            .shapes
+            .into_iter()
+            .find_map(|s| match s.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.top() > 550.0
+                        && (40.0..300.0).contains(&r.rect.width())
+                        && r.rect.height() <= 10.0 =>
+                {
+                    Some(r)
+                }
+                _ => None,
+            })
+        };
+        let until = Instant::now() + Duration::from_secs(8);
+        while frame(vec![egui::Event::PointerMoved(egui::pos2(320., 240.))]).is_none() {
+            assert!(Instant::now() < until, "missing horizontal scrollbar");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut settle = |pos| {
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            for _ in 0..16 {
+                frame(vec![]);
+            }
+            frame(vec![]).unwrap()
+        };
+        let idle = settle(egui::pos2(320., 240.));
+        let hovered = settle(idle.rect.center());
+        assert_eq!(idle.rect.height(), 2.);
+        assert!(hovered.rect.height() > idle.rect.height());
+        assert_eq!(idle.fill, hovered.fill);
+        for thumb in [idle, hovered] {
+            assert_eq!(thumb.corner_radius, egui::CornerRadius::same(1));
+            assert_eq!(thumb.rect.bottom(), ctx.content_rect().bottom());
         }
     }
 

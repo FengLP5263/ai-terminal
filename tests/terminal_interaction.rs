@@ -731,6 +731,32 @@ fn scrollbar_drags_real_history_without_pty_input_or_geometry_changes() {
     );
     let rect: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("terminal-test-rect")).unwrap());
     let top = egui::pos2(rect.right() - 6.0, rect.top() + 2.0);
+    let verify_thumb = |output: egui::FullOutput| {
+        let thumb = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r)
+                    if (r.rect.center().x - top.x).abs() < 1.0
+                        && r.rect.width() == 3.0
+                        && r.rect.height() >= 24.0 =>
+                {
+                    Some(r)
+                }
+                _ => None,
+            })
+            .expect("terminal history thumb");
+        assert_eq!(thumb.fill, egui::Color32::from_gray(95));
+        assert_eq!(thumb.corner_radius, egui::CornerRadius::same(1));
+    };
+    verify_thumb(frame(&ctx, &mut backend, vec![], false));
+    let hover = egui::pos2(top.x, rect.bottom() - 10.0);
+    verify_thumb(frame(
+        &ctx,
+        &mut backend,
+        vec![Event::PointerMoved(hover)],
+        false,
+    ));
     for events in [
         vec![
             Event::PointerMoved(top),
@@ -738,7 +764,7 @@ fn scrollbar_drags_real_history_without_pty_input_or_geometry_changes() {
         ],
         vec![Event::PointerMoved(top - egui::vec2(0.0, 30.0))],
     ] {
-        frame(&ctx, &mut backend, events, false);
+        verify_thumb(frame(&ctx, &mut backend, events, false));
     }
     assert_eq!(
         backend.sync().display_offset,

@@ -510,10 +510,12 @@ mod native {
                 self.error = Some(error.to_string());
                 ui.ctx().request_repaint();
             }
-            egui::ScrollArea::both()
-                .id_salt("native-media-preview")
-                .auto_shrink([false, false])
-                .show_viewport(ui, |ui, viewport| {
+            crate::chrome::scroll_viewport(
+                ui,
+                egui::ScrollArea::both()
+                    .id_salt("native-media-preview")
+                    .auto_shrink([false, false]),
+                |ui, viewport| {
                     let width =
                         (viewport.width() - 32.0).clamp(180.0, if audio { 560.0 } else { 1100.0 });
                     let control_height = controls::height(width);
@@ -586,7 +588,8 @@ mod native {
                             self.show_transport(ui);
                         },
                     );
-                });
+                },
+            );
             if !self.paused() {
                 ui.ctx().request_repaint_after(Duration::from_millis(
                     if self.kind == MediaKind::Video {

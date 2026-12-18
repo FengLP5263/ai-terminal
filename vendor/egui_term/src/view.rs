@@ -445,9 +445,7 @@ impl<'a> TerminalView<'a> {
         let cell_height = content.terminal_size.cell_height;
         let cell_width = content.terminal_size.cell_width;
         if let Some(bar) = scrollbar::Geometry::new(bar_rect, content) {
-            let hot = state.scrollbar.active()
-                || ui.input(|i| i.pointer.hover_pos().is_some_and(|p| bar_rect.contains(p)));
-            bar.paint(&ui.painter_at(bar_rect), hot);
+            bar.paint(&ui.painter_at(bar_rect));
         }
         let color = |value: Color| {
             let index = match value {

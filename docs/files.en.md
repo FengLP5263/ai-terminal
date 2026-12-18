@@ -2,7 +2,7 @@
 
 [简体中文](files.md) | English
 
-Click the folder icon and project name in the terminal header to open the right file tree. Long names are shortened; hover shows the full root path. Files and Git share a panel. Drag its left divider to resize it or pull it near the right edge of the window to hide it. Reopening the panel restores its width from before the drag.
+Click the folder icon and project name in the terminal header to open the right file tree. Long names are shortened; hover shows the full root path. Files and Git share a panel. The left divider follows the pointer as you drag. Near the right edge of the window the panel temporarily disappears. Keep holding the mouse button and drag left to bring it back. Release at the edge to collapse the panel. Reopening it restores its width from before the drag.
 
 Folders load lazily and sort before files. The tree and search results use proportional text and show distinct icons for README, CHANGELOG, Node.js version files, and TypeScript, Vite, and Compose configuration files. Click a file to preview its contents in the main area. The tree keeps the current file marked, and hovering a path shows its full location. Refresh updates the current panel; Files also supports Collapse all. Closing the last document returns to the original terminal, keeping its process and background output connected.
 
@@ -20,7 +20,7 @@ Directories load on first opening or expansion and remain cached for the current
 
 Above source files and Git diffs, click a folder or filename in the path to browse its siblings. The menu highlights the current item. Select a folder to expand or collapse it in place, or a file to open its working copy or return to its existing tab. Right-click any component to copy its path. Press Esc or click outside the menu to dismiss it.
 
-File tabs start at the left divider. The scrollbar sits against the project panel or the window edge when the panel is closed.
+Switch between Preview and Source for Markdown and SVG at the far right of the navigation row below the tabs. File tabs start at the left divider. The scrollbar sits against the project panel or the window edge when the panel is closed. In Markdown preview and source view, it stays thin until you hover over it. Horizontal document scrollbars sit at the bottom of the window.
 
 Markdown preview reserves 52 logical pixels on each side of the text and a separate scrollbar gutter. Wider windows fit more text per line. Both insets shrink together in very narrow panes. Body text uses a 14 logical pixel font and 1.6 line spacing, preferring Segoe UI for Latin text and Microsoft YaHei UI for Chinese. Inline code shares the baseline of Chinese and Latin text. Color emoji sit in the vertical center of the line. Wide tables and code blocks scroll horizontally within the preview.
 
