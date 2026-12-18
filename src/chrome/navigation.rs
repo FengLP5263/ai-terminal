@@ -7,7 +7,7 @@ pub(crate) const NAV_HEIGHT: f32 = 22.0;
 const BREADCRUMB_SIZE: f32 = 13.0;
 pub(crate) const TOOL_SIZE: f32 = 24.0;
 
-fn codicon(painter: &egui::Painter, center: egui::Pos2, glyph: &str, color: Color32) {
+pub(crate) fn codicon(painter: &egui::Painter, center: egui::Pos2, glyph: &str, color: Color32) {
     let font = FontId::new(ACTION_ICON, FontFamily::Name("codicons".into()));
     let icon = painter.layout_no_wrap(glyph.into(), font, color);
     painter.galley(center - icon.mesh_bounds.center().to_vec2(), icon, color);
@@ -18,7 +18,7 @@ pub(crate) fn preview_action(ui: &mut Ui, rect: Rect, source: &mut bool) {
     let (glyph, label) = if *source {
         ("\u{eb28}", locale.text("预览", "Preview"))
     } else {
-        ("\u{eac4}", locale.text("源码", "Source"))
+        ("\u{ec68}", locale.text("源码", "Source"))
     };
     let id = egui::Id::new("document-preview-toggle");
     let response = super::action_button(ui, rect, id, label, false, |painter, color| {
@@ -35,9 +35,15 @@ pub(crate) fn breadcrumb_separator(ui: &mut Ui) {
     codicon(ui.painter(), slot.center(), "\u{eab6}", SECONDARY);
 }
 
-pub(crate) fn file_breadcrumbs(ui: &mut Ui, path: &str, binary: bool, width: f32) -> Response {
+pub(crate) fn file_breadcrumbs(ui: &mut Ui, path: &str, binary: bool, width: f32) -> Vec<Response> {
     let parts = path.rsplit(['/', '\\']).filter(|s| !s.is_empty());
-    breadcrumbs(ui, parts, Some(file_icons::icon(path, binary)), width)
+    breadcrumbs(
+        ui,
+        parts,
+        Some((path, file_icons::icon(path, binary))),
+        width,
+    )
+    .1
 }
 
 pub(crate) fn heading_breadcrumbs(ui: &mut Ui, labels: &[String]) -> Response {
@@ -47,6 +53,7 @@ pub(crate) fn heading_breadcrumbs(ui: &mut Ui, labels: &[String]) -> Response {
         None,
         ui.available_width(),
     )
+    .0
 }
 
 // Measure from the leaf so a narrow window keeps the current file and section.
@@ -54,9 +61,9 @@ pub(crate) fn heading_breadcrumbs(ui: &mut Ui, labels: &[String]) -> Response {
 fn breadcrumbs<'a>(
     ui: &mut Ui,
     parts: impl Iterator<Item = &'a str>,
-    file: Option<file_icons::FileIcon>,
+    file: Option<(&str, file_icons::FileIcon)>,
     width: f32,
-) -> Response {
+) -> (Response, Vec<Response>) {
     let font = FontId::proportional(BREADCRUMB_SIZE);
     // Use the same cap-height center as the icons. Font fallback changes
     // the line box even when adjacent path segments share a type size.
@@ -103,15 +110,39 @@ fn breadcrumbs<'a>(
     };
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     row.set_clip_rect(ui.clip_rect().intersect(rect));
+    let mut buttons = Vec::new();
     let mut point = rect.left_center();
-    for (i, (has_icon, galley)) in items.into_iter().rev().enumerate() {
+    let count = items.len();
+    for (depth, (has_icon, galley)) in items.into_iter().enumerate().rev() {
         let offset = vec2(ACTION_ICON * 0.5, 0.0);
-        if i > 0 {
+        if depth + 1 < count {
             codicon(row.painter(), point + offset, "\u{eab6}", SECONDARY);
             point.x += ACTION_ICON;
         }
+        let mut underline = false;
+        let color = if let Some((path, _)) = file {
+            let prefix = if has_icon { ACTION_ICON + 3.0 } else { 0.0 };
+            let bounds = Rect::from_min_max(
+                egui::pos2(point.x, rect.top()),
+                egui::pos2(point.x + prefix + galley.size().x, rect.bottom()),
+            );
+            let id = row.make_persistent_id(("file-crumb", path, depth));
+            let button = row
+                .interact(bounds.intersect(rect), id, Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            button.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, galley.text())
+            });
+            underline = button.hovered()
+                || button.has_focus()
+                || egui::Popup::is_id_open(ui.ctx(), id.with("siblings"));
+            buttons.push(button);
+            if underline { TEXT } else { SECONDARY }
+        } else {
+            color
+        };
         if has_icon {
-            if let Some(icon) = file {
+            if let Some((_, icon)) = file {
                 icon.paint(
                     &row,
                     Rect::from_center_size(point + offset, Vec2::splat(ACTION_ICON)),
@@ -125,8 +156,15 @@ fn breadcrumbs<'a>(
         row.painter().galley(pos, galley.clone(), color);
         ui_text::paint_emoji(row.painter(), pos, &galley, BREADCRUMB_SIZE, color);
         point.x += galley.size().x;
+        if underline {
+            row.painter().hline(
+                pos.x..=point.x,
+                rect.bottom() - 3.0,
+                egui::Stroke::new(1.0, color),
+            );
+        }
     }
-    response
+    (response, buttons)
 }
 
 #[cfg(test)]
@@ -143,6 +181,8 @@ mod tests {
             let output = ctx.run_ui(Default::default(), |ui| {
                 ui.horizontal(|ui| {
                     center = file_breadcrumbs(ui, "src/组件/example.ts", false, 440.0)
+                        .last()
+                        .unwrap()
                         .rect
                         .center()
                         .y;

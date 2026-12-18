@@ -73,11 +73,11 @@ Pending and unread member states remain visible on the floating bar. Grouping, r
 
 ## Browse project files
 
-Click the folder button in the terminal header to browse the current project in the right-side Files tab. Switch between Files and Git, resize the panel, expand folders on demand, refresh or collapse all folders. Ordinary directories work too. Git-ignored entries have muted names and icons, remain expandable/readable, and explain their status on hover.
+Click the folder button in the terminal header to browse the current project in the right-side Files tab. Switch between Files and Git, expand folders on demand, refresh or collapse all folders. Drag the divider to resize the panel or pull it near the right edge to hide the panel. Ordinary directories work too. Git-ignored entries have muted names and icons, remain expandable/readable, and explain their status on hover.
 
 Click the magnifying glass at the top of the Files tab to search for files and folders by name or path. Search builds its index in the background and reuses it as you type.
 
-Open a supported text file to edit its source in the current tab with line numbers, Qoder Dark syntax colors, indentation guides and color emoji. A dot marks unsaved changes. Press Ctrl+S to save. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Close the last tab to return to the terminal. See [project files](docs/files.en.md) for encoding support and read limits.
+Open a supported text file to edit its source in the current tab with line numbers, Qoder Dark syntax colors, indentation guides and color emoji. A dot marks unsaved changes. Press Ctrl+S to save. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Select the pinned session tab on the left to return to your running terminal with files and drafts intact. The tab bar disappears when you close the last document. See [project files](docs/files.en.md) for encoding support and read limits.
 
 Zoom images and switch Markdown between rendered content and source. Text above 2 MiB remains readable through pages. Word and similar Office documents are not previewed, and remote images are not downloaded automatically.
 

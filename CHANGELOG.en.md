@@ -4,6 +4,23 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.27.0] - 2026-12-18
+
+### Added
+
+- Select the pinned session tab on the left to return to the original terminal while files or Git diffs are open. Switch back to find your unsaved edits and reading position intact.
+- Click a folder or filename in the path above a source file or Git diff to browse its siblings. Expand folders in place, open working copies, or right-click to copy a path.
+
+### Changed
+
+- The session tab matches the file tabs in width and shows the same avatar as the sidebar. In very narrow windows, the avatar alone keeps the terminal within reach.
+- Drag the Files or Git divider to the right edge to hide the panel. Reopening the panel restores its previous width.
+
+### Fixed
+
+- Fixed text showing through the edge of sticky headings while scrolling Markdown source.
+- Matched the visual size and alignment of the Preview and Source icons.
+
 ## [0.26.0] - 2026-12-17
 
 ### Added

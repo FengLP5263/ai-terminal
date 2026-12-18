@@ -12,10 +12,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod breadcrumbs;
+pub(crate) use breadcrumbs::PathPicker;
 mod edit;
 mod tabs;
 pub use edit::ExitSaveStatus;
-pub use tabs::DocumentTabs;
+pub use tabs::{DocumentTabs, SessionTab};
 
 const SEARCH_BUTTON_ID: &str = "project-file-search-toggle";
 const SEARCH_INPUT_ID: &str = "project-file-search";
@@ -175,12 +177,18 @@ enum Row {
     Note(PathBuf, usize, String),
 }
 #[derive(Default)]
-pub struct FileView {
-    root: Option<PathBuf>,
+struct FileTree {
     expanded: HashSet<PathBuf>,
     revision: Option<u64>,
     locale: Option<&'static str>,
     rows: Vec<Row>,
+}
+
+#[derive(Default)]
+pub struct FileView {
+    root: Option<PathBuf>,
+    tree: FileTree,
+    path_menu: breadcrumbs::MenuState,
     search_open: bool,
     search_focus_pending: bool,
     search_text: String,
@@ -190,60 +198,19 @@ pub struct FileView {
     tabs: tabs::Tabs,
     editors: edit::Editors,
 }
-impl FileView {
-    pub fn has_unsaved_edits(&self) -> bool {
-        self.editors.has_unsaved()
-    }
-
-    pub fn suspend_tab_prompts(&mut self) {
-        self.editors.suspend_tab_prompts();
-    }
-
-    pub fn confirm_exit_edits(
-        &mut self,
-        ctx: &egui::Context,
-        client: &FileClient,
-    ) -> ExitSaveStatus {
-        let status = self.editors.confirm_exit(ctx);
-        if status == ExitSaveStatus::Cancelled
-            && let (Some(root), Some(file)) = (&client.root, &client.file)
-            && self.editors.active(root, &file.path).is_some()
-        {
-            ctx.memory_mut(|memory| memory.request_focus(edit::draft_id(root, &file.path)));
+impl FileTree {
+    fn refresh(&mut self, parent: &Path, client: &FileClient, locale: i18n::Locale) -> bool {
+        let key = locale.text("zh", "en");
+        if self.revision == Some(client.revision) && self.locale == Some(key) {
+            return false;
         }
-        status
+        self.locale = Some(key);
+        self.rows.clear();
+        self.flatten(parent, 0, client, locale);
+        self.revision = Some(client.revision);
+        true
     }
 
-    pub fn poll_editors(&mut self, client: &mut FileClient) {
-        self.editors.poll(client);
-    }
-
-    pub fn preview_mut(&mut self) -> &mut crate::project_preview::View {
-        &mut self.preview
-    }
-    pub fn collapse(&mut self, path: &Path, client: &mut FileClient) {
-        self.reveal_pending = None;
-        self.expanded.retain(|p| !p.starts_with(path));
-        client.collapse(path);
-        self.revision = None;
-    }
-    pub fn expand(&mut self, path: &Path, client: &mut FileClient) {
-        if self.root != client.root {
-            self.root = client.root.clone();
-            self.expanded.clear();
-            self.reveal_pending = None;
-            self.search_text.clear();
-        }
-        self.expanded.insert(path.into());
-        client.ensure_directory(path);
-        self.revision = None;
-    }
-    pub fn collapse_all(&mut self, client: &mut FileClient) {
-        self.reveal_pending = None;
-        self.expanded.clear();
-        client.collapse(Path::new(""));
-        self.revision = None;
-    }
     fn flatten(&mut self, path: &Path, depth: usize, client: &FileClient, locale: i18n::Locale) {
         if self.rows.len() >= 20_000 {
             return;
@@ -303,13 +270,68 @@ impl FileView {
             }
         }
     }
+}
+impl FileView {
+    pub fn has_unsaved_edits(&self) -> bool {
+        self.editors.has_unsaved()
+    }
+
+    pub fn suspend_tab_prompts(&mut self) {
+        self.editors.suspend_tab_prompts();
+    }
+
+    pub fn confirm_exit_edits(
+        &mut self,
+        ctx: &egui::Context,
+        client: &FileClient,
+    ) -> ExitSaveStatus {
+        let status = self.editors.confirm_exit(ctx);
+        if status == ExitSaveStatus::Cancelled
+            && let (Some(root), Some(file)) = (&client.root, &client.file)
+            && self.editors.active(root, &file.path).is_some()
+        {
+            ctx.memory_mut(|memory| memory.request_focus(edit::draft_id(root, &file.path)));
+        }
+        status
+    }
+
+    pub fn poll_editors(&mut self, client: &mut FileClient) {
+        self.editors.poll(client);
+    }
+
+    pub fn preview_mut(&mut self) -> &mut crate::project_preview::View {
+        &mut self.preview
+    }
+    pub fn collapse(&mut self, path: &Path, client: &mut FileClient) {
+        self.reveal_pending = None;
+        self.tree.expanded.retain(|p| !p.starts_with(path));
+        client.collapse(path);
+        self.tree.revision = None;
+    }
+    pub fn expand(&mut self, path: &Path, client: &mut FileClient) {
+        if self.root != client.root {
+            self.root = client.root.clone();
+            self.tree.expanded.clear();
+            self.reveal_pending = None;
+            self.search_text.clear();
+        }
+        self.tree.expanded.insert(path.into());
+        client.ensure_directory(path);
+        self.tree.revision = None;
+    }
+    pub fn collapse_all(&mut self, client: &mut FileClient) {
+        self.reveal_pending = None;
+        self.tree.expanded.clear();
+        client.collapse(Path::new(""));
+        self.tree.revision = None;
+    }
     pub fn contents(&mut self, ui: &mut egui::Ui, client: &mut FileClient) -> Option<PathBuf> {
         let locale = i18n::locale(ui.ctx());
         if self.root != client.root {
             self.root = client.root.clone();
-            self.expanded.clear();
+            self.tree.expanded.clear();
             self.reveal_pending = None;
-            self.revision = None;
+            self.tree.revision = None;
             self.search_text.clear();
         }
         if client.root.is_none() {
@@ -344,21 +366,17 @@ impl FileView {
             return None;
         }
         client.ensure_directory(Path::new(""));
-        let locale_key = locale.text("zh", "en");
         let mut reveal_row = None;
-        if self.revision != Some(client.revision) || self.locale != Some(locale_key) {
-            self.locale = Some(locale_key);
-            self.rows.clear();
-            self.flatten(Path::new(""), 0, client, locale);
-            self.revision = Some(client.revision);
-            if let Some(path) = &self.reveal_pending {
-                reveal_row = self
-                    .rows
-                    .iter()
-                    .position(|row| matches!(row, Row::Entry(entry, _) if entry.path == *path));
-                if reveal_row.is_some() {
-                    self.reveal_pending = None;
-                }
+        if self.tree.refresh(Path::new(""), client, locale)
+            && let Some(path) = &self.reveal_pending
+        {
+            reveal_row = self
+                .tree
+                .rows
+                .iter()
+                .position(|row| matches!(row, Row::Entry(entry, _) if entry.path == *path));
+            if reveal_row.is_some() {
+                self.reveal_pending = None;
             }
         }
         let font = navigation_font(ui);
@@ -375,9 +393,9 @@ impl FileView {
             scroll =
                 scroll.vertical_scroll_offset(row as f32 * (height + ui.spacing().item_spacing.y));
         }
-        scroll.show_rows(ui, height, self.rows.len(), |ui, range| {
+        scroll.show_rows(ui, height, self.tree.rows.len(), |ui, range| {
             for index in range {
-                match &self.rows[index] {
+                match &self.tree.rows[index] {
                     Row::Note(path, depth, note) => {
                         let response = ui.add_sized(
                             [ui.available_width(), height],
@@ -437,7 +455,7 @@ impl FileView {
                             ui.painter().text(
                                 egui::pos2(left, center),
                                 egui::Align2::LEFT_CENTER,
-                                if self.expanded.contains(&entry.path) {
+                                if self.tree.expanded.contains(&entry.path) {
                                     "\u{eab4}"
                                 } else {
                                     "\u{eab6}"
@@ -451,7 +469,7 @@ impl FileView {
                             EntryKind::Directory | EntryKind::Link => {
                                 let glyph = if entry.kind == EntryKind::Link {
                                     "\u{eaee}"
-                                } else if self.expanded.contains(&entry.path) {
+                                } else if self.tree.expanded.contains(&entry.path) {
                                     "\u{eaf7}"
                                 } else {
                                     "\u{ea83}"
@@ -512,15 +530,15 @@ impl FileView {
         });
         if let Some(path) = toggle {
             self.reveal_pending = None;
-            if self.expanded.remove(&path) {
-                self.expanded.retain(|p| !p.starts_with(&path));
+            if self.tree.expanded.remove(&path) {
+                self.tree.expanded.retain(|p| !p.starts_with(&path));
                 client.collapse(&path);
             } else {
                 self.expand(&path, client);
             }
-            self.revision = None;
+            self.tree.revision = None;
         }
-        if self.rows.len() >= 20_000 {
+        if self.tree.rows.len() >= 20_000 {
             ui.weak(locale.text(
                 "展开内容过多，请收起部分文件夹。",
                 "Too many expanded entries; collapse some folders.",
@@ -754,7 +772,11 @@ pub fn panel(
     }
     let mut result = PanelActions::default();
     let maximum = (ui.available_width() * 0.55).max(80.0);
-    egui::Panel::right("repository-inspector")
+    let mut expanded = true;
+    let right = ui.available_rect_before_wrap().right();
+    let id = egui::Id::new("repository-inspector");
+    let previous = egui::containers::panel::PanelState::load(ui.ctx(), id);
+    egui::Panel::right(id)
         .resizable(true)
         .default_size(340.0)
         .min_size(240.0_f32.min(maximum))
@@ -764,7 +786,7 @@ pub fn panel(
                 .fill(Color32::from_gray(22))
                 .inner_margin(12),
         )
-        .show(ui, |ui| {
+        .show_collapsible(ui, &mut expanded, |ui| {
             ui.style_mut().override_font_id = Some(font(ui));
             let locale = i18n::locale(ui.ctx());
             ui.scope(|ui| {
@@ -906,6 +928,27 @@ pub fn panel(
                 result.git.file = actions.file;
             }
         });
+    // egui signals collapse as soon as the minimum is crossed. Keep the
+    // narrowest readable width until the handle is pulled near the edge.
+    let snap = (maximum * 0.5).min(72.0);
+    if !expanded
+        && ui.input(|input| {
+            input
+                .pointer
+                .interact_pos()
+                .is_some_and(|p| p.x >= right - snap)
+        })
+    {
+        // A fast drag may reach the edge and release in one frame. egui
+        // would otherwise store the minimum width on that release.
+        if let Some(previous) = previous {
+            ui.data_mut(|data| data.insert_persisted(id, previous));
+        }
+        *git_open = false;
+        *files_open = false;
+        view.hide_search(ui.ctx(), client);
+        ui.ctx().request_repaint();
+    }
     result
 }
 
@@ -913,6 +956,7 @@ impl FileView {
     pub fn release_document(&mut self, ctx: &egui::Context) {
         self.preview.clear(ctx);
         self.tabs.clear();
+        self.path_menu = Default::default();
         self.editors.release_clean(ctx);
     }
 
@@ -928,6 +972,7 @@ impl FileView {
                 git,
                 preview: &mut self.preview,
                 editors: &mut self.editors,
+                path_menu: &mut self.path_menu,
             },
         )
     }
@@ -992,7 +1037,12 @@ impl FileView {
     }
 
     pub fn has_documents(&self) -> bool {
-        self.tabs.has_document()
+        self.tabs.has_tabs()
+    }
+
+    /// Only the selected surface affects terminal visibility and input.
+    pub fn document_active(&self) -> bool {
+        self.tabs.document_active()
     }
 
     /// Returns whether an editor, document or pending diff occupies the center pane.
@@ -1002,14 +1052,26 @@ impl FileView {
         client: &mut FileClient,
         git: Option<&mut GitClient>,
     ) -> bool {
+        self.workspace(ui, client, git, None)
+    }
+
+    /// Draw the tab strip even when the terminal is selected. The caller
+    /// owns the live terminal and draws it in the remaining space.
+    pub fn workspace(
+        &mut self,
+        ui: &mut egui::Ui,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+        session: Option<SessionTab<'_>>,
+    ) -> bool {
+        self.path_menu
+            .cleanup(ui.ctx(), client, &self.tree.expanded);
         let (tabs, mut readers) = self.tab_readers(client, git);
         tabs.update(&mut readers);
-        if !tabs.has_document() {
+        if !tabs.has_tabs() {
             return false;
         }
-        // A fade darkens pinned headings and line numbers when the document scrolls.
-        ui.spacing_mut().scroll.fade.strength = 0.0;
-        let multiple = tabs.multiple();
+        let tabbed = session.is_some() || tabs.multiple();
         let patch = readers.git.as_deref().and_then(|git| git.patch.as_ref());
         let state = readers.client.file.clone();
         let waiting = state.is_none() && patch.is_none();
@@ -1023,14 +1085,27 @@ impl FileView {
                     && data.page.total_bytes <= crate::project_files::edit::MAX_EDIT_BYTES as u64);
             alternate.then(|| readers.preview.controls().0)
         });
-        let action = tabs.show(
-            ui,
-            readers.client.root.as_deref(),
-            patch,
-            waiting,
-            readers.editors,
-            switch.as_mut(),
-        );
+        let action = if tabbed || waiting {
+            tabs.show(
+                ui,
+                readers.client.root.as_deref(),
+                patch,
+                session,
+                readers.editors,
+                switch.as_mut(),
+            )
+        } else {
+            None
+        };
+        if !tabs.document_active() {
+            if let Some(action) = action {
+                tabs.apply(&ctx, &mut readers, action);
+                ctx.request_repaint();
+            }
+            return tabs.document_active();
+        }
+        // A fade darkens pinned headings and line numbers when the document scrolls.
+        ui.spacing_mut().scroll.fade.strength = 0.0;
         if let Some(state) = state {
             let root = readers.client.root.clone();
             let editor = root
@@ -1042,7 +1117,7 @@ impl FileView {
             let editable =
                 can_edit(&state) && editor.is_none_or(|editor| editor.unavailable().is_none());
             let saving = editor.is_some_and(edit::Editor::saving);
-            let close = !multiple
+            let close = !tabbed
                 && file_header(
                     ui,
                     &state,
@@ -1068,8 +1143,11 @@ impl FileView {
                     .as_ref()
                     .and_then(|root| readers.editors.active(root, &state.path))
                     .is_some_and(|editor| editor.unavailable().is_none());
+            // Tab actions refer to the strip as drawn. Never pop an image
+            // with Escape first and then apply a click to a stale tab index.
             if close
-                || (!editing
+                || (action.is_none()
+                    && !editing
                     && state.data.as_ref().is_some_and(|data| data.image.is_some())
                     && ctx.memory(|memory| memory.top_modal_layer().is_none())
                     && ui.input_mut(|input| {
@@ -1091,9 +1169,17 @@ impl FileView {
                         });
                     });
                 }
-                readers
-                    .editors
-                    .show(ui, root, &state.path, multiple || switch.is_some());
+                let mut picker = PathPicker::new(readers.client, readers.path_menu);
+                readers.editors.show(
+                    ui,
+                    root,
+                    &state.path,
+                    tabbed || switch.is_some(),
+                    &mut picker,
+                );
+                if let Some(path) = picker.selected {
+                    tabs.open(&ctx, &mut readers, &path);
+                }
             } else {
                 if !source
                     && dirty
@@ -1106,8 +1192,12 @@ impl FileView {
                 }
             }
         } else if let Some(patch) = patch {
-            if multiple {
-                crate::git_ui::diff::show_body(ui, patch);
+            if tabbed {
+                let mut picker = PathPicker::new(readers.client, readers.path_menu);
+                crate::git_ui::diff::show_body(ui, patch, &mut picker);
+                if let Some(path) = picker.selected {
+                    tabs.open(&ctx, &mut readers, &path);
+                }
             } else if crate::git_ui::diff::show(ui, patch) {
                 tabs.close_current(&ctx, &mut readers, true);
             }
@@ -1117,6 +1207,7 @@ impl FileView {
         }
         if let Some(action) = action {
             tabs.apply(&ctx, &mut readers, action);
+            ctx.request_repaint();
         }
         if let (Some(root), Some(file)) = (&readers.client.root, &readers.client.file)
             && readers.editors.finish_close(&ctx, root, &file.path)

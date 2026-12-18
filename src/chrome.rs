@@ -2,7 +2,7 @@
 use egui::{Color32, Rect, Response, Sense, Stroke, Vec2};
 mod navigation;
 pub(crate) use navigation::{
-    NAV_HEIGHT, TOOL_SIZE, breadcrumb_separator, file_breadcrumbs, heading_breadcrumbs,
+    NAV_HEIGHT, TOOL_SIZE, breadcrumb_separator, codicon, file_breadcrumbs, heading_breadcrumbs,
     preview_action,
 };
 pub const CONTROL: f32 = 32.0;

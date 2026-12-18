@@ -95,7 +95,7 @@ pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
             },
         );
     }
-    review(ui, result, false);
+    review(ui, result, None);
     close
 }
 
@@ -123,11 +123,20 @@ pub(crate) fn show_metadata(ui: &mut egui::Ui, result: &PatchResult) {
     }
 }
 
-pub(crate) fn show_body(ui: &mut egui::Ui, result: &PatchResult) {
-    review(ui, result, true);
+pub(crate) fn show_body(
+    ui: &mut egui::Ui,
+    result: &PatchResult,
+    picker: &mut crate::project_ui::PathPicker<'_>,
+) {
+    review(ui, result, Some(picker));
 }
 
-fn review(ui: &mut egui::Ui, result: &PatchResult, breadcrumbs: bool) {
+fn review(
+    ui: &mut egui::Ui,
+    result: &PatchResult,
+    picker: Option<&mut crate::project_ui::PathPicker<'_>>,
+) {
+    let breadcrumbs = picker.is_some();
     ui.painter()
         .rect_filled(ui.available_rect_before_wrap(), 0, chrome::DOCUMENT_BG);
     let locale = i18n::locale(ui.ctx());
@@ -170,24 +179,25 @@ fn review(ui: &mut egui::Ui, result: &PatchResult, breadcrumbs: bool) {
                 egui::vec2(width, bar.max_rect().height()),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    if breadcrumbs {
-                        let path = display_text(&result.path, 2000);
+                    if let Some(picker) = picker {
+                        let path = display_text(&result.path, result.path.len());
                         let limit = ui.available_width()
                             * if first_parent && width >= 240.0 {
                                 0.64
                             } else {
                                 1.0
                             };
-                        chrome::file_breadcrumbs(
+                        picker.show(
                             ui,
+                            std::path::Path::new(&result.path),
                             &path,
                             result.data.as_ref().is_some_and(|patch| patch.binary),
                             limit,
-                        )
-                        .on_hover_ui(|ui| {
-                            crate::ui_text::multiline_label(ui, &result.path);
-                            show_metadata(ui, result);
-                        });
+                            |ui| {
+                                crate::ui_text::multiline_label(ui, &result.path);
+                                show_metadata(ui, result);
+                            },
+                        );
                     }
                     if first_parent && (!breadcrumbs || width >= 240.0) {
                         if breadcrumbs {
