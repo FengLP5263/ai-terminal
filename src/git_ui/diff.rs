@@ -309,10 +309,14 @@ pub(crate) fn body(
         ui.spacing_mut().item_spacing.y = 0.0;
         let left = ui.available_rect_before_wrap().left();
         let code_left = left + gutter;
-        egui::ScrollArea::both()
-            .id_salt(&salt)
-            .auto_shrink([false, false])
-            .show_rows(ui, row_height, patch.presentation.rows.len(), |ui, rows| {
+        chrome::scroll_rows(
+            ui,
+            egui::ScrollArea::both()
+                .id_salt(&salt)
+                .auto_shrink([false, false]),
+            row_height,
+            patch.presentation.rows.len(),
+            |ui, rows| {
                 if !rows.is_empty() {
                     let first = ui.max_rect().min;
                     let response = ui
@@ -400,7 +404,8 @@ pub(crate) fn body(
                     );
                     ui.set_clip_rect(clip);
                 }
-            });
+            },
+        );
     });
 }
 

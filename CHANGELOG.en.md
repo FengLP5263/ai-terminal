@@ -4,6 +4,21 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.27.1] - 2026-12-18
+
+### Changed
+
+- The Files and Git divider follows the pointer. Drag to the right edge to temporarily hide the panel, drag back to reveal it, or release at the edge to collapse it.
+- Moved the Preview and Source toggle for Markdown and SVG to the right end of the navigation row below the tabs.
+- Scrollbars across the app, including the terminal, sidebars, editor, Git views and dialogs, keep their usual gray on hover and while dragging. The thumb has smaller rounded corners.
+
+### Fixed
+
+- Markdown preview now has the same slim scrollbar as the source editor until you hover over it. Horizontal document scrollbars sit at the bottom edge of the window.
+- Fixed undersized default Agent and Shell icons in session tabs.
+- Fixed inconsistent character heights in italic and bold italic Chinese text in the terminal.
+- Fixed bracket colors and folding after long JSON strings with many escape sequences.
+
 ## [0.27.0] - 2026-12-18
 
 ### Added

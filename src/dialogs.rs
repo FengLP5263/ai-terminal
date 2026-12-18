@@ -97,15 +97,18 @@ impl Window<'_> {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 closed = header(ui, id, title, inner_width);
                 let max_body = (ctx.content_rect().height() - HEADER_HEIGHT - 34.0).max(40.0);
-                egui::ScrollArea::vertical()
-                    .max_height(max_body)
-                    .content_margin(BODY_MARGIN)
-                    .show(ui, |ui| {
+                chrome::scroll(
+                    ui,
+                    egui::ScrollArea::vertical()
+                        .max_height(max_body)
+                        .content_margin(BODY_MARGIN),
+                    |ui| {
                         body(ui);
                         ui.set_width(width);
                         content(ui)
-                    })
-                    .inner
+                    },
+                )
+                .inner
             });
         *open &= !closed;
         result

@@ -168,10 +168,12 @@ fn table_ui(
     ui.vertical(|ui| {
         // Keep a wide table's scrollbar below the table, even inside a scrolled preview.
         ui.spacing_mut().scroll.floating = false;
-        egui::ScrollArea::horizontal()
-            .id_salt(id)
-            .auto_shrink([true, true])
-            .show(ui, |ui| {
+        chrome::scroll(
+            ui,
+            egui::ScrollArea::horizontal()
+                .id_salt(id)
+                .auto_shrink([true, true]),
+            |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (row_index, (row, sizes)) in table.rows.iter().zip(cell_sizes).enumerate() {
@@ -232,7 +234,8 @@ fn table_ui(
                         }
                     }
                 });
-            });
+            },
+        );
     });
 }
 

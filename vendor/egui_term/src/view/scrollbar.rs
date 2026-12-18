@@ -46,7 +46,7 @@ impl Geometry {
         let fraction = ((y - grab - self.track.top()) / travel).clamp(0.0, 1.0);
         ((1.0 - fraction) * self.history as f32).round() as usize
     }
-    pub fn paint(&self, painter: &Painter, hot: bool) {
+    pub fn paint(&self, painter: &Painter) {
         let width = 3.0;
         let scale = painter.ctx().pixels_per_point();
         let left = ((self.track.center().x - width * 0.5) * scale).round() / scale;
@@ -54,7 +54,7 @@ impl Geometry {
             pos2(left, self.thumb.top()),
             vec2(width, self.thumb.height()),
         );
-        painter.rect_filled(rect, 2.0, Color32::from_gray(if hot { 160 } else { 95 }));
+        painter.rect_filled(rect, 1.0, Color32::from_gray(95));
     }
 }
 impl Drag {

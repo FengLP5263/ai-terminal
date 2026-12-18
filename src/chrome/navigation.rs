@@ -30,6 +30,27 @@ pub(crate) fn preview_action(ui: &mut Ui, rect: Rect, source: &mut bool) {
     }
 }
 
+/// Both reading and editing reserve the action before measuring the path.
+pub(crate) fn file_navigation(
+    ui: &mut Ui,
+    salt: &'static str,
+    switch: Option<&mut bool>,
+    content: impl FnOnce(&mut Ui),
+) {
+    let height = if switch.is_some() {
+        TOOL_SIZE
+    } else {
+        NAV_HEIGHT
+    };
+    super::document_navigation(ui, salt, height, |bar| {
+        if let Some(source) = switch {
+            let (rect, _) = bar.allocate_exact_size(Vec2::splat(TOOL_SIZE), Sense::hover());
+            preview_action(bar, rect, source);
+        }
+        content(bar);
+    });
+}
+
 pub(crate) fn breadcrumb_separator(ui: &mut Ui) {
     let (slot, _) = ui.allocate_exact_size(vec2(ACTION_ICON, NAV_HEIGHT), Sense::hover());
     codicon(ui.painter(), slot.center(), "\u{eab6}", SECONDARY);

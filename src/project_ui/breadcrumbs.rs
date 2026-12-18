@@ -134,7 +134,7 @@ impl<'a> PathPicker<'a> {
             self.menu.reveal = false;
         }
         let mut toggle = None;
-        scroll.show_rows(ui, ROW_HEIGHT, tree.rows.len(), |ui, range| {
+        chrome::scroll_rows(ui, scroll, ROW_HEIGHT, tree.rows.len(), |ui, range| {
             for index in range {
                 let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ROW_HEIGHT));
                 match &tree.rows[index] {

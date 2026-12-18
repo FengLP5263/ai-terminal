@@ -277,15 +277,20 @@ impl Editors {
         status
     }
 
-    fn draw(
+    pub fn show(
         &mut self,
         ui: &mut egui::Ui,
-        index: usize,
+        root: &Path,
+        path: &Path,
         tabbed: bool,
+        switch: Option<&mut bool>,
         picker: &mut super::PathPicker<'_>,
     ) {
+        let Some(index) = self.index(root, path) else {
+            return;
+        };
         let editor = &mut self.entries[index];
-        editor.show(ui, tabbed, picker);
+        editor.show(ui, tabbed, switch, picker);
         if self.highlight.is_none()
             && let State::Editing { draft, style, .. } = &editor.state
             && *draft != style.text
@@ -299,19 +304,6 @@ impl Editors {
                     reply,
                 });
             }
-        }
-    }
-
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        root: &Path,
-        path: &Path,
-        tabbed: bool,
-        picker: &mut super::PathPicker<'_>,
-    ) {
-        if let Some(index) = self.index(root, path) {
-            self.draw(ui, index, tabbed, picker);
         }
     }
 }
@@ -569,20 +561,29 @@ impl Editor {
         }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, tabbed: bool, picker: &mut super::PathPicker<'_>) {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        tabbed: bool,
+        switch: Option<&mut bool>,
+        picker: &mut super::PathPicker<'_>,
+    ) {
         document_surface(ui);
         let locale = i18n::locale(ui.ctx());
         let busy = self.saving();
         let blocked = self.confirm_close || busy;
         let location = (tabbed || self.path.components().count() > 1)
             .then_some((self.root.as_path(), self.path.as_path()));
-        if let Some(Err(error)) = &self.result {
-            chrome::document_details(ui, |ui| {
-                ui.colored_label(chrome::FAILED, edit_error(error, locale))
-            });
-        }
+        let show_error = |ui: &mut egui::Ui| {
+            if let Some(Err(error)) = &self.result {
+                chrome::document_details(ui, |ui| {
+                    ui.colored_label(chrome::FAILED, edit_error(error, locale))
+                });
+            }
+        };
         let State::Editing { draft, style, .. } = &mut self.state else {
-            outline::navigation(ui, picker, location, None, None, false);
+            outline::navigation(ui, picker, location, None, None, false, switch);
+            show_error(ui);
             if matches!(&self.state, State::Loading(_)) {
                 chrome::document_details(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -602,9 +603,17 @@ impl Editor {
         if outline.is_none() && location.is_none() {
             ui.add_space(4.0);
         }
-        let jump_to =
-            outline::navigation(ui, picker, location, outline, self.visible_section, ready)
-                .or(pending_jump);
+        let jump_to = outline::navigation(
+            ui,
+            picker,
+            location,
+            outline,
+            self.visible_section,
+            ready,
+            switch,
+        )
+        .or(pending_jump);
+        show_error(ui);
         if let Some(line) = jump_to {
             self.collapsed.retain(|range| !range.hides(line));
         }
@@ -612,13 +621,15 @@ impl Editor {
         let height = editor_bounds.height().max(1.0);
         let menu_open = outline::menu_open(ui);
         let wrap = outline.is_some();
-        egui::ScrollArea::new([!wrap, true])
-            // Apply cursor reveal requests before the next keystroke (e.g. End, Home).
-            .animated(false)
-            .id_salt(id)
-            .auto_shrink([false, false])
-            .max_height(height)
-            .show_viewport(ui, |ui, scroll_viewport| {
+        chrome::scroll_viewport(
+            ui,
+            egui::ScrollArea::new([!wrap, true])
+                // Apply cursor reveal requests before the next keystroke (e.g. End, Home).
+                .animated(false)
+                .id_salt(id)
+                .auto_shrink([false, false])
+                .max_height(height),
+            |ui, scroll_viewport| {
                 // ScrollArea snaps the content origin to pixels but retains a fractional
                 // offset. Anchor the gutter, text and sticky rows to the unscrolled bounds.
                 let viewport = egui::Rect::from_min_size(editor_bounds.min, scroll_viewport.size())
@@ -846,7 +857,8 @@ impl Editor {
                 if std::mem::take(&mut self.focus) && !super::search_has_focus(ui.ctx()) {
                     response.request_focus();
                 }
-            });
+            },
+        );
         if save {
             self.save(ui.ctx());
         }

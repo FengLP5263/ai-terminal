@@ -188,17 +188,20 @@ fn tooltip(
         seconds / 60 % 60,
         seconds % 60
     ));
-    egui::ScrollArea::vertical()
-        .id_salt(("commit-message", &commit.id))
-        .max_height(220.0)
-        .show(ui, |ui| {
+    chrome::scroll(
+        ui,
+        egui::ScrollArea::vertical()
+            .id_salt(("commit-message", &commit.id))
+            .max_height(220.0),
+        |ui| {
             ui.add(
                 egui::Label::new(message_text(
                     data.map_or(commit.subject.as_str(), |d| d.message.as_str()),
                 ))
                 .wrap(),
             );
-        });
+        },
+    );
     if let Some(data) = data {
         totals(ui, data);
     }

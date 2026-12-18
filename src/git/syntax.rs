@@ -193,6 +193,26 @@ impl LineSyntax {
         let mut styles =
             RangedHighlightIterator::new(&mut self.highlight, &operations, line, highlighter);
         let mut tokens = Vec::<Token>::new();
+        let mut compact = false;
+        let mut append = |token: Token| {
+            // Limit paint data, not lexical state. Even an unpainted suffix can close
+            // an outer bracket or open a block that continues on the next line.
+            if tokens.len() > limit {
+                return;
+            }
+            if !tokens
+                .last_mut()
+                .is_some_and(|last| last.merge(&token, compact))
+            {
+                tokens.push(token);
+            }
+            if !compact && tokens.len() > limit {
+                // Many escape sequences can exhaust the budget inside one string.
+                // Keep its base color and the boundaries needed for folding.
+                compact = true;
+                tokens.dedup_by(|next, previous| previous.merge(next, true));
+            }
+        };
         for (range, operation) in ScopeRangeIterator::new(&operations, line) {
             self.scopes.apply(operation).ok()?;
             if range.is_empty() {
@@ -200,9 +220,6 @@ impl LineSyntax {
             }
             let (style, _, styled) = styles.next()?;
             debug_assert_eq!(range, styled);
-            if tokens.len() > limit {
-                continue;
-            }
             let scopes = self.scopes.as_slice();
             let is_comment = scopes.iter().any(|scope| comment.is_prefix_of(*scope));
             let documentation = scopes.iter().any(|scope| {
@@ -234,51 +251,54 @@ impl LineSyntax {
                     };
                     let offset = range.start + offset;
                     if start < offset {
-                        append_token(
-                            &mut tokens,
-                            Token {
-                                end: offset as u32,
-                                ..token
-                            },
-                        );
+                        append(Token {
+                            end: offset as u32,
+                            ..token
+                        });
                     }
                     start = offset + 1;
-                    append_token(
-                        &mut tokens,
-                        Token {
-                            end: start as u32,
-                            color,
-                            ..token
-                        },
-                    );
+                    append(Token {
+                        end: start as u32,
+                        color,
+                        ..token
+                    });
                 }
                 if start == range.end {
                     continue;
                 }
             }
-            append_token(&mut tokens, token);
+            append(token);
         }
         // Flush scope changes at the end of the line even if no text follows them.
         let _ = styles.next();
         if tokens.len() > limit {
             tokens.clear();
-            if let Some(stack) = &mut self.brackets {
-                stack.clear();
-            }
         }
         Some(tokens)
     }
 }
 
-fn append_token(tokens: &mut Vec<Token>, token: Token) {
-    if let Some(last) = tokens.last_mut().filter(|last| {
-        last.color == token.color
-            && last.literal_or_comment == token.literal_or_comment
-            && last.italics == token.italics
-    }) {
-        last.end = token.end;
-    } else {
-        tokens.push(token);
+impl Token {
+    fn merge(&mut self, next: &Self, compact: bool) -> bool {
+        if self.literal_or_comment != next.literal_or_comment {
+            return false;
+        }
+        if self.color != next.color || self.italics != next.italics {
+            if !compact {
+                return false;
+            }
+            if !self.literal_or_comment {
+                // Preserve the matching colors of brackets on the dense row itself.
+                if BRACKET_COLORS.contains(&self.color) || BRACKET_COLORS.contains(&next.color) {
+                    return false;
+                }
+                let [r, g, b, _] = crate::chrome::CODE_TEXT.to_array();
+                self.color = [r, g, b];
+                self.italics = false;
+            }
+        }
+        self.end = next.end;
+        true
     }
 }
 
@@ -535,6 +555,51 @@ mod tests {
         assert_eq!(at(new, text, "true"), [214, 214, 221]);
         assert_eq!(p.indent_width, 2);
     }
+    #[test]
+    fn json_brackets_survive_long_escaped_strings_and_dense_rows() {
+        let command = serde_json::to_string(&"cmd(\"file}]\") ".repeat(180)).unwrap();
+        let dense = format!("    {{\"items\": [{}]}},", "0,".repeat(300) + "1");
+        // Too many distinct literals even after compacting. Its final ] still counts.
+        let overflow = format!(
+            "    \"many\": {}",
+            serde_json::to_string(&vec!["}"; 300]).unwrap()
+        );
+        let source = [
+            "{",
+            "  \"options\": {",
+            "    \"allow\": [",
+            &command,
+            "    ],",
+            "    \"dense\":",
+            &dense,
+            &overflow,
+            "  }",
+            "}",
+        ];
+        serde_json::from_str::<serde_json::Value>(&source.join("\n")).unwrap();
+        let lines: Vec<_> = source
+            .iter()
+            .enumerate()
+            .map(|(i, text)| line(PatchKind::Context, None, Some(i as u64 + 1), text))
+            .collect();
+        let result = prepare("settings.local.json", &lines, || false);
+        for (index, needle, depth) in [
+            (4, "]", 2),
+            (6, "]", 0),
+            (6, "}", 2),
+            (8, "}", 1),
+            (9, "}", 0),
+        ] {
+            assert_eq!(
+                at(&result.rows[index], source[index], needle),
+                BRACKET_COLORS[depth]
+            );
+        }
+        assert_eq!(at(&result.rows[3], &command, "cmd"), STRING);
+        assert!(result.rows[7].tokens.is_empty());
+        assert!(result.rows.iter().all(|r| r.tokens.len() <= 256));
+    }
+
     #[test]
     fn qoder_typescript_colors_and_matched_brackets_preserve_string_contents() {
         let source = [

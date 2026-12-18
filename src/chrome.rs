@@ -1,10 +1,12 @@
 //! Compact desktop workbench tokens and shared vector controls.
 use egui::{Color32, Rect, Response, Sense, Stroke, Vec2};
 mod navigation;
+mod scroll;
 pub(crate) use navigation::{
-    NAV_HEIGHT, TOOL_SIZE, breadcrumb_separator, codicon, file_breadcrumbs, heading_breadcrumbs,
-    preview_action,
+    NAV_HEIGHT, TOOL_SIZE, breadcrumb_separator, codicon, file_breadcrumbs, file_navigation,
+    heading_breadcrumbs, preview_action,
 };
+pub(crate) use scroll::{scroll, scroll_rows, scroll_viewport, scrollable_combo};
 pub const CONTROL: f32 = 32.0;
 pub const ACTION_ICON: f32 = 16.0;
 pub const AVATAR: f32 = 32.0;

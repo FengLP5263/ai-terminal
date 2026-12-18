@@ -744,11 +744,13 @@ impl Previews {
         }
         let locale = crate::i18n::locale(ui.ctx());
         ui.separator();
-        egui::ScrollArea::horizontal()
-            .id_salt("pasted-images")
-            .stick_to_right(true)
-            .max_height(66.0)
-            .show(ui, |ui| {
+        crate::chrome::scroll(
+            ui,
+            egui::ScrollArea::horizontal()
+                .id_salt("pasted-images")
+                .stick_to_right(true)
+                .max_height(66.0),
+            |ui| {
                 ui.horizontal(|ui| {
                     let positions: HashMap<_, _> =
                         self.draft.as_ref().map_or_else(HashMap::new, |draft| {
@@ -781,7 +783,8 @@ impl Previews {
                         }
                     }
                 });
-            });
+            },
+        );
     }
 
     pub fn show_expanded(&mut self, ctx: &egui::Context) -> bool {

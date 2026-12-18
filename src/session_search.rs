@@ -195,7 +195,7 @@ impl Search {
             if reset_results {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
-            scroll.show(ui, |ui| {
+            chrome::scroll(ui, scroll, |ui| {
                 ui.set_min_height(result_height);
                 if results.is_empty() {
                     ui.label(locale.text("没有匹配的会话", "No matching sessions"));

@@ -280,15 +280,16 @@ pub(super) fn navigation(
     outline: Option<&Outline>,
     section: Option<usize>,
     ready: bool,
+    switch: Option<&mut bool>,
 ) -> Option<usize> {
     let heading_list = outline.filter(|outline| !outline.headings.is_empty());
-    if location.is_none() && heading_list.is_none() {
+    if location.is_none() && heading_list.is_none() && switch.is_none() {
         return None;
     }
     let locale = i18n::locale(ui.ctx());
     let mut target = None;
     let menu_id = ui.make_persistent_id("source-chapters");
-    chrome::document_navigation(ui, "source-navigation", chrome::NAV_HEIGHT, |bar| {
+    chrome::file_navigation(ui, "source-navigation", switch, |bar| {
         let height = bar.max_rect().height();
         let content_width = bar.available_width().max(0.0);
         bar.allocate_ui_with_layout(
@@ -339,7 +340,8 @@ pub(super) fn navigation(
                                     (section.unwrap_or(0) as f32 + 0.5) * step - height / 2.0;
                                 scroll = scroll.vertical_scroll_offset(offset.max(0.0));
                             }
-                            scroll.show_rows(ui, 26.0, outline.headings.len(), |ui, range| {
+                            let count = outline.headings.len();
+                            chrome::scroll_rows(ui, scroll, 26.0, count, |ui, range| {
                                 for index in range {
                                     let heading = &outline.headings[index];
                                     ui.allocate_ui_with_layout(

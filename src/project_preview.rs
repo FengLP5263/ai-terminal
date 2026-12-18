@@ -235,6 +235,43 @@ impl View {
         data: &Arc<Document>,
         path: &Path,
     ) -> Option<PathBuf> {
+        Self::reading_navigation(ui, data, None);
+        self.show_contents(ui, client, data, path)
+    }
+
+    pub(crate) fn reading_navigation(
+        ui: &mut egui::Ui,
+        data: &Document,
+        switch: Option<&mut bool>,
+    ) {
+        let paged = data.page.next.is_some() || data.page.cursor.offset > 0;
+        if switch.is_none() && (data.media.is_some() || data.image.is_some() || paged) {
+            return;
+        }
+        let label = if let Some(image) = &data.image {
+            image.format.to_string()
+        } else {
+            format!("{} · {}", data.encoding, byte_size(data.page.total_bytes))
+        };
+        chrome::file_navigation(ui, "document-reading-navigation", switch, |bar| {
+            let width = bar.available_width().max(0.0);
+            bar.allocate_ui_with_layout(
+                egui::vec2(width, bar.max_rect().height()),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(label).weak()).truncate());
+                },
+            );
+        });
+    }
+
+    pub(crate) fn show_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        client: &mut FileClient,
+        data: &Arc<Document>,
+        path: &Path,
+    ) -> Option<PathBuf> {
         self.select(ui.ctx(), path, data);
         if let Some(media) = &data.media {
             match self.media_player(ui.ctx(), media) {
@@ -261,33 +298,7 @@ impl View {
         let preview_available = data.markdown.is_some();
         let mut previous = false;
         let mut next = false;
-        if data.image.is_none() && !paged {
-            chrome::document_navigation(
-                ui,
-                "document-reading-navigation",
-                chrome::NAV_HEIGHT,
-                |bar| {
-                    let width = bar.available_width().max(0.0);
-                    bar.allocate_ui_with_layout(
-                        egui::vec2(width, bar.max_rect().height()),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(format!(
-                                        "{} · {}",
-                                        data.encoding,
-                                        byte_size(data.page.total_bytes),
-                                    ))
-                                    .weak(),
-                                )
-                                .truncate(),
-                            );
-                        },
-                    );
-                },
-            );
-        } else {
+        if data.image.is_some() || paged {
             chrome::document_details(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if is_markdown && !preview_available {
@@ -465,10 +476,12 @@ impl View {
             |zoom| zoom * points_per_pixel,
         );
         let size = original * scale;
-        egui::ScrollArea::both()
-            .id_salt(("project-image", self.reading_view))
-            .auto_shrink([false, false])
-            .show_viewport(ui, |ui, viewport| {
+        chrome::scroll_viewport(
+            ui,
+            egui::ScrollArea::both()
+                .id_salt(("project-image", self.reading_view))
+                .auto_shrink([false, false]),
+            |ui, viewport| {
                 let (canvas, _) =
                     ui.allocate_exact_size(viewport.size().max(size), egui::Sense::hover());
                 let rect = egui::Rect::from_center_size(canvas.center(), size);
@@ -484,7 +497,8 @@ impl View {
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
-            });
+            },
+        );
     }
     fn show_markdown(&mut self, ui: &mut egui::Ui, path: &Path) {
         ui.style_mut().override_font_id = None;
@@ -492,21 +506,22 @@ impl View {
         let scroll = &mut ui.spacing_mut().scroll;
         scroll.floating = true;
         scroll.floating_allocated_width = 15.0;
-        scroll.floating_width = 9.0;
+        // Inherit the thin resting width from the editor style, keeping the full grab zone.
         scroll.bar_width = 9.0;
         scroll.dormant_handle_opacity = 0.15;
         scroll.active_handle_opacity = 0.35;
-        scroll.interact_handle_opacity = 0.55;
         scroll.dormant_background_opacity = 0.0;
         scroll.active_background_opacity = 0.0;
         scroll.bar_inner_margin = 6.0;
         scroll.bar_outer_margin = 0.0;
         let target = self.pending_anchor.take();
         let mut links = vec![];
-        egui::ScrollArea::vertical()
-            .id_salt(("project-markdown", self.reading_view))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        chrome::scroll(
+            ui,
+            egui::ScrollArea::vertical()
+                .id_salt(("project-markdown", self.reading_view))
+                .auto_shrink([false, false]),
+            |ui| {
                 // Qoder's bundled Code-OSS markdown.css applies 26px on both html and body.
                 // Shrink only when the pane cannot fit the two insets and a word.
                 let available = ui.available_width();
@@ -526,7 +541,8 @@ impl View {
                         ui.add_space(24.0);
                     });
                 });
-            });
+            },
+        );
         for link in links {
             if let Some(anchor) = link.strip_prefix('#') {
                 self.pending_anchor = Some(anchor.to_owned());
@@ -560,10 +576,12 @@ fn code_block(ui: &mut egui::Ui, patch: &FilePatch, source: &str, id: egui::Id) 
                 ui.spacing_mut().scroll.bar_width = 6.0;
                 ui.spacing_mut().scroll.bar_inner_margin = 4.0;
                 ui.spacing_mut().scroll.bar_outer_margin = 0.0;
-                egui::ScrollArea::horizontal()
-                    .id_salt(("markdown-code", id))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
+                chrome::scroll(
+                    ui,
+                    egui::ScrollArea::horizontal()
+                        .id_salt(("markdown-code", id))
+                        .auto_shrink([false, true]),
+                    |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let font = crate::appearance::code_font();
                         for row in &patch.presentation.rows {
@@ -588,7 +606,8 @@ fn code_block(ui: &mut egui::Ui, patch: &FilePatch, source: &str, id: egui::Id) 
                                 chrome::TEXT,
                             );
                         }
-                    });
+                    },
+                );
             });
     });
 }
