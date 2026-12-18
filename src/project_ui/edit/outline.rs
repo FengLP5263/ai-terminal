@@ -275,6 +275,7 @@ pub(super) fn menu_open(ui: &Ui) -> bool {
 
 pub(super) fn navigation(
     ui: &mut Ui,
+    picker: &mut super::super::PathPicker<'_>,
     location: Option<(&Path, &Path)>,
     outline: Option<&Outline>,
     section: Option<usize>,
@@ -298,12 +299,9 @@ pub(super) fn navigation(
                 if let Some((root, path)) = location {
                     let width =
                         ui.available_width() * if heading_list.is_some() { 0.5 } else { 1.0 };
-                    chrome::file_breadcrumbs(ui, &path.to_string_lossy(), false, width)
-                        .interact(Sense::click())
-                        .on_hover_ui(|ui| {
-                            ui_text::multiline_label(ui, &root.join(path).to_string_lossy());
-                        })
-                        .context_menu(|ui| super::super::copy_path_menu(ui, Some(root), path));
+                    picker.show(ui, path, &path.to_string_lossy(), false, width, |ui| {
+                        ui_text::multiline_label(ui, &root.join(path).to_string_lossy());
+                    });
                     if heading_list.is_some() {
                         chrome::breadcrumb_separator(ui);
                     }

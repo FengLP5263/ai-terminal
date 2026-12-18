@@ -1,11 +1,34 @@
 use super::{chrome, file_icons, i18n};
-use crate::ui_text;
 use crate::{
     git::{GitClient, PatchResult, PatchSource},
     project_files::{FileBookmark, FileClient},
     project_preview::{View, ViewBookmark},
 };
+use crate::{
+    model::{Agent, SessionAvatar},
+    sidebar::Icons,
+    ui_text,
+};
 use std::path::{Path, PathBuf};
+
+pub struct SessionTab<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub agent: Agent,
+    pub avatar: SessionAvatar,
+    pub icons: &'a Icons,
+}
+
+const TAB_HEIGHT: f32 = 36.0;
+const TAB_WIDTH: f32 = 136.0;
+const CLOSE_WIDTH: f32 = 26.0;
+
+fn tab_icon(rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_center_size(
+        rect.left_center() + egui::vec2(16.0, 0.0),
+        egui::Vec2::splat(14.0),
+    )
+}
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 enum Target {
@@ -41,6 +64,7 @@ pub struct DocumentTabs {
 #[derive(Default)]
 pub(super) struct Tabs {
     entries: Vec<Tab>,
+    // None selects the live session without removing any of its documents.
     active: Option<usize>,
     reveal: bool,
     viewport_width: Option<f32>,
@@ -51,6 +75,7 @@ pub(super) struct Readers<'a> {
     pub git: Option<&'a mut GitClient>,
     pub preview: &'a mut View,
     pub editors: &'a mut super::edit::Editors,
+    pub path_menu: &'a mut super::breadcrumbs::MenuState,
 }
 
 impl Readers<'_> {
@@ -70,7 +95,7 @@ impl Readers<'_> {
 }
 
 pub(super) enum TabAction {
-    Select(usize),
+    Select(Option<usize>),
     Close(usize),
 }
 
@@ -169,7 +194,7 @@ impl Tabs {
         self.track(readers.client, readers.git.as_deref());
         let index = self.index(Target::File(path.into()));
         if self.active != Some(index) {
-            self.select(ctx, readers, index);
+            self.select(ctx, readers, Some(index));
         }
     }
 
@@ -194,7 +219,9 @@ impl Tabs {
 
     pub fn save(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>) -> Option<DocumentTabs> {
         self.track(readers.client, readers.git.as_deref());
-        self.active?;
+        if self.entries.is_empty() {
+            return None;
+        }
         let root = readers.client.root.clone()?;
         self.remember(ctx, readers);
         Some(DocumentTabs {
@@ -211,10 +238,10 @@ impl Tabs {
         }
     }
 
-    fn select(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, index: usize) {
+    fn select(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, index: Option<usize>) {
         self.remember(ctx, readers);
         readers.close_diff();
-        self.active = Some(index);
+        self.active = index;
         self.reveal = true;
         self.resume(readers);
     }
@@ -235,7 +262,7 @@ impl Tabs {
             && !readers.editors.close_tab(ctx, root, path)
         {
             if self.active != Some(index) {
-                self.select(ctx, readers, index);
+                self.select(ctx, readers, Some(index));
             }
             return false;
         }
@@ -281,8 +308,12 @@ impl Tabs {
         }
     }
 
-    pub fn has_document(&self) -> bool {
+    pub fn document_active(&self) -> bool {
         self.active.is_some()
+    }
+
+    pub fn has_tabs(&self) -> bool {
+        !self.entries.is_empty()
     }
 
     pub fn multiple(&self) -> bool {
@@ -294,20 +325,16 @@ impl Tabs {
         ui: &mut egui::Ui,
         root: Option<&Path>,
         patch: Option<&PatchResult>,
-        waiting: bool,
+        session: Option<SessionTab<'_>>,
         editors: &super::edit::Editors,
         switch: Option<&mut bool>,
     ) -> Option<TabAction> {
-        let active = self.active?;
-        let tab = &mut self.entries[active];
-        if let Target::Diff(source, path) = &tab.target
+        if let Some(tab) = self.active.map(|active| &mut self.entries[active])
+            && let Target::Diff(source, path) = &tab.target
             && let Some(patch) = patch.filter(|p| p.source == *source && p.path == *path)
             && let Some(data) = &patch.data
         {
             tab.binary = data.binary;
-        }
-        if !self.multiple() && !waiting {
-            return None;
         }
         let band = ui.available_rect_before_wrap();
         let rail = if switch.is_some() {
@@ -315,19 +342,24 @@ impl Tabs {
         } else {
             0.0
         };
-        let tab_width = (band.width() - rail).max(1.0);
-        let resized = self
-            .viewport_width
-            .replace(tab_width)
-            .is_some_and(|previous| (previous - tab_width).abs() >= 0.5);
-        let reveal = std::mem::take(&mut self.reveal) || resized;
         let locale = i18n::locale(ui.ctx());
         let font = super::navigation_font(ui);
-        let mut change = None;
-        let mut close = None;
+        let mut action = None;
         let spacing = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
-        let height = 36.0;
+        let height = TAB_HEIGHT;
+        // Keep every tab on the same grid, allowing for revision badges
+        // when comparisons are open and reserving room for one file on narrow panes.
+        let preferred = if self
+            .entries
+            .iter()
+            .any(|tab| matches!(tab.target, Target::Diff(..)))
+        {
+            TAB_WIDTH + 40.0
+        } else {
+            TAB_WIDTH
+        };
+        let width = preferred.min(((band.width() - chrome::TOOL_SIZE - 12.0) * 0.5).max(88.0));
         let divider = egui::Stroke::new(
             1.0 / ui.pixels_per_point(),
             egui::Color32::from_rgb(48, 48, 45),
@@ -346,9 +378,28 @@ impl Tabs {
             );
             chrome::preview_action(ui, rect, source);
         }
-        ui.scope(|ui| {
-            ui.set_max_width(tab_width);
-            ui.set_clip_rect(ui.clip_rect().intersect(band.with_max_x(band.left()+tab_width)));
+        let session_width = session.map_or(0.0, |session| {
+            let compact = band.width() < 2.0 * 88.0 + chrome::TOOL_SIZE + 12.0;
+            let size = egui::vec2(if compact { height } else { width }, height);
+            let rect = egui::Rect::from_min_size(band.min, size);
+            if session_tab(ui, session, self.active.is_none(), rect, divider)
+                && self.active.is_some()
+            {
+                action = Some(TabAction::Select(None));
+            }
+            size.x
+        });
+        let tab_width = (band.width() - rail - session_width).max(1.0);
+        let resized = self
+            .viewport_width
+            .replace(tab_width)
+            .is_some_and(|previous| (previous - tab_width).abs() >= 0.5);
+        let reveal = std::mem::take(&mut self.reveal) || resized;
+        let mut viewport = band;
+        viewport.min.x += session_width;
+        viewport.max.x = viewport.left() + tab_width;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(viewport), |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(viewport));
             ui.spacing_mut().scroll = egui::style::ScrollStyle {
                 bar_width: 4.0,
                 floating_width: 2.0,
@@ -370,12 +421,13 @@ impl Tabs {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         for (index, tab) in self.entries.iter().enumerate() {
+                            let active = self.active == Some(index);
                             let path = tab.target.path();
                             let name = path
                                 .file_name()
                                 .unwrap_or(path.as_os_str())
                                 .to_string_lossy();
-                            let close_width = 26.0;
+                            let close_width = CLOSE_WIDTH;
                             let badge = match &tab.target {
                                 Target::File(_) => None,
                                 Target::Diff(PatchSource::Commit(id), _) => {
@@ -388,10 +440,11 @@ impl Tabs {
                             .map(|text| {
                                 ui.painter()
                                     .layout_no_wrap(text, font.clone(), chrome::SECONDARY)
-                            });
+                            })
+                            .filter(|badge| width - close_width - badge.size().x >= 68.0);
                             let badge_width = badge.as_ref().map_or(0.0, |g| g.size().x + 8.0);
                             let padding = 32.0 + close_width + badge_width;
-                            let color = if index == active {
+                            let color = if active {
                                 chrome::TEXT
                             } else {
                                 chrome::SECONDARY
@@ -401,10 +454,9 @@ impl Tabs {
                                 &name,
                                 font.clone(),
                                 color,
-                                172.0,
+                                (width - padding).max(1.0),
                                 1,
                             );
-                            let width = (galley.size().x + padding).clamp(80.0, 172.0 + padding);
                             let (_, rect) = ui.allocate_space(egui::vec2(width, height));
                             let mut open_rect = rect;
                             open_rect.max.x -= close_width;
@@ -430,7 +482,7 @@ impl Tabs {
                                             }
                                         };
                                     }
-                                    if let Some(patch) = patch.filter(|_| index == active) {
+                                    if let Some(patch) = patch.filter(|_| active) {
                                         crate::git_ui::diff::show_metadata(ui, patch);
                                     }
                                 });
@@ -439,49 +491,19 @@ impl Tabs {
                                 egui::WidgetInfo::selected(
                                     egui::WidgetType::Button,
                                     true,
-                                    active == index,
+                                    active,
                                     &*name,
                                 )
                             });
-                            let hovered = ui.rect_contains_pointer(rect);
-                            if active == index || hovered {
-                                ui.painter().rect_filled(
-                                    if active == index {
-                                        rect.expand2(egui::vec2(0.0, divider.width / 2.0))
-                                    } else {
-                                        rect
-                                    },
-                                    0,
-                                    if active == index {
-                                        chrome::DOCUMENT_BG
-                                    } else {
-                                        chrome::HOVER
-                                    },
+                            let hovered = paint_tab(ui, rect, active, divider);
+                            if active && reveal {
+                                ui.scroll_to_rect_animation(
+                                    rect,
+                                    (rect.width() > tab_width).then_some(egui::Align::Max),
+                                    egui::style::ScrollAnimation::none(),
                                 );
                             }
-                            if active == index {
-                                ui.painter().hline(
-                                    rect.x_range(),
-                                    rect.top() + 1.0,
-                                    egui::Stroke::new(1.0, chrome::WORKING),
-                                );
-                                if reveal {
-                                    ui.scroll_to_rect_animation(
-                                        rect,
-                                        (rect.width() > tab_width).then_some(egui::Align::Max),
-                                        egui::style::ScrollAnimation::none(),
-                                    );
-                                }
-                            }
-                            ui.painter().vline(
-                                rect.right() - divider.width / 2.0,
-                                rect.y_range(),
-                                divider,
-                            );
-                            let icon = egui::Rect::from_center_size(
-                                egui::pos2(rect.left() + 16.0, rect.center().y),
-                                egui::Vec2::splat(14.0),
-                            );
+                            let icon = tab_icon(rect);
                             file_icons::icon(path.to_string_lossy().as_ref(), tab.binary)
                                 .paint(ui, icon);
                             let label = egui::Rect::from_min_max(
@@ -498,8 +520,8 @@ impl Tabs {
                                     - egui::vec2(badge.size().x + 3.0, badge.size().y / 2.0);
                                 ui.painter().galley(origin, badge, chrome::SECONDARY);
                             }
-                            if button.clicked() && index != active {
-                                change = Some(index);
+                            if button.clicked() && !active {
+                                action = Some(TabAction::Select(Some(index)));
                             }
                             {
                                 let hit = egui::Rect::from_min_max(
@@ -513,12 +535,19 @@ impl Tabs {
                                 if super::document_close(
                                     ui,
                                     hit,
-                                    ui.make_persistent_id(("close-document-tab", &tab.target)),
+                                    if self.multiple() {
+                                        ui.make_persistent_id(("close-document-tab", &tab.target))
+                                    } else {
+                                        egui::Id::new(match tab.target {
+                                            Target::File(_) => "project-document-close",
+                                            Target::Diff(..) => "git-diff-close",
+                                        })
+                                    },
                                     unsaved,
                                     saving,
-                                    active == index || hovered,
+                                    active || hovered,
                                 ) {
-                                    close = Some(index);
+                                    action = Some(TabAction::Close(index));
                                 }
                             }
                         }
@@ -526,8 +555,93 @@ impl Tabs {
                 });
         });
         ui.spacing_mut().item_spacing.y = spacing;
-        close
-            .map(TabAction::Close)
-            .or_else(|| change.map(TabAction::Select))
+        action
     }
+}
+
+fn paint_tab(ui: &egui::Ui, rect: egui::Rect, active: bool, divider: egui::Stroke) -> bool {
+    let hovered = ui.rect_contains_pointer(rect);
+    if active {
+        ui.painter().rect_filled(
+            rect.expand2(egui::vec2(0.0, divider.width / 2.0)),
+            0,
+            chrome::DOCUMENT_BG,
+        );
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top() + 1.0,
+            egui::Stroke::new(1.0, chrome::WORKING),
+        );
+    } else if hovered {
+        ui.painter().rect_filled(rect, 0, chrome::HOVER);
+    }
+    ui.painter()
+        .vline(rect.right() - divider.width / 2.0, rect.y_range(), divider);
+    hovered
+}
+
+// Keep the terminal reachable even when the file strip overflows.
+fn session_tab(
+    ui: &mut egui::Ui,
+    session: SessionTab<'_>,
+    active: bool,
+    rect: egui::Rect,
+    divider: egui::Stroke,
+) -> bool {
+    let name = session.name;
+    let title = i18n::tr(ui.ctx(), "终端", "Terminal");
+    let response = ui
+        .interact(
+            rect,
+            egui::Id::new("project-session-tab"),
+            egui::Sense::click(),
+        )
+        .on_hover_ui(|ui| {
+            ui_text::multiline_label(ui, &format!("{title} · {name}"));
+        });
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            active,
+            format!("{title} · {name}"),
+        )
+    });
+    let hovered = paint_tab(ui, rect, active, divider);
+    let mut icon = tab_icon(rect);
+    if rect.width() <= TAB_HEIGHT {
+        icon.set_center(rect.center());
+    } else {
+        let font = super::navigation_font(ui);
+        let color = if active {
+            chrome::TEXT
+        } else {
+            chrome::SECONDARY
+        };
+        let left = icon.right() + 5.0;
+        let label = ui_text::layout_font_rows(
+            ui.ctx(),
+            name,
+            font.clone(),
+            color,
+            rect.right() - left - 10.0,
+            1,
+        );
+        let pos = egui::pos2(left, rect.center().y - label.size().y * 0.5);
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        painter.galley(pos, label.clone(), color);
+        ui_text::paint_emoji(&painter, pos, &label, font.size, color);
+    }
+    session.icons.paint_avatar(
+        ui.painter(),
+        icon,
+        session.agent,
+        session.avatar,
+        egui::Id::new(("tab-avatar", session.id)),
+        hovered,
+    );
+    if response.clicked() {
+        response.surrender_focus();
+    }
+    response.clicked()
 }

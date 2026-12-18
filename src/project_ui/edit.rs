@@ -277,9 +277,15 @@ impl Editors {
         status
     }
 
-    fn draw(&mut self, ui: &mut egui::Ui, index: usize, tabbed: bool) {
+    fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        index: usize,
+        tabbed: bool,
+        picker: &mut super::PathPicker<'_>,
+    ) {
         let editor = &mut self.entries[index];
-        editor.show(ui, tabbed);
+        editor.show(ui, tabbed, picker);
         if self.highlight.is_none()
             && let State::Editing { draft, style, .. } = &editor.state
             && *draft != style.text
@@ -296,9 +302,16 @@ impl Editors {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, root: &Path, path: &Path, tabbed: bool) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        root: &Path,
+        path: &Path,
+        tabbed: bool,
+        picker: &mut super::PathPicker<'_>,
+    ) {
         if let Some(index) = self.index(root, path) {
-            self.draw(ui, index, tabbed);
+            self.draw(ui, index, tabbed, picker);
         }
     }
 }
@@ -556,7 +569,7 @@ impl Editor {
         }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, tabbed: bool) {
+    fn show(&mut self, ui: &mut egui::Ui, tabbed: bool, picker: &mut super::PathPicker<'_>) {
         document_surface(ui);
         let locale = i18n::locale(ui.ctx());
         let busy = self.saving();
@@ -569,7 +582,7 @@ impl Editor {
             });
         }
         let State::Editing { draft, style, .. } = &mut self.state else {
-            outline::navigation(ui, location, None, None, false);
+            outline::navigation(ui, picker, location, None, None, false);
             if matches!(&self.state, State::Loading(_)) {
                 chrome::document_details(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -589,12 +602,14 @@ impl Editor {
         if outline.is_none() && location.is_none() {
             ui.add_space(4.0);
         }
-        let jump_to = outline::navigation(ui, location, outline, self.visible_section, ready)
-            .or(pending_jump);
+        let jump_to =
+            outline::navigation(ui, picker, location, outline, self.visible_section, ready)
+                .or(pending_jump);
         if let Some(line) = jump_to {
             self.collapsed.retain(|range| !range.hides(line));
         }
-        let height = ui.available_height().max(1.0);
+        let editor_bounds = ui.available_rect_before_wrap();
+        let height = editor_bounds.height().max(1.0);
         let menu_open = outline::menu_open(ui);
         let wrap = outline.is_some();
         egui::ScrollArea::new([!wrap, true])
@@ -604,11 +619,11 @@ impl Editor {
             .auto_shrink([false, false])
             .max_height(height)
             .show_viewport(ui, |ui, scroll_viewport| {
-                let viewport = egui::Rect::from_min_size(
-                    ui.max_rect().min + scroll_viewport.min.to_vec2(),
-                    scroll_viewport.size(),
-                )
-                .intersect(ui.clip_rect());
+                // ScrollArea snaps the content origin to pixels but retains a fractional
+                // offset. Anchor the gutter, text and sticky rows to the unscrolled bounds.
+                let viewport = egui::Rect::from_min_size(editor_bounds.min, scroll_viewport.size())
+                    .intersect(ui.clip_rect());
+                ui.shrink_clip_rect(viewport);
                 let viewport_top = viewport.top();
                 let font = crate::appearance::code_font();
                 let (digit_width, space_width) = ui.fonts_mut(|fonts| {

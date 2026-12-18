@@ -945,7 +945,7 @@ impl App {
             && !self.confirm_file_exit
             && self.git.as_ref().is_none_or(|g| g.patch.is_none())
             && self.project_files.file.is_none()
-            && !self.project_view.has_documents()
+            && !self.project_view.document_active()
             && self.closing.is_none()
     }
     fn sync_visibility(&self) {
@@ -1202,7 +1202,7 @@ impl App {
             .find(|s| Some(&s.spec.id) == self.active.as_ref())
             .map(|s| s.spec.directory.as_path());
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
-        let had_tabs = self.project_view.has_documents();
+        let was_document_active = self.project_view.document_active();
         let had_diff = self.git.as_ref().is_some_and(|g| g.patch.is_some());
         if let Some(git) = &mut self.git {
             if git.set_directory(active_directory) {
@@ -1251,7 +1251,7 @@ impl App {
                 .ensure_directory(std::path::Path::new(""));
         }
         if had_document != self.project_files.file.is_some()
-            || had_tabs != self.project_view.has_documents()
+            || was_document_active != self.project_view.document_active()
         {
             self.sync_visibility();
         }
@@ -1710,7 +1710,15 @@ impl App {
             .iter()
             .position(|s| Some(&s.spec.id) == self.active.as_ref());
         let mut fallback = None;
-        let document = self.project_view.has_documents();
+        // egui hit rectangles include both edges. Give the right divider
+        // ownership of its boundary pixel, even next to a live scrollbar.
+        let divider = if self.preferences.project_files_open || self.preferences.git_panel_open {
+            (1.0 / ui.pixels_per_point()).min(1.0)
+        } else {
+            0.0
+        };
+        let document = self.project_view.document_active();
+        let tabs = self.project_view.has_documents();
         let surface = if document {
             ai_terminal::chrome::DOCUMENT_BG
         } else {
@@ -1721,8 +1729,8 @@ impl App {
         // inset independently, including when the terminal owns its right gutter.
         let terminal = selected.is_some_and(|index| self.sessions[index].backend.is_some());
         let margin = egui::Margin {
-            left: if document { 0 } else { workspace_margin.left },
-            right: if document || terminal {
+            left: if tabs { 0 } else { workspace_margin.left },
+            right: if tabs || terminal {
                 0
             } else {
                 workspace_margin.right
@@ -1737,8 +1745,11 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(surface).inner_margin(margin))
             .show(ui, |ui| {
+                if divider > 0.0 {
+                    ui.shrink_clip_rect(ui.clip_rect().with_max_x(ui.clip_rect().right() - divider));
+                }
                 let Some(index) = selected else {
-                    if self.project_view.has_documents()
+                    if self.project_view.document_active()
                         && self.project_view.document(ui, &mut self.project_files, self.git.as_mut())
                     {
                         return;
@@ -1799,19 +1810,35 @@ impl App {
                     self.preferences_changed(&ctx);
                     ctx.request_repaint();
                 }
-                ui.add_space(if self.project_view.has_documents() { 2.0 } else { 8.0 });
+                ui.add_space(if tabs { 2.0 } else { 8.0 });
                 if reset {
                     self.set_ui_scale(1.0, &ctx);
                     self.terminal_focus_pending = true;
                 }
-                if self.project_view.document(ui, &mut self.project_files, self.git.as_mut()) {
-                    if !self.project_view.has_documents() {
-                        self.sync_visibility();
-                        self.terminal_focus_pending = true;
-                        ctx.request_repaint();
-                    }
+                let session = &self.sessions[index];
+                let occupied = self.project_view.workspace(
+                    ui, &mut self.project_files, self.git.as_mut(),
+                    Some(ai_terminal::project_ui::SessionTab {
+                        id: &session.spec.id,
+                        name: &session.spec.name,
+                        agent: session.display_agent(),
+                        avatar: session.avatar,
+                        icons: &self.icons,
+                    }),
+                );
+                if document != self.project_view.document_active() {
+                    self.sync_visibility();
+                    self.terminal_focus_pending = !self.project_view.document_active();
+                    ctx.request_discard("Switched between the document and terminal surfaces");
+                }
+                if occupied {
                     return;
                 }
+                // Only the tab strip runs edge-to-edge. Preserve the terminal
+                // grid's horizontal insets when returning from a document.
+                let mut rect = ui.available_rect_before_wrap();
+                rect.min.x += f32::from(header_margin.left);
+                let ui = &mut ui.new_child(egui::UiBuilder::new().id_salt("terminal-body").max_rect(rect));
                 let session = &mut self.sessions[index];
                 if let Some(error) = &session.error {
                     ui.colored_label(YELLOW, error);
@@ -1834,6 +1861,7 @@ impl App {
                         && ui.available_height() > ai_terminal::pasted_images::ROW_HEIGHT + 80.0;
                     previews.set_layout_reserved(show_previews);
                     let mut size = ui.available_size();
+                    size.x = (size.x - divider).max(0.0);
                     if show_previews {
                         size.y -= ai_terminal::pasted_images::ROW_HEIGHT;
                     }
@@ -3486,6 +3514,7 @@ Send-State 'state=clear'; Wait-Step 5
         use_built_helper(&mut app);
         app.last_directory = Some(directory.path().to_owned());
         app.new_shell(Agent::Cmd, &ctx);
+        let divider = std::cell::Cell::new(egui::Pos2::ZERO);
         let frame = |app: &mut App, events| {
             ctx.run_ui(
                 egui::RawInput {
@@ -3496,7 +3525,19 @@ Send-State 'state=clear'; Wait-Step 5
                     events,
                     ..Default::default()
                 },
-                |ui| app.terminal(ui),
+                |ui| {
+                    ai_terminal::project_ui::panel(
+                        ui,
+                        &mut app.project_files,
+                        &mut app.project_view,
+                        app.git.as_ref(),
+                        &mut app.git_view,
+                        &mut app.preferences.git_panel_open,
+                        &mut app.preferences.project_files_open,
+                    );
+                    divider.set(ui.available_rect_before_wrap().right_center());
+                    app.terminal(ui);
+                },
             )
         };
         frame(&mut app, vec![]);
@@ -3530,25 +3571,77 @@ Send-State 'state=clear'; Wait-Step 5
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(20));
         }
+        let click = |app: &mut App, pos| {
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        let session = ctx
+            .read_response(egui::Id::new("project-session-tab"))
+            .unwrap()
+            .rect;
+        click(&mut app, session.center());
+        let output = frame(&mut app, vec![]);
+        let terminal = app.terminal_rect.unwrap();
+        let selected_tab = ctx
+            .read_response(egui::Id::new("project-session-tab"))
+            .unwrap()
+            .rect;
+        assert!(
+            terminal.top() >= selected_tab.bottom(),
+            "{terminal:?}, {selected_tab:?} from {session:?}"
+        );
+        assert!(app.project_view.has_documents() && !app.project_view.document_active());
+        assert!(
+            output.platform_output.ime.is_some(),
+            "the session tab restores terminal focus"
+        );
+        let tab = output
+            .shapes
+            .iter()
+            .find_map(|entry| match &entry.shape {
+                egui::Shape::Text(text) if text.galley.text() == "readme.md" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("document still in the strip");
+        frame(
+            &mut app,
+            vec![egui::Event::Text("echo SESSION_TAB_OK\r".into())],
+        );
+        let until = Instant::now() + Duration::from_secs(8);
+        while !app.sessions[0]
+            .backend
+            .as_mut()
+            .unwrap()
+            .plain_text()
+            .contains("SESSION_TAB_OK")
+        {
+            assert!(Instant::now() < until, "session tab lost terminal input");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        click(&mut app, tab);
+        frame(&mut app, vec![]);
+        assert!(app.project_view.document_active() && app.terminal_rect.is_none());
         let close = ctx
             .read_response(egui::Id::new("project-document-close"))
             .expect("Document close control")
             .rect
             .center();
-        for pressed in [true, false] {
-            frame(
-                &mut app,
-                vec![
-                    egui::Event::PointerMoved(close),
-                    egui::Event::PointerButton {
-                        pos: close,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-        }
+        click(&mut app, close);
+        assert!(!app.project_view.has_documents());
         assert!(app.project_files.file.is_none());
         frame(&mut app, vec![]);
         assert!(app.terminal_rect.is_some());
@@ -3576,6 +3669,25 @@ Send-State 'state=clear'; Wait-Step 5
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(20));
         }
+        // A press on the divider itself must beat the terminal scrollbar
+        // even when both end at exactly the same logical x coordinate.
+        app.preferences.project_files_open = true;
+        frame(&mut app, vec![]);
+        let start = divider.get();
+        let edge = egui::pos2(1180.0, start.y);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &mut app,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        frame(&mut app, vec![egui::Event::PointerMoved(edge)]);
+        frame(&mut app, vec![button(edge, false)]);
+        assert!(!app.preferences.project_files_open && !app.preferences.git_panel_open);
         assert_eq!(app.active, id);
         assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
         assert_eq!(
