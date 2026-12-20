@@ -14,6 +14,8 @@ use syntect::{
     parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet},
 };
 
+mod json;
+
 const MAX_TOKENS: usize = 100_000;
 const BRACKET_COLORS: [[u8; 3]; 3] = [[255, 215, 0], [218, 112, 214], [23, 159, 255]];
 
@@ -370,24 +372,57 @@ pub fn display_text(text: &str) -> String {
 
 /// Bounded presentation preparation for source lines, shared by native showcase fixtures.
 pub fn prepare(path: &str, lines: &[PatchLine], cancelled: impl Fn() -> bool) -> Presentation {
-    static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
-    let began = Instant::now();
-    let syntaxes = SYNTAXES.get_or_init(two_face::syntax::extra_no_newlines);
     let name = path
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(path)
         .to_ascii_lowercase();
     let ext = name.rsplit_once('.').map_or(name.as_str(), |(_, ext)| ext);
+    if matches!(ext, "json" | "jsonc") {
+        return prepare_rows(
+            ext,
+            lines,
+            cancelled,
+            json::Lexer::default,
+            json::Lexer::tokens,
+        );
+    }
+    static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
+    let began = Instant::now();
+    let syntaxes = SYNTAXES.get_or_init(two_face::syntax::extra_no_newlines);
     let syntax = syntax_for_path(syntaxes, &name, ext, lines);
     let highlighter = Highlighter::new(theme());
     let brackets = bracket_language(ext);
-    let (mut old, mut new) = (
-        LineSyntax::new(syntax, &highlighter, brackets),
-        LineSyntax::new(syntax, &highlighter, brackets),
-    );
+    let mut used = 0;
+    prepare_rows(
+        ext,
+        lines,
+        cancelled,
+        || LineSyntax::new(syntax, &highlighter, brackets),
+        |state, text, continuation| {
+            if continuation || used >= MAX_TOKENS || began.elapsed() > Duration::from_secs(2) {
+                return Vec::new();
+            }
+            let limit = 256.min(MAX_TOKENS - used);
+            let tokens = state
+                .tokens(text, syntaxes, &highlighter, limit)
+                .unwrap_or_default();
+            used += tokens.len();
+            tokens
+        },
+    )
+}
+
+fn prepare_rows<T>(
+    ext: &str,
+    lines: &[PatchLine],
+    cancelled: impl Fn() -> bool,
+    init: impl Fn() -> T,
+    mut highlight: impl FnMut(&mut T, &str, bool) -> Vec<Token>,
+) -> Presentation {
+    let (mut old, mut new) = (init(), init());
     let mut presentation = Presentation::default();
-    let (mut used, mut enabled, mut previous_old, mut previous_new) = (0, true, None, None);
+    let (mut previous_old, mut previous_new) = (None, None);
     let mut indent_unit = 0;
     for (source, line) in lines.iter().enumerate().filter(|(_, l)| is_file_line(l)) {
         if cancelled() {
@@ -407,36 +442,20 @@ pub fn prepare(path: &str, lines: &[PatchLine], cancelled: impl Fn() -> bool) ->
             .old
             .is_some_and(|n| previous_old.is_some_and(|p| n != p + 1))
         {
-            old = LineSyntax::new(syntax, &highlighter, brackets);
+            old = init();
         }
         if line
             .new
             .is_some_and(|n| previous_new.is_some_and(|p| n != p + 1))
         {
-            new = LineSyntax::new(syntax, &highlighter, brackets);
-        }
-        if began.elapsed() > Duration::from_secs(2) || used >= MAX_TOKENS {
-            enabled = false;
+            new = init();
         }
         let mut tokens = Vec::new();
-        if enabled {
-            let mut highlight = |state: &mut LineSyntax| {
-                let limit = 256.min(MAX_TOKENS.saturating_sub(used));
-                let tokens = state
-                    .tokens(&line.text, syntaxes, &highlighter, limit)
-                    .unwrap_or_default();
-                used += tokens.len();
-                tokens
-            };
-            if line.old.is_some() {
-                let old_tokens = highlight(&mut old);
-                if line.new.is_none() {
-                    tokens = old_tokens;
-                }
-            }
-            if line.new.is_some() {
-                tokens = highlight(&mut new);
-            }
+        if line.old.is_some() {
+            tokens = highlight(&mut old, &line.text, false);
+        }
+        if line.new.is_some() || line.old.is_none() {
+            tokens = highlight(&mut new, &line.text, line.new.is_none());
         }
         if let Some(n) = line.old {
             previous_old = Some(n);
@@ -452,7 +471,7 @@ pub fn prepare(path: &str, lines: &[PatchLine], cancelled: impl Fn() -> bool) ->
     }
     presentation.indent_width = if indent_unit >= 2 {
         indent_unit
-    } else if matches!(ext, "json" | "js" | "md" | "yaml" | "yml") {
+    } else if matches!(ext, "json" | "jsonc" | "js" | "md" | "yaml" | "yml") {
         2
     } else {
         4
@@ -559,7 +578,7 @@ mod tests {
     fn json_brackets_survive_long_escaped_strings_and_dense_rows() {
         let command = serde_json::to_string(&"cmd(\"file}]\") ".repeat(180)).unwrap();
         let dense = format!("    {{\"items\": [{}]}},", "0,".repeat(300) + "1");
-        // Too many distinct literals even after compacting. Its final ] still counts.
+        // Brackets inside many distinct string literals must not affect the stack.
         let overflow = format!(
             "    \"many\": {}",
             serde_json::to_string(&vec!["}"; 300]).unwrap()
@@ -596,8 +615,49 @@ mod tests {
             );
         }
         assert_eq!(at(&result.rows[3], &command, "cmd"), STRING);
-        assert!(result.rows[7].tokens.is_empty());
-        assert!(result.rows.iter().all(|r| r.tokens.len() <= 256));
+        assert_eq!(at(&result.rows[7], &overflow, "}"), STRING);
+        assert_eq!(at(&result.rows[7], &overflow, "]"), BRACKET_COLORS[2]);
+        for index in [3, 6, 7] {
+            let tokens = &result.rows[index].tokens;
+            assert!(tokens.len() > 256);
+            assert_eq!(tokens.last().unwrap().end as usize, source[index].len());
+        }
+    }
+
+    #[test]
+    fn jsonc_tracks_comments_and_escapes_across_dense_and_split_rows() {
+        let dense = format!("  \"many\": [{}false],", r#""中\"}]\t",-2,"#.repeat(14500));
+        let lines = [
+            line(PatchKind::Context, None, Some(1), "{"),
+            line(PatchKind::Context, None, Some(2), &dense),
+            line(PatchKind::Context, None, Some(3), " /* [ }"),
+            line(
+                PatchKind::Context,
+                None,
+                Some(4),
+                " ] */ \"next\": [\"abc\\",
+            ),
+            line(PatchKind::Context, None, None, "\"}]\", 123] // }"),
+            line(PatchKind::Context, None, Some(5), "}"),
+        ];
+        let p = prepare("DENSE.JSONC", &lines, || false);
+        assert!(p.rows[1].tokens.len() > 100_000);
+        assert_eq!(at(&p.rows[1], &dense, "中"), STRING);
+        assert_eq!(at(&p.rows[1], &dense, "-2"), NUMBER);
+        assert_eq!(at(&p.rows[1], &dense, "],"), BRACKET_COLORS[1]);
+        assert_eq!(at(&p.rows[3], &lines[3].text, "]"), COMMENT);
+        assert_eq!(at(&p.rows[3], &lines[3].text, "next"), KEY);
+        assert_eq!(at(&p.rows[4], &lines[4].text, "}]"), STRING);
+        assert_eq!(at(&p.rows[4], &lines[4].text, "] //"), BRACKET_COLORS[1]);
+        assert_eq!(at(&p.rows[5], "}", "}"), BRACKET_COLORS[0]);
+        for (row, line) in p.rows.iter().zip(&lines) {
+            assert!(
+                row.tokens
+                    .iter()
+                    .all(|t| line.text.is_char_boundary(t.end as usize))
+            );
+            assert_eq!(row.tokens.last().unwrap().end as usize, line.text.len());
+        }
     }
 
     #[test]

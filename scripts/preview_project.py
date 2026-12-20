@@ -101,6 +101,10 @@ def create_text(project, cases):
     write(project / "回归测试索引.md", "\n".join(regressions))
 
     samples = {
+        "docs/阅读.pdf": (FIXTURES / "reading.pdf").read_bytes(),
+        "errors/损坏.pdf": b"%PDF-1.7\nbroken\n",
+        "large/密集.json": '{\n  "items": ' + json.dumps(["中文}]"] * 600, ensure_ascii=False)
+                          + ',\n  "active": true\n}\n',
         "docs/使用说明.md": (
             "# 本地链接已打开\n\n[返回主样例](../README.md)\n\n"
             "## 第二节\n\n跨文件锚点目标。👩🏽‍💻\n\n"

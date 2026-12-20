@@ -42,9 +42,13 @@ const CASES: &[(Language, f32, Option<&str>)] = &[
     (Language::ZhCn, 1.33, Some("src/example.ts")),
     (Language::ZhCn, 1.33, Some("docs/source.md")),
     (Language::ZhCn, 1.33, Some("src/example.py")),
+    (Language::ZhCn, 1.0, Some("docs/阅读.pdf")),
+    (Language::En, 1.33, Some("docs/阅读.pdf")),
+    (Language::ZhCn, 1.0, Some("dense.json")),
 ];
 const COPY_STAGE: usize = 14;
-const EXIT_STAGE: usize = CASES.len() - 1;
+const PDF_STAGE: usize = CASES.len() - 3;
+const EXIT_STAGE: usize = PDF_STAGE - 1;
 const MARKDOWN_SOURCE_STAGE: usize = EXIT_STAGE - 1;
 const COMMENTS_STAGE: usize = MARKDOWN_SOURCE_STAGE - 2;
 const EDIT_STAGE: usize = COMMENTS_STAGE - 1;
@@ -182,6 +186,25 @@ impl eframe::App for Probe {
                     modifiers: egui::Modifiers::NONE,
                 },
             ]);
+            self.edit_step = 1;
+        }
+        if self.stage == PDF_STAGE + 1
+            && self.frames > 4
+            && self.edit_step == 0
+            && self
+                .client
+                .file
+                .as_ref()
+                .is_some_and(|file| file.data.is_some())
+        {
+            input.focused = true;
+            input.events.push(egui::Event::Key {
+                key: egui::Key::PageDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
             self.edit_step = 1;
         }
         if self.stage == SEARCH_STAGE {
@@ -392,6 +415,7 @@ impl eframe::App for Probe {
             && edit_ready
             && search_ready
             && hover_ready
+            && (self.stage < PDF_STAGE || self.since.elapsed() > Duration::from_millis(1300))
             && self.frames > 8
             && self.since.elapsed() > Duration::from_millis(450)
         {
@@ -427,11 +451,13 @@ fn main() -> eframe::Result {
         Some("edit") => SOURCE_STAGE,
         Some("comments") => COMMENTS_STAGE,
         Some("exit") => EXIT_STAGE,
+        Some("pdf") => PDF_STAGE,
         _ => 0,
     };
     let end_stage = match first_stage {
         COPY_STAGE => COPY_STAGE + 1,
-        EXIT_STAGE => CASES.len(),
+        EXIT_STAGE => PDF_STAGE,
+        PDF_STAGE => CASES.len(),
         COMMENTS_STAGE => EXIT_STAGE,
         SOURCE_STAGE => COMMENTS_STAGE,
         _ => SOURCE_STAGE,
@@ -504,6 +530,19 @@ fn main() -> eframe::Result {
     }
     std::fs::write(root.join("scripts/legacy.ps1"), legacy).unwrap();
     std::fs::write(root.join("image.bin"), [0, 1, 2, 3]).unwrap();
+    if first_stage == PDF_STAGE {
+        std::fs::write(
+            root.join("docs/阅读.pdf"),
+            include_bytes!("../tests/fixtures/preview/reading.pdf"),
+        )
+        .unwrap();
+        let items = serde_json::to_string(&vec!["}]"; 500]).unwrap();
+        std::fs::write(
+            root.join("dense.json"),
+            format!("{{\n  \"items\": {items},\n  \"status\": true\n}}\n"),
+        )
+        .unwrap();
+    }
     std::fs::write(root.join("invalid.txt"), [0xff]).unwrap();
     std::fs::write(
         root.join("large.dat"),

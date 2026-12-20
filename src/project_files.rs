@@ -1,5 +1,6 @@
 //! Lazy project browsing. Filesystem and syntax work stays off the UI thread.
 use crate::git::{FilePatch, PatchKind, PatchLine, PatchSource, syntax};
+use crate::project_media::pdf;
 use std::{
     collections::{BTreeMap, VecDeque},
     fs,
@@ -35,6 +36,10 @@ pub enum FileError {
     Unsupported,
     Image(String),
     ImageLimit,
+    PdfInvalid,
+    PdfPassword,
+    PdfLimit,
+    PdfUnavailable,
     Changed,
     Cancelled,
 }
@@ -70,6 +75,7 @@ pub struct Document {
     pub encoding: &'static str,
     pub bytes: usize,
     pub page: Page,
+    pub pdf: Option<Arc<pdf::Pdf>>,
     pub image: Option<Arc<crate::project_media::PreviewImage>>,
     pub markdown: Option<crate::project_media::Markdown>,
     pub media: Option<crate::project_media::Playable>,
@@ -356,6 +362,26 @@ pub fn read_page(
     if crate::project_media::unsupported(path) {
         return Err(FileError::Unsupported);
     }
+    if crate::project_media::pdf_path(path) {
+        let pdf = pdf::Pdf::read(&mut file, stamp, cancelled)?;
+        let mut content = plain_content(&path.to_string_lossy());
+        content.binary = true;
+        return Ok(Document {
+            stamp,
+            content,
+            encoding: "",
+            bytes: stamp.bytes as usize,
+            page: Page {
+                cursor,
+                next: None,
+                total_bytes: stamp.bytes,
+            },
+            pdf: Some(Arc::new(pdf)),
+            image: None,
+            markdown: None,
+            media: None,
+        });
+    }
     if let Some(kind) = crate::project_media::playable_path(path) {
         let mut content = plain_content(&path.to_string_lossy());
         content.binary = true;
@@ -370,6 +396,7 @@ pub fn read_page(
                 total_bytes: metadata.len(),
             },
             image: None,
+            pdf: None,
             markdown: None,
             media: Some(crate::project_media::Playable {
                 path: resolve(root, path)?,
@@ -392,6 +419,7 @@ pub fn read_page(
                 total_bytes: metadata.len(),
             },
             image: Some(Arc::new(image)),
+            pdf: None,
             markdown: None,
             media: None,
         });
@@ -424,6 +452,7 @@ pub fn read_page(
                 total_bytes: metadata.len(),
             },
             image: Some(Arc::new(image)),
+            pdf: None,
             markdown: None,
             media: None,
         });
@@ -513,6 +542,7 @@ pub fn read_page(
             total_bytes: metadata.len(),
         },
         image: None,
+        pdf: None,
         markdown: prepared,
         media: None,
     })
@@ -521,6 +551,7 @@ pub fn read_page(
 enum Kind {
     Directory(u64),
     File(u64, Cursor),
+    Pdf(u64, pdf::Job),
     Search(u64, String, u64),
 }
 struct Request {
@@ -604,7 +635,7 @@ impl FileClient {
                         state.stop.load(Ordering::Relaxed)
                             || state.epoch.load(Ordering::Relaxed) != request.epoch
                             || match &request.kind {
-                                Kind::File(ticket, _) => {
+                                Kind::File(ticket, _) | Kind::Pdf(ticket, _) => {
                                     state.ticket.load(Ordering::Relaxed) != *ticket
                                 }
                                 Kind::Search(ticket, _, generation) => {
@@ -620,6 +651,13 @@ impl FileClient {
                     }
                     let mut more = false;
                     let data = match &request.kind {
+                        Kind::Pdf(_, job) => {
+                            let page = job.pdf.render(job.raster);
+                            if !cancelled() && job.reply.try_send(page).is_ok() {
+                                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                            }
+                            continue;
+                        }
                         Kind::Directory(ticket) => Some(ResultData::Directory(
                             *ticket,
                             read_directory(&request.root, &request.path, cancelled).map(Arc::new),
@@ -745,7 +783,9 @@ impl FileClient {
             let mut queue = self.shared.queue.lock().unwrap();
             let is_file = matches!(kind, Kind::File(..));
             if is_file {
-                queue.requests.retain(|r| !matches!(r.kind, Kind::File(..)));
+                queue
+                    .requests
+                    .retain(|r| !matches!(r.kind, Kind::File(..) | Kind::Pdf(..)));
                 queue
                     .responses
                     .retain(|r| !matches!(r.data, ResultData::File(..)));
@@ -937,6 +977,16 @@ impl FileClient {
     pub fn reload_file(&mut self) {
         self.page_history.clear();
         self.request_page(Cursor::default());
+    }
+    pub(crate) fn render_pdf(&self, job: pdf::Job) {
+        if let Some(state) = &self.file
+            && !state.loading
+        {
+            self.request(
+                &state.path,
+                Kind::Pdf(self.shared.ticket.load(Ordering::Relaxed), job),
+            );
+        }
     }
     pub fn can_previous_page(&self) -> bool {
         !self.page_history.is_empty()

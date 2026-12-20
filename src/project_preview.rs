@@ -8,6 +8,7 @@ use crate::{
 };
 use egui::{Color32, TextureHandle};
 mod markdown;
+mod pdf;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -59,6 +60,8 @@ pub struct View {
     source: bool,
     selection: crate::git_ui::diff::Selection,
     zoom: Option<f32>,
+    pdf: pdf::Viewer,
+    pdf_position: pdf::Position,
     texture: Option<TextureHandle>,
     checker: Option<TextureHandle>,
     images: Arc<PreparedImages>,
@@ -73,6 +76,7 @@ pub struct View {
 }
 
 pub struct ViewBookmark {
+    pdf_position: pdf::Position,
     location: (PathBuf, u64),
     reading_view: u64,
     source: bool,
@@ -118,6 +122,7 @@ impl View {
             .filter(|(current, _)| current == path)
             .map(|location| ViewBookmark {
                 location,
+                pdf_position: self.pdf_position,
                 reading_view: self.reading_view,
                 source: self.source,
                 zoom: self.zoom,
@@ -137,6 +142,7 @@ impl View {
         self.reading_location = Some(bookmark.location);
         self.reading_view = bookmark.reading_view;
         self.source = bookmark.source;
+        self.pdf_position = bookmark.pdf_position;
         self.zoom = bookmark.zoom;
         #[cfg(windows)]
         {
@@ -146,6 +152,7 @@ impl View {
 
     pub fn clear(&mut self, ctx: &egui::Context) {
         self.reading_location = None;
+        self.pdf_position = Default::default();
         self.source = false;
         self.zoom = None;
         #[cfg(windows)]
@@ -167,6 +174,7 @@ impl View {
         self.player = None;
         self.document = None;
         self.texture = None;
+        self.pdf = Default::default();
         self.note = None;
         self.pending_link = None;
         self.pending_anchor = None;
@@ -198,6 +206,7 @@ impl View {
         self.reading_location = Some((path.to_owned(), data.page.cursor.offset));
         self.document = Some(data.clone());
         if !same_file {
+            self.pdf_position = Default::default();
             self.source = false;
             self.zoom = None;
             #[cfg(windows)]
@@ -245,7 +254,9 @@ impl View {
         switch: Option<&mut bool>,
     ) {
         let paged = data.page.next.is_some() || data.page.cursor.offset > 0;
-        if switch.is_none() && (data.media.is_some() || data.image.is_some() || paged) {
+        if switch.is_none()
+            && (data.media.is_some() || data.image.is_some() || data.pdf.is_some() || paged)
+        {
             return;
         }
         let label = if let Some(image) = &data.image {
@@ -273,6 +284,17 @@ impl View {
         path: &Path,
     ) -> Option<PathBuf> {
         self.select(ui.ctx(), path, data);
+        if let Some(pdf) = &data.pdf {
+            self.pdf.show(
+                ui,
+                client,
+                pdf,
+                data.page.total_bytes,
+                self.reading_view,
+                &mut self.pdf_position,
+            );
+            return None;
+        }
         if let Some(media) = &data.media {
             match self.media_player(ui.ctx(), media) {
                 Ok(player) => player.show(ui),

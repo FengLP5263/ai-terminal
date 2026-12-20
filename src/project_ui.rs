@@ -163,6 +163,10 @@ pub fn error_message(error: &FileError, locale: i18n::Locale) -> String {
         FileError::Link=>locale.text("链接不会自动跟随，请在对应目录的会话中查看。","Links are not followed automatically. Browse the target directory in its own session.").into(),
         FileError::OutsideProject=>locale.text("此路径不在当前项目中。","This path is outside the current project.").into(),
         FileError::TooLarge=>locale.text("图片超过 32 MiB，无法预览。","Images larger than 32 MiB cannot be previewed.").into(),
+        FileError::PdfInvalid=>locale.text("无法读取 PDF，请检查文件是否完整。","Cannot read PDF. Check that the file is complete.").into(),
+        FileError::PdfPassword=>locale.text("此 PDF 已加密，暂不支持输入密码。","Password-protected PDFs are not supported.").into(),
+        FileError::PdfLimit=>locale.text("PDF 超出预览限制（64 MiB、4096 页或页面尺寸过大）。","PDF exceeds the preview limits (64 MiB, 4096 pages or oversized pages).").into(),
+        FileError::PdfUnavailable=>locale.text("系统 PDF 渲染器不可用。","The system PDF renderer is unavailable.").into(),
         FileError::ImageLimit=>locale.text("图片超出预览的尺寸或资源上限。","Image exceeds preview dimensions or resource limits.").into(),
         FileError::Image(message)=>format!("{}: {message}",locale.text("无法解码图片","Cannot decode image")),
         FileError::Unsupported=>locale.text("此文档格式暂不支持预览。","Preview is unavailable for this document format.").into(),
@@ -1194,7 +1198,10 @@ impl FileView {
             let link = if close
                 || (action.is_none()
                     && !editing
-                    && state.data.as_ref().is_some_and(|data| data.image.is_some())
+                    && state
+                        .data
+                        .as_ref()
+                        .is_some_and(|data| data.image.is_some() || data.pdf.is_some())
                     && ctx.memory(|memory| memory.top_modal_layer().is_none())
                     && ui.input_mut(|input| {
                         input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
