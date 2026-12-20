@@ -78,6 +78,7 @@ pub struct Document {
     pub pdf: Option<Arc<pdf::Pdf>>,
     pub image: Option<Arc<crate::project_media::PreviewImage>>,
     pub markdown: Option<crate::project_media::Markdown>,
+    pub html: Option<crate::project_media::html::Page>,
     pub media: Option<crate::project_media::Playable>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,6 +380,7 @@ pub fn read_page(
             pdf: Some(Arc::new(pdf)),
             image: None,
             markdown: None,
+            html: None,
             media: None,
         });
     }
@@ -398,6 +400,7 @@ pub fn read_page(
             image: None,
             pdf: None,
             markdown: None,
+            html: None,
             media: Some(crate::project_media::Playable {
                 path: resolve(root, path)?,
                 kind,
@@ -421,6 +424,7 @@ pub fn read_page(
             image: Some(Arc::new(image)),
             pdf: None,
             markdown: None,
+            html: None,
             media: None,
         });
     }
@@ -454,6 +458,7 @@ pub fn read_page(
             image: Some(Arc::new(image)),
             pdf: None,
             markdown: None,
+            html: None,
             media: None,
         });
     }
@@ -519,6 +524,16 @@ pub fn read_page(
     });
     content.partial = next.is_some();
     content.presentation = syntax::prepare(&content.path, &content.lines, &cancelled);
+    // Render only complete HTML documents, never a page cut through a tag.
+    let html = if crate::project_media::html_path(path)
+        && cursor.offset == 0
+        && next.is_none()
+        && metadata.len() <= MARKDOWN_BYTES
+    {
+        crate::project_media::html::prepare(root, path, &text[..used_utf8], &cancelled)?
+    } else {
+        None
+    };
     let prepared = if markdown {
         crate::project_media::prepare_markdown(root, path, &text[..used_utf8], &cancelled)?
     } else {
@@ -544,11 +559,27 @@ pub fn read_page(
         image: None,
         pdf: None,
         markdown: prepared,
+        html,
         media: None,
     })
 }
 
+fn browser_url(root: &Path, path: &Path) -> Result<String, FileError> {
+    if !crate::project_media::html_path(path) {
+        return Err(FileError::Unsupported);
+    }
+    let file = resolve(root, path)?;
+    if !file.metadata()?.is_file() {
+        return Err(FileError::Unsupported);
+    }
+    // Encode paths as data, including spaces, Unicode, "#" and "%".
+    url::Url::from_file_path(file)
+        .map(String::from)
+        .map_err(|_| FileError::OutsideProject)
+}
+
 enum Kind {
+    Browser,
     Directory(u64),
     File(u64, Cursor),
     Pdf(u64, pdf::Job),
@@ -561,6 +592,7 @@ struct Request {
     kind: Kind,
 }
 enum ResultData {
+    Browser(Result<String, FileError>),
     Directory(u64, Result<Arc<Listing>, FileError>),
     File(u64, Result<Arc<Document>, FileError>),
     Search(u64, Result<SearchResults, FileError>, bool),
@@ -598,6 +630,7 @@ pub struct FileClient {
     pub file: Option<FileState>,
     pub revision: u64,
     pub limit_reached: bool,
+    pub(crate) browser: Option<Result<String, FileError>>,
     shared: Arc<Shared>,
     next_directory: u64,
     file_cursor: Cursor,
@@ -643,7 +676,7 @@ impl FileClient {
                                         || state.search_generation.load(Ordering::Relaxed)
                                             != *generation
                                 }
-                                Kind::Directory(_) => false,
+                                Kind::Directory(_) | Kind::Browser => false,
                             }
                     };
                     if cancelled() {
@@ -651,6 +684,10 @@ impl FileClient {
                     }
                     let mut more = false;
                     let data = match &request.kind {
+                        Kind::Browser => Some(ResultData::Browser(browser_url(
+                            &request.root,
+                            &request.path,
+                        ))),
                         Kind::Pdf(_, job) => {
                             let page = job.pdf.render(job.raster);
                             if !cancelled() && job.reply.try_send(page).is_ok() {
@@ -755,6 +792,7 @@ impl FileClient {
             file: None,
             revision: 0,
             limit_reached: false,
+            browser: None,
             next_directory: 0,
             file_cursor: Cursor::default(),
             page_history: vec![],
@@ -769,6 +807,7 @@ impl FileClient {
         self.shared.epoch.fetch_add(1, Ordering::Relaxed);
         self.close_file();
         self.search = None;
+        self.browser = None;
         self.root = root.map(Path::to_owned);
         self.directories.clear();
         self.limit_reached = false;
@@ -778,9 +817,15 @@ impl FileClient {
         queue.responses.clear();
         true
     }
+    pub(crate) fn open_in_browser(&self, path: &Path) {
+        self.request(path, Kind::Browser);
+    }
     fn request(&self, path: &Path, kind: Kind) {
         if let Some(root) = &self.root {
             let mut queue = self.shared.queue.lock().unwrap();
+            if matches!(kind, Kind::Browser) {
+                queue.requests.retain(|r| !matches!(r.kind, Kind::Browser));
+            }
             let is_file = matches!(kind, Kind::File(..));
             if is_file {
                 queue
@@ -1050,6 +1095,10 @@ impl FileClient {
                 continue;
             }
             match response.data {
+                ResultData::Browser(result) => {
+                    self.browser = Some(result);
+                    continue;
+                }
                 ResultData::Search(ticket, result, more) => {
                     if self.shared.search_ticket.load(Ordering::Relaxed) == ticket
                         && let Some(search) = &mut self.search
@@ -1158,6 +1207,28 @@ mod tests {
                 .data
                 .as_ref()
                 .is_none_or(|d| d.entries.iter().all(|e| e.name != "stale.txt"))
+        );
+    }
+}
+
+#[cfg(test)]
+mod browser_tests {
+    use super::*;
+    #[test]
+    fn browser_opens_only_regular_html_files_under_the_current_root() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["outside.html", "inside.html", "test.exe"] {
+            fs::write(dir.path().join(name), "text").unwrap();
+        }
+        fs::create_dir(dir.path().join("folder.html")).unwrap();
+        for path in ["folder.html", "test.exe", "../outside.html", "missing.html"] {
+            assert!(browser_url(dir.path(), Path::new(path)).is_err());
+        }
+        assert!(browser_url(dir.path(), &dir.path().join("inside.html")).is_err());
+        assert!(
+            browser_url(dir.path(), Path::new("inside.html"))
+                .unwrap()
+                .starts_with("file:///")
         );
     }
 }

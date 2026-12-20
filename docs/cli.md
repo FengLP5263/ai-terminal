@@ -50,7 +50,7 @@ ai-terminal-cli file open --path README.md
 ```
 
 - [设置与窗口](../skills/ai-terminal/references/settings.md)：全部可见设置、浮窗开关／透明度／边框／缩放／位置，侧栏，窗口状态和截图。
-- [文件／Git／媒体](../skills/ai-terminal/references/viewing.md)：惰性文件树、分页阅读、PDF 只读预览、Markdown 渲染、图片缩放、音视频播放及只读 Git。
+- [文件／Git／媒体](../skills/ai-terminal/references/viewing.md)：惰性文件树、分页阅读、PDF 只读预览、HTML 静态预览、Markdown 渲染、图片缩放、音视频播放及只读 Git。
 - [终端交互](../skills/ai-terminal/references/terminal.md)：显式视口读取、文字／按键／本地滚动、停止／重启和未读确认。
 
 这些接口使用现有原生实现；设置先校验再保存，立即生效。文件／Git／媒体异步排队，用 loading／error 和实际结果核实。CLI 不接管系统文件选择器、安装卸载、其他应用或用户的剪贴板，也不提供界面本就没有的 Git 写操作。命令完整列表见 `--help`。

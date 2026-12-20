@@ -556,3 +556,27 @@ fn ignore_annotations_refresh_lazily_and_plain_directories_stay_browsable() {
             .ignored
     );
 }
+
+#[test]
+fn html_preview_accepts_only_complete_bounded_documents_and_keeps_source() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["page.html", "page.Htm", "page.XHTML", "page.html.txt"] {
+        let source = "<p>中文 &amp; English</p>";
+        fs::write(dir.path().join(name), source).unwrap();
+        let data = files::read_file(dir.path(), Path::new(name), || false).unwrap();
+        assert_eq!(data.html.is_some(), !name.ends_with(".txt"));
+        assert!(data.markdown.is_none());
+        assert_eq!(data.content.lines[0].text, source);
+    }
+    let page = Path::new("long.html");
+    for text in [
+        "x".repeat(files::MARKDOWN_BYTES as usize + 1),
+        "<div>".repeat(80),
+        "<b></b>".repeat(5000),
+    ] {
+        fs::write(dir.path().join(page), text).unwrap();
+        let data = files::read_file(dir.path(), page, || false).unwrap();
+        assert!(data.html.is_none());
+        assert!(!data.content.lines.is_empty());
+    }
+}

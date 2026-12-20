@@ -1,5 +1,5 @@
 //! Browse project siblings without changing the side panel's selection or expansion.
-use super::{EntryKind, FileClient, FileTree, Row, chrome, copy_path_menu, file_icons, i18n};
+use super::{EntryKind, FileClient, FileTree, Row, chrome, file_icons, i18n, path_menu};
 use crate::ui_text;
 use egui::{Color32, FontId, Id, Popup, Rect, Sense, Ui, Vec2, pos2, vec2};
 use std::{
@@ -82,7 +82,14 @@ impl<'a> PathPicker<'a> {
             if !Popup::is_any_open(ui.ctx()) {
                 button.clone().on_hover_ui(&tooltip);
             }
-            button.context_menu(|ui| copy_path_menu(ui, self.client.root.as_deref(), current));
+            // Diff breadcrumbs describe a revision, not a file opened from disk.
+            let live_file = current == path
+                && self
+                    .client
+                    .file
+                    .as_ref()
+                    .is_some_and(|file| file.path == path);
+            button.context_menu(|ui| path_menu(ui, self.client, current, live_file));
             Popup::menu(&button)
                 .id(id)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

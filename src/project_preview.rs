@@ -7,6 +7,7 @@ use crate::{
     project_media::{self, Markdown, PreviewImage},
 };
 use egui::{Color32, TextureHandle};
+mod html;
 mod markdown;
 mod pdf;
 use std::{
@@ -51,6 +52,11 @@ impl egui::load::ImageLoader for PreparedImages {
     }
 }
 
+pub(crate) struct DocumentLink {
+    pub path: PathBuf,
+    pub anchor: Option<String>,
+}
+
 #[derive(Default)]
 pub struct View {
     document: Option<Arc<Document>>,
@@ -68,7 +74,7 @@ pub struct View {
     registered: bool,
     uris: Vec<String>,
     note: Option<String>,
-    pending_link: Option<std::path::PathBuf>,
+    pending_link: Option<DocumentLink>,
     pending_anchor: Option<String>,
     player: Option<Result<crate::media_player::Player, String>>,
     #[cfg(windows)]
@@ -152,6 +158,7 @@ impl View {
 
     pub fn clear(&mut self, ctx: &egui::Context) {
         self.reading_location = None;
+        self.pending_anchor = None;
         self.pdf_position = Default::default();
         self.source = false;
         self.zoom = None;
@@ -177,7 +184,11 @@ impl View {
         self.pdf = Default::default();
         self.note = None;
         self.pending_link = None;
-        self.pending_anchor = None;
+    }
+
+    pub(crate) fn jump_to_anchor(&mut self, anchor: String) {
+        self.source = false;
+        self.pending_anchor = Some(anchor);
     }
     fn select(&mut self, ctx: &egui::Context, path: &Path, data: &Arc<Document>) {
         if self
@@ -218,6 +229,13 @@ impl View {
             ctx.add_image_loader(self.images.clone());
             self.registered = true;
         }
+        if let Some(page) = &data.html {
+            let mut images = self.images.0.lock().unwrap();
+            for (uri, image) in &page.images {
+                self.uris.push(uri.clone());
+                images.insert(uri.clone(), Ok(image.pixels.clone()));
+            }
+        }
         if let Some(md) = &data.markdown {
             let locale = i18n::locale(ctx);
             let mut images = self.images.0.lock().unwrap();
@@ -246,6 +264,7 @@ impl View {
     ) -> Option<PathBuf> {
         Self::reading_navigation(ui, data, None);
         self.show_contents(ui, client, data, path)
+            .map(|link| link.path)
     }
 
     pub(crate) fn reading_navigation(
@@ -259,7 +278,14 @@ impl View {
         {
             return;
         }
-        let label = if let Some(image) = &data.image {
+        let label = if data.html.is_some() {
+            let kind = i18n::tr(ui.ctx(), "HTML 静态预览", "Static HTML preview");
+            format!(
+                "{kind} · {} · {}",
+                data.encoding,
+                byte_size(data.page.total_bytes)
+            )
+        } else if let Some(image) = &data.image {
             image.format.to_string()
         } else {
             format!("{} · {}", data.encoding, byte_size(data.page.total_bytes))
@@ -282,7 +308,7 @@ impl View {
         client: &mut FileClient,
         data: &Arc<Document>,
         path: &Path,
-    ) -> Option<PathBuf> {
+    ) -> Option<DocumentLink> {
         self.select(ui.ctx(), path, data);
         if let Some(pdf) = &data.pdf {
             self.pdf.show(
@@ -300,16 +326,16 @@ impl View {
                 Ok(player) => player.show(ui),
                 Err(error) => {
                     let locale = i18n::locale(ui.ctx());
-                    chrome::document_details(ui, |ui| {
-                        ui.colored_label(
-                            chrome::WAITING,
-                            locale.text(
-                                "无法初始化音视频预览，请检查 Windows 媒体组件。",
-                                "Cannot initialize media preview. Check Windows media components.",
-                            ),
-                        );
-                        ui.weak(error.as_str());
-                    });
+                    let message = locale.text(
+                        "无法初始化音视频预览，请检查 Windows 媒体组件。",
+                        "Cannot initialize media preview. Check Windows media components.",
+                    );
+                    chrome::document_placeholder(
+                        ui,
+                        format!("{message}\n{error}"),
+                        chrome::WAITING,
+                        None,
+                    );
                 }
             }
             return None;
@@ -317,7 +343,7 @@ impl View {
         let locale = i18n::locale(ui.ctx());
         let paged = data.page.next.is_some() || data.page.cursor.offset > 0;
         let is_markdown = project_media::markdown_path(path);
-        let preview_available = data.markdown.is_some();
+        let preview_available = data.markdown.is_some() || data.html.is_some();
         let mut previous = false;
         let mut next = false;
         if data.image.is_some() || paged {
@@ -428,8 +454,31 @@ impl View {
             }
             self.show_image(ui, image);
         } else if preview_available && !self.source {
-            self.show_markdown(ui, path);
+            if data.html.as_ref().is_some_and(|page| page.empty) {
+                if chrome::document_placeholder(
+                    ui,
+                    locale.text(
+                        "没有可显示的静态内容。此页面可能需要 JavaScript。",
+                        "No static content to display. This page may require JavaScript.",
+                    ),
+                    chrome::SECONDARY,
+                    Some(locale.text("在默认浏览器中打开", "Open in default browser")),
+                ) {
+                    client.open_in_browser(path);
+                }
+            } else {
+                self.show_rich_document(ui, path);
+            }
         } else {
+            if project_media::html_path(path) && !preview_available {
+                chrome::document_notice(
+                    ui,
+                    locale.text(
+                        "此 HTML 文件超出静态预览限制，已显示源码。",
+                        "HTML exceeds static preview limits. Showing source.",
+                    ),
+                );
+            }
             if is_markdown && !preview_available {
                 chrome::document_notice(
                     ui,
@@ -440,15 +489,21 @@ impl View {
                 );
             }
             if data.content.lines.is_empty() {
-                chrome::document_notice(ui, locale.text("文件内容为空。", "File is empty."));
+                chrome::document_placeholder(
+                    ui,
+                    locale.text("文件内容为空。", "File is empty."),
+                    chrome::SECONDARY,
+                    None,
+                );
+            } else {
+                crate::git_ui::diff::body(
+                    ui,
+                    &data.content,
+                    ("project-document", self.reading_view),
+                    true,
+                    &mut self.selection,
+                );
             }
-            crate::git_ui::diff::body(
-                ui,
-                &data.content,
-                ("project-document", self.reading_view),
-                true,
-                &mut self.selection,
-            );
         }
         // Apply requests only after rendering the immutable worker result.
         if previous {
@@ -522,7 +577,7 @@ impl View {
             },
         );
     }
-    fn show_markdown(&mut self, ui: &mut egui::Ui, path: &Path) {
+    fn show_rich_document(&mut self, ui: &mut egui::Ui, path: &Path) {
         ui.style_mut().override_font_id = None;
         // Reserve the scrollbar gutter only on pages that scroll, outside the text insets.
         let scroll = &mut ui.spacing_mut().scroll;
@@ -536,6 +591,7 @@ impl View {
         scroll.active_background_opacity = 0.0;
         scroll.bar_inner_margin = 6.0;
         scroll.bar_outer_margin = 0.0;
+        let document = self.document.as_ref().unwrap();
         let target = self.pending_anchor.take();
         let mut links = vec![];
         chrome::scroll(
@@ -544,6 +600,10 @@ impl View {
                 .id_salt(("project-markdown", self.reading_view))
                 .auto_shrink([false, false]),
             |ui| {
+                if let Some(page) = &document.html {
+                    links = html::show(ui, page, target.as_deref());
+                    return;
+                }
                 // Qoder's bundled Code-OSS markdown.css applies 26px on both html and body.
                 // Shrink only when the pane cannot fit the two insets and a word.
                 let available = ui.available_width();
@@ -557,7 +617,7 @@ impl View {
                         ui.add_space(14.0);
                         links = markdown::show(
                             ui,
-                            self.document.as_ref().unwrap().markdown.as_ref().unwrap(),
+                            document.markdown.as_ref().unwrap(),
                             target.as_deref(),
                         );
                         ui.add_space(24.0);
@@ -566,13 +626,18 @@ impl View {
             },
         );
         for link in links {
-            if let Some(anchor) = link.strip_prefix('#') {
-                self.pending_anchor = Some(anchor.to_owned());
-                ui.ctx().request_repaint();
-            } else if project_media::external_link(&link) {
+            if project_media::external_link(&link) {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(link));
-            } else if let Ok(target) = project_media::local_target(path, &link) {
-                self.pending_link = Some(target);
+                continue;
+            }
+            let anchor = link.split_once('#').map(|(_, fragment)| {
+                project_media::decode_component(fragment).unwrap_or_else(|_| fragment.to_owned())
+            });
+            if link.starts_with('#') {
+                self.pending_anchor = anchor;
+                ui.ctx().request_repaint();
+            } else if let Ok(path) = project_media::local_target(path, &link) {
+                self.pending_link = Some(DocumentLink { path, anchor });
             } else {
                 self.note = Some(
                     i18n::tr(ui.ctx(), "不支持此链接。", "This link is not supported.").into(),

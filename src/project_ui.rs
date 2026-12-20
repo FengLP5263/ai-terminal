@@ -435,6 +435,9 @@ impl FileView {
                                 ""
                             }
                         ));
+                        response.context_menu(|ui| {
+                            path_menu(ui, client, &entry.path, entry.kind == EntryKind::File)
+                        });
                         let active = selected.as_deref() == Some(entry.path.as_path());
                         if active || response.hovered() {
                             ui.painter().rect_filled(
@@ -559,13 +562,20 @@ impl FileView {
     }
 
     fn hide_search(&mut self, ctx: &egui::Context, client: &mut FileClient) {
-        if std::mem::take(&mut self.search_open) {
-            self.search_text.clear();
-            self.search_focus_pending = false;
-            self.search_scroll_reset = false;
+        if self.search_open {
+            self.reset_search(ctx);
             client.set_search("");
-            ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::new(SEARCH_INPUT_ID)));
         }
+    }
+
+    fn reset_search(&mut self, ctx: &egui::Context) {
+        self.search_open = false;
+        self.search_text.clear();
+        self.search_focus_pending = false;
+        self.search_scroll_reset = false;
+        let id = egui::Id::new(SEARCH_INPUT_ID);
+        ctx.memory_mut(|memory| memory.surrender_focus(id));
+        ctx.data_mut(|data| data.remove::<egui::text_edit::TextEditState>(id));
     }
 
     fn search_field(&mut self, ui: &mut egui::Ui, client: &mut FileClient, locale: i18n::Locale) {
@@ -738,15 +748,7 @@ fn search_results(
                     bounds.width().max(0.0),
                 );
             }
-            response.context_menu(|ui| {
-                if ui
-                    .button(locale.text("复制完整路径", "Copy full path"))
-                    .clicked()
-                {
-                    ui.ctx().copy_text(absolute);
-                    ui.close();
-                }
-            });
+            response.context_menu(|ui| path_menu(ui, client, path, !entry.is_directory));
             if response.clicked() {
                 open = Some(entry.clone());
             }
@@ -1004,6 +1006,11 @@ fn panel_divider(ui: &mut egui::Ui, x: f32, id: egui::Id, visible: bool) {
 
 impl FileView {
     pub fn release_document(&mut self, ctx: &egui::Context) {
+        // A new session has fresh directory/search caches even for the same project.
+        self.root = None;
+        self.tree = Default::default();
+        self.reveal_pending = None;
+        self.reset_search(ctx);
         self.preview.clear(ctx);
         self.tabs.clear();
         self.path_menu = Default::default();
@@ -1114,6 +1121,7 @@ impl FileView {
         git: Option<&mut GitClient>,
         session: Option<SessionTab<'_>>,
     ) -> bool {
+        browser_result(ui, client);
         self.path_menu
             .cleanup(ui.ctx(), client, &self.tree.expanded);
         let (tabs, mut readers) = self.tab_readers(client, git);
@@ -1129,20 +1137,15 @@ impl FileView {
         let mut switch = state.as_ref().and_then(|state| {
             let data = state.data.as_ref()?;
             readers.preview.prepare(&ctx, &state.path, data);
-            let alternate = data.markdown.is_some()
+            let alternate = data.html.is_some()
+                || data.markdown.is_some()
                 || (data.image.is_some()
                     && crate::project_files::edit::is_svg(&state.path)
                     && data.page.total_bytes <= crate::project_files::edit::MAX_EDIT_BYTES as u64);
             alternate.then(|| readers.preview.controls().0)
         });
         let action = if tabbed || waiting {
-            tabs.show(
-                ui,
-                readers.client.root.as_deref(),
-                patch,
-                session,
-                readers.editors,
-            )
+            tabs.show(ui, readers.client, patch, session, readers.editors)
         } else {
             None
         };
@@ -1170,7 +1173,7 @@ impl FileView {
                 && file_header(
                     ui,
                     &state,
-                    root.as_deref(),
+                    readers.client,
                     dirty,
                     saving,
                     editable,
@@ -1209,6 +1212,17 @@ impl FileView {
                 tabs.close_current(&ctx, &mut readers, false);
                 None
             } else if editing && let Some(root) = &root {
+                if switch.is_none() && crate::project_media::html_path(&state.path) {
+                    document_surface(ui);
+                    chrome::document_notice(
+                        ui,
+                        i18n::tr(
+                            &ctx,
+                            "此 HTML 文件超出静态预览限制，已显示源码。",
+                            "HTML exceeds static preview limits. Showing source.",
+                        ),
+                    );
+                }
                 if switch.is_none() && crate::project_media::markdown_path(&state.path) {
                     document_surface(ui);
                     chrome::document_details(ui, |ui| {
@@ -1231,7 +1245,9 @@ impl FileView {
                     navigation_switch.as_mut(),
                     &mut picker,
                 );
-                picker.selected
+                picker
+                    .selected
+                    .map(|path| crate::project_preview::DocumentLink { path, anchor: None })
             } else {
                 document_surface(ui);
                 if let Some(data) = &state.data {
@@ -1255,7 +1271,16 @@ impl FileView {
                 readers.preview.set_source(next);
             }
             if let Some(link) = link {
-                tabs.open(&ctx, &mut readers, &link);
+                tabs.open(&ctx, &mut readers, &link.path);
+                // Switching tabs clears the old preview and restores the target's bookmark.
+                // Apply an explicit destination only after that transition.
+                if let Some(anchor) = link.anchor
+                    && (crate::project_media::markdown_path(&link.path)
+                        || crate::project_media::html_path(&link.path))
+                {
+                    readers.preview.jump_to_anchor(anchor);
+                    ctx.request_repaint();
+                }
             }
         } else if let Some(patch) = patch {
             if tabbed {
@@ -1299,71 +1324,39 @@ fn show_file(
     client: &mut FileClient,
     preview: &mut crate::project_preview::View,
     state: &crate::project_files::FileState,
-) -> Option<PathBuf> {
-    if state.data.is_none() && !state.loading {
-        preview.clear(ui.ctx());
+) -> Option<crate::project_preview::DocumentLink> {
+    ui.style_mut().override_font_id = Some(font(ui));
+    if let Some(data) = &state.data {
+        return preview.show_contents(ui, client, data, &state.path);
     }
     let locale = i18n::locale(ui.ctx());
-    let font = font(ui);
-    ui.style_mut().override_font_id = Some(font.clone());
-    if state.loading && state.data.is_none() {
-        chrome::document_notice(ui, locale.text("正在读取文件…", "Reading file…"));
-    }
-    if let Some(error @ (FileError::Binary | FileError::Unsupported)) = &state.error {
-        let area = ui.available_rect_before_wrap();
-        let width = (area.width() - 16.0).clamp(1.0, 460.0);
-        let message =
-            ui.painter()
-                .layout(error_message(error, locale), font, chrome::WAITING, width);
-        let height = message.size().y + 10.0 + chrome::CONTROL;
-        let content = egui::Rect::from_min_size(
-            egui::pos2(
-                area.center().x - width / 2.0,
-                (area.center().y - height / 2.0).max(area.top()),
-            ),
-            egui::vec2(width, height),
+    if state.loading {
+        chrome::document_placeholder(
+            ui,
+            locale.text("正在读取文件…", "Reading file…"),
+            chrome::SECONDARY,
+            None,
         );
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .id_salt("unavailable-document")
-                .max_rect(content)
-                .layout(egui::Layout::top_down(egui::Align::Center)),
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(message);
-                ui.add_space(10.0);
-                if ui
-                    .add_sized(
-                        [108.0_f32.min(width), chrome::CONTROL],
-                        chrome::document_button(locale.text("重新加载", "Reload")),
-                    )
-                    .clicked()
-                {
-                    client.reload_file();
-                }
-            },
-        );
-    } else if let Some(error) = &state.error {
-        chrome::document_details(ui, |ui| {
-            ui.colored_label(chrome::WAITING, error_message(error, locale));
-            if ui
-                .add(chrome::document_button(locale.text("重新加载", "Reload")))
-                .clicked()
-            {
-                client.reload_file();
-            }
-        });
+    } else {
+        preview.clear(ui.ctx());
+        if let Some(error) = &state.error
+            && chrome::document_placeholder(
+                ui,
+                error_message(error, locale),
+                chrome::WAITING,
+                Some(locale.text("重新加载", "Reload")),
+            )
+        {
+            client.reload_file();
+        }
     }
-    state
-        .data
-        .as_ref()
-        .and_then(|data| preview.show_contents(ui, client, data, &state.path))
+    None
 }
 
 fn file_header(
     ui: &mut egui::Ui,
     state: &crate::project_files::FileState,
-    root: Option<&Path>,
+    client: &FileClient,
     dirty: bool,
     saving: bool,
     editable: bool,
@@ -1416,12 +1409,15 @@ fn file_header(
                 ui.add_space(chrome::DOCUMENT_INSET as f32);
                 file_icons::icon(&state.path.to_string_lossy(), false).show(ui, font.size);
                 let path = state.path.to_string_lossy().replace('\\', "/");
-                let absolute = root.map_or_else(|| state.path.clone(), |dir| dir.join(&state.path));
+                let absolute = client
+                    .root
+                    .as_deref()
+                    .map_or_else(|| state.path.clone(), |dir| dir.join(&state.path));
                 crate::ui_text::document_path(ui, &path, font)
                     .on_hover_ui(|ui| {
                         crate::ui_text::multiline_label(ui, &absolute.to_string_lossy());
                     })
-                    .context_menu(|ui| copy_path_menu(ui, root, &state.path));
+                    .context_menu(|ui| path_menu(ui, client, &state.path, true));
             },
         );
     }
@@ -1472,7 +1468,34 @@ fn document_close(
     response.clicked()
 }
 
-fn copy_path_menu(ui: &mut egui::Ui, root: Option<&Path>, path: &Path) {
+fn browser_result(ui: &mut egui::Ui, client: &mut FileClient) {
+    match &client.browser {
+        Some(Ok(url)) => {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
+            client.browser = None;
+        }
+        Some(Err(error)) => {
+            let locale = i18n::locale(ui.ctx());
+            let modal =
+                egui::Modal::new(egui::Id::new("browser-open-error")).show(ui.ctx(), |ui| {
+                    ui.label(locale.text(
+                        "无法在默认浏览器中打开文件",
+                        "Cannot open file in default browser",
+                    ));
+                    ui.weak(error_message(error, locale));
+                    if ui.button(locale.text("关闭", "Close")).clicked() {
+                        ui.close();
+                    }
+                });
+            if modal.should_close() {
+                client.browser = None;
+            }
+        }
+        None => {}
+    }
+}
+fn path_menu(ui: &mut egui::Ui, client: &FileClient, path: &Path, file: bool) {
+    let root = client.root.as_deref();
     let locale = i18n::locale(ui.ctx());
     if ui
         .button(locale.text("复制相对路径", "Copy relative path"))
@@ -1490,5 +1513,15 @@ fn copy_path_menu(ui: &mut egui::Ui, root: Option<&Path>, path: &Path) {
         ui.ctx()
             .copy_text(root.join(path).to_string_lossy().into_owned());
         ui.close();
+    }
+    if file && root.is_some() && crate::project_media::html_path(path) {
+        ui.separator();
+        if ui
+            .button(locale.text("在默认浏览器中打开", "Open in default browser"))
+            .clicked()
+        {
+            client.open_in_browser(path);
+            ui.close();
+        }
     }
 }

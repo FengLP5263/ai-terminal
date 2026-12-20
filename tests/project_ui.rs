@@ -284,6 +284,212 @@ fn source_preview_copies_a_dragged_range_without_line_numbers() {
 }
 
 #[test]
+fn ime_preedit_cancellation_and_rejected_commit_preserve_the_selected_draft() {
+    let mut f = Fixture::new();
+    let path = Path::new("ime.txt");
+    let original = "原文 abc";
+    std::fs::write(f.root.path().join(path), original).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    let editor = f.editor(path, 1200.);
+    f.ctx.memory_mut(|m| m.request_focus(editor.id));
+    f.frame(
+        vec![Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }],
+        1200.,
+    );
+    assert!(f.ctx.memory(|m| m.owns_ime_events(editor.id)));
+    let preedit = |s: &str| {
+        Event::Ime(egui::ImeEvent::Preedit {
+            text: s.into(),
+            active_range_chars: None,
+        })
+    };
+    let commit = |s: String| Event::Ime(egui::ImeEvent::Commit(s));
+    let copied = |f: &mut Fixture, expected: &str| {
+        let output = f.frame(vec![Event::Copy], 1200.);
+        assert!(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == expected))
+        );
+    };
+    for events in [
+        vec![preedit("")],
+        vec![preedit("nin"), preedit(""), commit("中".repeat(90000))],
+        vec![commit("x".repeat(256 * 1024 + 1))],
+    ] {
+        f.frame(vec![preedit("ni")], 1200.);
+        assert!(!f.view.has_unsaved_edits(), "preedit marked the file dirty");
+        f.frame(events, 1200.);
+        assert!(!f.view.has_unsaved_edits());
+        copied(&mut f, original);
+    }
+    f.frame(vec![preedit("ni")], 1200.);
+    f.frame(vec![preedit(""), commit("你".into())], 1200.);
+    assert!(f.view.has_unsaved_edits());
+    f.frame(
+        vec![Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }],
+        1200.,
+    );
+    copied(&mut f, "你");
+}
+
+#[test]
+fn ime_preedit_in_same_frame_as_backspace_keeps_both_changes() {
+    let mut f = Fixture::new();
+    let path = Path::new("keys.txt");
+    std::fs::write(f.root.path().join(path), "abc").unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    let editor = f.editor(path, 1200.);
+    f.ctx.memory_mut(|m| m.request_focus(editor.id));
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let preedit = |s: &str| {
+        Event::Ime(egui::ImeEvent::Preedit {
+            text: s.into(),
+            active_range_chars: None,
+        })
+    };
+    f.frame(vec![key(egui::Key::End, Modifiers::NONE)], 1200.);
+    f.frame(
+        vec![key(egui::Key::Backspace, Modifiers::NONE), preedit("n")],
+        1200.,
+    );
+    assert!(f.view.has_unsaved_edits(), "lost the backspace");
+    f.frame(vec![], 1200.);
+    f.frame(
+        vec![preedit(""), Event::Ime(egui::ImeEvent::Commit("你".into()))],
+        1200.,
+    );
+    let output = f.frame(
+        vec![key(egui::Key::A, Modifiers::COMMAND), Event::Copy],
+        1200.,
+    );
+    assert!(
+        output
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "ab你"))
+    );
+}
+
+#[test]
+fn rejected_paste_preserves_selection_redo() {
+    let mut f = Fixture::new();
+    let path = Path::new("redo.txt");
+    let original = "abc";
+    std::fs::write(f.root.path().join(path), original).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    let editor = f.editor(path, 1200.);
+    f.ctx.memory_mut(|m| m.request_focus(editor.id));
+    let cmd = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    f.frame(vec![cmd(egui::Key::A)], 1200.);
+    // Stabilise the selection without depending on the undo timer.
+    let mut state = egui::text_edit::TextEditState::load(&f.ctx, editor.id).unwrap();
+    let mut undo = state.undoer();
+    undo.add_undo(&(state.cursor.char_range().unwrap(), original.to_owned()));
+    state.set_undoer(undo);
+    state.store(&f.ctx, editor.id);
+    f.frame(vec![Event::Paste("替换成功".into())], 1200.);
+    f.frame(vec![cmd(egui::Key::Z)], 1200.);
+    assert!(!f.view.has_unsaved_edits());
+    f.frame(vec![Event::Paste("x".repeat(256 * 1024 + 1))], 1200.);
+    f.frame(vec![cmd(egui::Key::Y)], 1200.);
+    let output = f.frame(vec![cmd(egui::Key::A), Event::Copy], 1200.);
+    assert!(
+        output
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "替换成功"))
+    );
+}
+
+#[test]
+fn oversized_paste_does_not_replace_a_selection_with_a_truncated_file() {
+    let mut f = Fixture::new();
+    let path = Path::new("sample.txt");
+    let full = f.root.path().join(path);
+    let original = "keep this selection\n";
+    std::fs::write(&full, original).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    let editor = f.editor(path, 1200.);
+    f.ctx.memory_mut(|m| m.request_focus(editor.id));
+    let command = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    for excess in ["x".repeat(256 * 1024 + 1), "中文".repeat(44000)] {
+        f.frame(vec![command(egui::Key::A), Event::Paste(excess)], 1200.);
+        assert!(
+            !f.view.has_unsaved_edits(),
+            "oversized paste changed the draft"
+        );
+        let output = f.frame(vec![Event::Copy], 1200.);
+        assert!(
+            text_rect(
+                &output,
+                "Edit exceeds 256 KiB. The draft was left unchanged."
+            )
+            .is_some()
+        );
+        assert!(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == original))
+        );
+        assert_eq!(std::fs::read_to_string(&full).unwrap(), original);
+    }
+    f.frame(vec![Event::Paste("合法的替换".into())], 1200.);
+    assert!(f.view.has_unsaved_edits());
+    let output = f.frame(vec![command(egui::Key::S)], 1200.);
+    assert!(
+        text_rect(
+            &output,
+            "Edit exceeds 256 KiB. The draft was left unchanged."
+        )
+        .is_none()
+    );
+    let until = Instant::now() + Duration::from_secs(8);
+    while f.view.has_unsaved_edits() {
+        f.frame(vec![], 1200.);
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(std::fs::read_to_string(&full).unwrap(), "合法的替换");
+}
+
+#[test]
 fn direct_edit_marks_dirty_and_supports_cancel_save_or_discard_on_close() {
     let mut f = Fixture::new();
     let path = Path::new("settings.txt");
@@ -1032,9 +1238,18 @@ fn horizontal_scroll_keeps_line_numbers_in_place_and_home_reveals_the_caret() {
 
 #[test]
 fn markdown_preview_explains_unsaved_source_and_can_save_it() {
+    saved_preview("notes.md");
+}
+
+#[test]
+fn html_preview_explains_unsaved_source_and_can_save_it() {
+    saved_preview("notes.html");
+}
+
+fn saved_preview(name: &str) {
     let mut f = Fixture::new();
     f.files_open = false;
-    let path = Path::new("notes.md");
+    let path = Path::new(name);
     let full = f.root.path().join(path);
     std::fs::write(&full, "Original\n").unwrap();
     f.view.open_document(&f.ctx, &mut f.client, None, path);
@@ -1316,6 +1531,51 @@ fn a_folder_move_between_mouse_down_and_up_does_not_open_a_different_entry() {
     );
     f.frame(mouse(false), 900.0);
     assert!(f.client.file.is_none());
+}
+
+#[test]
+fn same_directory_session_switch_resets_tree_and_search_with_the_file_cache() {
+    let mut f = Fixture::new();
+    let src = Path::new("src");
+    f.view.expand(src, &mut f.client);
+    wait(&mut f.client, |client| {
+        client.directories[src].data.is_some()
+    });
+    let out = f.frame(vec![], 1200.);
+    assert!(text_rect(&out, "app.rs").is_some());
+    let search = f
+        .ctx
+        .read_response(egui::Id::new("project-file-search-toggle"))
+        .unwrap();
+    f.click(search.rect.center(), 1200.);
+    f.frame(vec![], 1200.);
+    f.frame(vec![Event::Text("app".into())], 1200.);
+    assert!(f.client.search_state().is_some());
+
+    f.view.release_document(&f.ctx);
+    f.client.set_root(None);
+    f.client.set_root(Some(f.root.path()));
+    f.frame(vec![], 1200.);
+    wait(&mut f.client, |c| {
+        c.directories[Path::new("")].data.is_some()
+    });
+    let out = f.frame(vec![], 1200.);
+    assert!(
+        f.ctx
+            .read_response(egui::Id::new("project-file-search"))
+            .is_none()
+    );
+    assert!(!project_ui::search_has_focus(&f.ctx));
+    assert!(f.client.search_state().is_none());
+    f.click(text_rect(&out, "src").unwrap().center(), 1200.);
+    assert!(
+        f.client.directories.contains_key(src),
+        "first click should expand"
+    );
+    wait(&mut f.client, |client| {
+        client.directories[src].data.is_some()
+    });
+    assert!(text_rect(&f.frame(vec![], 1200.), "app.rs").is_some());
 }
 
 #[test]
@@ -1854,6 +2114,61 @@ fn wide_markdown_table_scrolls_within_the_document_pane() {
     assert!(table_row.0.right() > f.document_right);
     assert!(table_row.1.right() <= f.document_right);
     assert!(text_rect(&output, "After the wide table.").unwrap().right() < f.document_right);
+}
+
+#[test]
+fn cross_file_fragments_reach_markdown_and_html_sections_after_tab_switch() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    f.session = Some("Fixture");
+    let index = Path::new("README.md");
+    let md = Path::new("src/notes.md");
+    let html = Path::new("page.html");
+    let filler = "First paragraph\n\n".repeat(60);
+    std::fs::write(
+        f.root.path().join(index),
+        "[Jump](src/notes.md#%E7%AC%AC%E4%BA%8C%E8%8A%82)",
+    )
+    .unwrap();
+    std::fs::write(
+        f.root.path().join(md),
+        format!("{filler}## 第二节\n\n[Next page](../page.html#part2)"),
+    )
+    .unwrap();
+    std::fs::write(
+        f.root.path().join(html),
+        format!(
+            "{}<h2 id='part2'>Destination</h2>",
+            "<p>Before</p>".repeat(60)
+        ),
+    )
+    .unwrap();
+    let width = 920.;
+    for path in [html, index] {
+        f.view.open_document(&f.ctx, &mut f.client, None, path);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|s| s.data.is_some())
+        });
+        f.frame(vec![], width);
+    }
+    for (label, target, heading) in [("Jump", md, "第二节"), ("Next page", html, "Destination")]
+    {
+        let output = f.frame(vec![], width);
+        f.click(text_rect(&output, label).unwrap().center(), width);
+        assert_eq!(f.client.file.as_ref().unwrap().path, target);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|s| s.data.is_some())
+        });
+        for _ in 0..20 {
+            f.frame(vec![], width);
+        }
+        let after = f.frame(vec![], width);
+        let rect = text_rect(&after, heading).expect("linked heading");
+        assert!(
+            rect.top() >= 0. && rect.bottom() <= 720.,
+            "{heading} should be visible: {rect:?}"
+        );
+    }
 }
 
 #[test]
@@ -2820,6 +3135,60 @@ fn session_tab_does_not_inset_agent_icons_inside_the_avatar_slot() {
 }
 
 #[test]
+fn historical_html_breadcrumb_never_offers_to_launch_the_disk_version() {
+    use ai_terminal::git::{GitClient, PatchResult, PatchSource};
+    let mut f = Fixture::new();
+    let mut git = GitClient::new(f.ctx.clone());
+    git.patch = Some(PatchResult {
+        path: "src/old.html".into(),
+        source: PatchSource::Commit("a".repeat(40)),
+        data: None,
+        error: None,
+        loading: true,
+    });
+    let mut frame = |events| {
+        f.ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1180., 600.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                f.view.workspace(
+                    ui,
+                    &mut f.client,
+                    Some(&mut git),
+                    Some(project_ui::SessionTab {
+                        id: "fixture",
+                        name: "Shell",
+                        agent: Agent::Cmd,
+                        avatar: SessionAvatar::Sunny,
+                        icons: &f.icons,
+                    }),
+                );
+            },
+        )
+    };
+    let dir = text_rect(&frame(vec![]), "src").unwrap();
+    let pos = egui::pos2(dir.right() + 56., dir.center().y);
+    for pressed in [true, false] {
+        frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+    frame(vec![]);
+    let menu = frame(vec![]);
+    assert!(text_rect(&menu, "Copy relative path").is_some());
+    assert!(text_rect(&menu, "Open in default browser").is_none());
+}
+
+#[test]
 fn git_breadcrumb_opens_a_working_file_from_a_narrow_diff() {
     use ai_terminal::git::{GitClient, PatchResult, PatchSource};
     let mut f = Fixture::new();
@@ -3244,6 +3613,85 @@ fn non_previewable_file_centers_message_and_reload_inside_the_preview() {
 }
 
 #[test]
+fn failed_previews_center_wrapped_lines_and_reload_in_the_document_pane() {
+    let mut f = Fixture::new();
+    f.session = Some("Session");
+    for (name, bytes) in [
+        ("broken.pdf", b"%PDF-1.7\nbroken\n".as_slice()),
+        ("invalid.txt", &[0xff]),
+        ("broken.png", b"Not a PNG"),
+    ] {
+        let path = Path::new(name);
+        std::fs::write(f.root.path().join(path), bytes).unwrap();
+        f.view.open_document(&f.ctx, &mut f.client, None, path);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|s| !s.loading)
+        });
+        let error = f.client.file.as_ref().unwrap().error.as_ref().unwrap();
+        let message = project_ui::error_message(error, i18n::locale(&f.ctx));
+        for (width, zoom) in [(1180.0, 1.0), (540.0, 1.33)] {
+            f.ctx.set_zoom_factor(zoom);
+            f.frame(vec![], width);
+            let output = f.frame(vec![], width);
+            let pane = output
+                .shapes
+                .iter()
+                .filter_map(|entry| match &entry.shape {
+                    egui::Shape::Rect(rect) if rect.fill == ai_terminal::chrome::DOCUMENT_BG => {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .max_by(|a, b| a.area().total_cmp(&b.area()))
+                .unwrap();
+            let text = output
+                .shapes
+                .iter()
+                .find_map(|entry| match &entry.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == message => Some(text),
+                    _ => None,
+                })
+                .unwrap();
+            if width == 540.0 && name == "broken.png" {
+                assert!(text.galley.rows.len() > 1);
+            }
+            for row in &text.galley.rows {
+                let line = row.rect().translate(text.pos.to_vec2());
+                assert!(
+                    (line.center().x - pane.center().x).abs() < 1.5,
+                    "{name} {line:?} in {pane:?}"
+                );
+            }
+            let label = text_rect(&output, &message).unwrap();
+            let reload = text_rect(&output, "Reload").unwrap();
+            assert!(label.bottom() < reload.top());
+            assert!((reload.center().x - pane.center().x).abs() < 1.5);
+            assert!((label.union(reload).center().y - pane.center().y).abs() < 6.0);
+            if name == "broken.png" && width == 540.0 {
+                image::RgbaImage::new(8, 8)
+                    .save(f.root.path().join(path))
+                    .unwrap();
+                f.click(reload.center(), width);
+                wait(&mut f.client, |c| {
+                    c.file.as_ref().is_some_and(|s| !s.loading)
+                });
+                assert!(
+                    f.client
+                        .file
+                        .as_ref()
+                        .unwrap()
+                        .data
+                        .as_ref()
+                        .unwrap()
+                        .image
+                        .is_some()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn pdf_navigation_zoom_and_bookmark_are_read_only() {
     let mut f = Fixture::new();
     f.session = Some("Session");
@@ -3336,4 +3784,258 @@ fn pdf_navigation_zoom_and_bookmark_are_read_only() {
     }
     assert!(!f.view.has_unsaved_edits());
     assert_eq!(std::fs::read(f.root.path().join(path)).unwrap(), original);
+}
+
+fn press_mouse(f: &mut Fixture, pos: Pos2, button: PointerButton) -> egui::FullOutput {
+    let event = |pressed| Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    f.frame(vec![Event::PointerMoved(pos), event(true)], 1200.);
+    f.frame(vec![event(false)], 1200.)
+}
+
+fn row_menu(f: &mut Fixture, name: &str) -> egui::FullOutput {
+    f.frame(vec![], 1200.);
+    let row = text_rect(&f.frame(vec![], 1200.), name).unwrap().center();
+    press_mouse(f, row, PointerButton::Secondary);
+    f.frame(vec![], 1200.)
+}
+
+#[test]
+fn tree_menu_copies_both_paths_without_opening_or_expanding_the_row() {
+    let mut f = Fixture::new();
+    for (name, choice, path) in [
+        (
+            "src",
+            "Copy full path",
+            f.root.path().join("src").to_string_lossy().to_string(),
+        ),
+        ("src", "Copy relative path", "src".to_owned()),
+    ] {
+        let menu = row_menu(&mut f, name);
+        assert!(text_rect(&menu, "Open in default browser").is_none());
+        let pos = text_rect(&menu, choice).unwrap().center();
+        let output = press_mouse(&mut f, pos, PointerButton::Primary);
+        assert!(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c,egui::OutputCommand::CopyText(s) if s==&path))
+        );
+        assert!(!f.client.directories.contains_key(Path::new("src")));
+    }
+    f.view.expand(Path::new("src"), &mut f.client);
+    wait(&mut f.client, |c| {
+        c.directories[Path::new("src")].data.is_some()
+    });
+    for (choice, path) in [
+        ("Copy relative path", "src/app.rs".to_string()),
+        (
+            "Copy full path",
+            f.root
+                .path()
+                .join("src")
+                .join("app.rs")
+                .display()
+                .to_string(),
+        ),
+    ] {
+        let menu = row_menu(&mut f, "app.rs");
+        assert!(text_rect(&menu, "Open in default browser").is_none());
+        let output = press_mouse(
+            &mut f,
+            text_rect(&menu, choice).unwrap().center(),
+            PointerButton::Primary,
+        );
+        assert!(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c,egui::OutputCommand::CopyText(s) if s==&path))
+        );
+        assert!(f.client.file.is_none());
+    }
+}
+
+#[test]
+fn html_browser_menu_dispatches_one_encoded_file_url_only_on_explicit_click() {
+    let mut f = Fixture::new();
+    let name = "中文 #1%.HtM";
+    let file = f.root.path().join("src").join(name);
+    std::fs::write(&file, "<p>Ready</p>").unwrap();
+    std::fs::create_dir(f.root.path().join("src/not.html")).unwrap();
+    f.view.expand(Path::new("src"), &mut f.client);
+    wait(&mut f.client, |c| {
+        c.directories[Path::new("src")].data.is_some()
+    });
+    let folder = row_menu(&mut f, "not.html");
+    assert!(text_rect(&folder, "Open in default browser").is_none());
+    f.click(egui::pos2(80., 550.), 1200.);
+    let menu = row_menu(&mut f, name);
+    assert!(
+        !menu
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+    );
+    let pos = text_rect(&menu, "Open in default browser")
+        .unwrap()
+        .center();
+    let mut output = press_mouse(&mut f, pos, PointerButton::Primary);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(url) = output
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::OpenUrl(url) => Some(url),
+                _ => None,
+            })
+        {
+            let parsed = url::Url::parse(&url.url).unwrap();
+            assert_eq!(parsed.scheme(), "file");
+            assert!(parsed.fragment().is_none());
+            assert_eq!(
+                parsed.to_file_path().unwrap().canonicalize().unwrap(),
+                file.canonicalize().unwrap()
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            output.platform_output.commands
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        output = f.frame(vec![], 1200.);
+    }
+    assert!(f.client.file.is_none());
+    assert!(
+        !f.frame(vec![], 1200.)
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+    );
+}
+
+#[test]
+fn html_static_preview_uses_local_styles_and_preserves_source() {
+    let mut f = Fixture::new();
+    let path = Path::new("src/index.HTML");
+    let html = r#"<html><head><title>Page title</title><link rel="stylesheet" href="theme.css"></head><body>
+        <h1>你好 &amp; Welcome</h1><p class="hide">hidden</p>
+        <script>window.open('https://example.org')</script>
+        <iframe src="https://example.org">frame</iframe>
+        <img src="https://example.org/img.png" alt="remote image">
+        <p><a href="app.rs">source link</a></p></body></html>"#;
+    std::fs::write(f.root.path().join(path), html).unwrap();
+    std::fs::write(
+        f.root.path().join("src/theme.css"),
+        ".hide { display: none; } h1 { color: #de5163; }",
+    )
+    .unwrap();
+    f.client.open_file(path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| s.data.is_some())
+    });
+    f.frame(vec![], 1200.);
+    let output = f.frame(vec![], 1200.);
+    assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="你好 & Welcome" && t.galley.job.sections[0].format.color==egui::Color32::from_rgb(222,81,99))));
+    assert!(text_rect(&output, "remote image").is_some());
+    for hidden in [
+        "hidden",
+        "Page title",
+        "frame",
+        "window.open('https://example.org')",
+    ] {
+        assert!(text_rect(&output, hidden).is_none());
+    }
+    assert!(
+        !output
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+    );
+    let toggle = egui::Id::new("document-preview-toggle");
+    f.click(f.ctx.read_response(toggle).unwrap().rect.center(), 1200.);
+    f.editor(path, 1200.);
+    f.click(f.ctx.read_response(toggle).unwrap().rect.center(), 1200.);
+    let output = f.frame(vec![], 1200.);
+    assert_eq!(
+        std::fs::read_to_string(f.root.path().join(path)).unwrap(),
+        html
+    );
+    f.click(text_rect(&output, "source link").unwrap().center(), 1200.);
+    assert_eq!(
+        f.client.file.as_ref().unwrap().path,
+        Path::new("src/app.rs")
+    );
+}
+
+#[test]
+fn search_menu_offers_html_actions_and_copies_the_project_path() {
+    let mut f = Fixture::new();
+    std::fs::write(f.root.path().join("src/report.xhtml"), "<p>Report</p>").unwrap();
+    f.frame(vec![], 1200.);
+    let button = f
+        .ctx
+        .read_response(egui::Id::new("project-file-search-toggle"))
+        .unwrap();
+    f.click(button.rect.center(), 1200.);
+    f.frame(vec![], 1200.);
+    f.frame(vec![Event::Text("report".into())], 1200.);
+    wait(&mut f.client, |c| {
+        c.search_state().is_some_and(|s| s.result.is_some())
+    });
+    let menu = row_menu(&mut f, "report.xhtml");
+    assert!(text_rect(&menu, "Open in default browser").is_some());
+    assert!(text_rect(&menu, "Copy full path").is_some());
+    let output = press_mouse(
+        &mut f,
+        text_rect(&menu, "Copy relative path").unwrap().center(),
+        PointerButton::Primary,
+    );
+    assert!(
+        output
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c,egui::OutputCommand::CopyText(s) if s=="src/report.xhtml"))
+    );
+    assert!(f.client.file.is_none());
+}
+
+#[test]
+fn html_shell_offers_an_explicit_browser_action_without_running_scripts() {
+    let mut f = Fixture::new();
+    let path = Path::new("blank.html");
+    std::fs::write(
+        f.root.path().join(path),
+        r#"<div id="app"></div><script>document.body.textContent='dynamic'</script>"#,
+    )
+    .unwrap();
+    f.client.open_file(path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| s.data.is_some())
+    });
+    f.frame(vec![], 1200.);
+    let output = f.frame(vec![], 1200.);
+    assert!(text_rect(&output, "Open in default browser").is_some());
+    assert!(text_rect(&output, "dynamic").is_none());
+    assert!(
+        !output
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+    );
 }

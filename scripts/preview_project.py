@@ -101,6 +101,7 @@ def create_text(project, cases):
     write(project / "回归测试索引.md", "\n".join(regressions))
 
     samples = {
+        "docs/样例 #1.html": (FIXTURES / "page.html").read_bytes(),
         "docs/阅读.pdf": (FIXTURES / "reading.pdf").read_bytes(),
         "errors/损坏.pdf": b"%PDF-1.7\nbroken\n",
         "large/密集.json": '{\n  "items": ' + json.dumps(["中文}]"] * 600, ensure_ascii=False)

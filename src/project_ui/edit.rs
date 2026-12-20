@@ -3,10 +3,7 @@ use crate::{
     chrome, dialogs,
     git::{PatchKind, PatchLine, syntax},
     i18n,
-    project_files::{
-        FileError, Stamp,
-        edit::{MAX_EDIT_BYTES, Snapshot},
-    },
+    project_files::{FileError, Stamp, edit::Snapshot},
 };
 use egui::Context;
 use std::{
@@ -17,6 +14,7 @@ use std::{
     },
 };
 
+mod buffer;
 mod fold;
 mod outline;
 use fold::Fold;
@@ -349,6 +347,8 @@ pub(super) struct Editor {
     visible_section: Option<usize>,
     pending_jump: Option<usize>,
     discard_on_exit: bool,
+    composition: buffer::Composition,
+    rejected_edit: bool,
     result: Option<Result<(), FileError>>,
 }
 
@@ -374,6 +374,8 @@ impl Editor {
             visible_section: None,
             pending_jump: None,
             discard_on_exit: false,
+            composition: Default::default(),
+            rejected_edit: false,
             result: None,
         }
     }
@@ -581,7 +583,13 @@ impl Editor {
                 });
             }
         };
-        let State::Editing { draft, style, .. } = &mut self.state else {
+        let State::Editing {
+            source,
+            draft,
+            style,
+            ..
+        } = &mut self.state
+        else {
             outline::navigation(ui, picker, location, None, None, false, switch);
             show_error(ui);
             if matches!(&self.state, State::Loading(_)) {
@@ -597,6 +605,10 @@ impl Editor {
         let save = !blocked
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
         let id = draft_id(&self.root, &self.path);
+        let draft = self.composition.draft(ui.ctx(), id, draft);
+        if !blocked && buffer::reject_replacement(ui.ctx(), id, source, draft) {
+            self.rejected_edit = true;
+        }
         let outline = style.outline.as_ref();
         let ready = !blocked && style.text == *draft;
         let pending_jump = self.pending_jump.take().filter(|_| ready);
@@ -614,6 +626,17 @@ impl Editor {
         )
         .or(pending_jump);
         show_error(ui);
+        if self.rejected_edit {
+            chrome::document_details(ui, |ui| {
+                ui.colored_label(
+                    chrome::WAITING,
+                    locale.text(
+                        "本次输入会使文件超过 256 KiB，已保留原文。",
+                        "Edit exceeds 256 KiB. The draft was left unchanged.",
+                    ),
+                );
+            });
+        }
         if let Some(line) = jump_to {
             self.collapsed.retain(|range| !range.hides(line));
         }
@@ -667,6 +690,7 @@ impl Editor {
                     fold::compact(style.layout(ui, text, &font, wrap_width), &self.collapsed)
                 };
                 let line_indicator = ui.painter().add(egui::Shape::Noop);
+                let mut input = buffer::DraftInput::new(draft, source);
                 let mut output = ui
                     .horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
@@ -680,14 +704,13 @@ impl Editor {
                         ui.add_enabled_ui(!blocked, |ui| {
                             ui.visuals_mut().selection.bg_fill = chrome::CODE_SELECTION;
                             ui.visuals_mut().text_cursor.preview = false;
-                            egui::TextEdit::multiline(draft)
+                            egui::TextEdit::multiline(&mut input)
                                 .id(id)
                                 .code_editor()
                                 .cursor_at_end(false)
                                 .font(egui::FontSelection::FontId(font.clone()))
                                 .frame(egui::Frame::NONE)
                                 .margin(egui::Margin::ZERO)
-                                .char_limit(MAX_EDIT_BYTES)
                                 .desired_width(width)
                                 .min_size(egui::vec2(width, height))
                                 .layouter(&mut layouter)
@@ -696,6 +719,16 @@ impl Editor {
                         .inner
                     })
                     .inner;
+                if let Some(selection) = input.rejected {
+                    output.cursor_range = Some(selection);
+                    output.state.cursor.set_char_range(Some(selection));
+                    output.state.clone().store(ui.ctx(), id);
+                    ui.ctx().request_repaint();
+                }
+                if output.response.changed() && self.rejected_edit != input.rejected.is_some() {
+                    self.rejected_edit = input.rejected.is_some();
+                    ui.ctx().request_repaint();
+                }
                 let painter = ui.painter().with_clip_rect(output.text_clip_rect);
                 let origin = output.galley_pos;
                 let rows = SourceRows::new(&output.galley, wrap);
