@@ -4,6 +4,23 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.29.0] - 2026-12-20
+
+### Added
+
+- Preview local HTML in a file tab and switch to source to edit and save. Static previews support a subset of CSS and local project images. They run no scripts and fetch no remote resources. Right-click a trusted page to open it in the default browser.
+- Copy full or relative paths from the file tree, search results, file tabs and breadcrumbs.
+
+### Changed
+
+- File errors and retry controls appear in the center of the document area. Links in Markdown and HTML previews can jump to sections in other files.
+
+### Fixed
+
+- The 256 KiB edit limit accounts for the saved encoding, BOM and line endings. Oversized pastes leave the text, selection and redo history intact without inserting a partial result.
+- Cancelling Chinese input preserves the selection. Starting a composition immediately after Backspace keeps the preceding edit.
+- Switching between sessions in the same directory clears stale searches and expanded folders.
+
 ## [0.28.0] - 2026-12-20
 
 ### Added

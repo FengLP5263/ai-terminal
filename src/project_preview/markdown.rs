@@ -4,6 +4,7 @@ use pulldown_cmark::{Alignment, Event, Options, Parser, Tag, TagEnd};
 use std::cell::RefCell;
 
 mod emoji;
+pub(super) use emoji::paint_labels;
 mod flow;
 
 const BODY: f32 = 14.0;

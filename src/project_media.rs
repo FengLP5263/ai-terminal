@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
 };
 
+pub mod html;
 mod markdown;
 mod math;
 pub mod pdf;
@@ -68,6 +69,9 @@ fn extension(path: &Path) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
+}
+pub fn html_path(path: &Path) -> bool {
+    matches!(extension(path).as_str(), "html" | "htm" | "xhtml")
 }
 pub fn markdown_path(path: &Path) -> bool {
     matches!(
@@ -256,23 +260,7 @@ pub fn local_target(document: &Path, uri: &str) -> Result<PathBuf, FileError> {
         return Err(FileError::OutsideProject);
     }
     let uri = uri.split(['#', '?']).next().unwrap_or("");
-    let bytes = uri.as_bytes();
-    let mut decoded = vec![];
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = bytes.get(i + 1..i + 3).ok_or(FileError::OutsideProject)?;
-            let text = std::str::from_utf8(hex).map_err(|_| FileError::OutsideProject)?;
-            decoded.push(u8::from_str_radix(text, 16).map_err(|_| FileError::OutsideProject)?);
-            i += 3;
-        } else {
-            decoded.push(bytes[i]);
-            i += 1;
-        }
-    }
-    let decoded = String::from_utf8(decoded)
-        .map_err(|_| FileError::OutsideProject)?
-        .replace('\\', "/");
+    let decoded = decode_component(uri)?.replace('\\', "/");
     if decoded.contains(['\0', ':']) {
         return Err(FileError::OutsideProject);
     }
@@ -290,6 +278,24 @@ pub fn local_target(document: &Path, uri: &str) -> Result<PathBuf, FileError> {
     }
     Ok(result)
 }
+pub(crate) fn decode_component(uri: &str) -> Result<String, FileError> {
+    let bytes = uri.as_bytes();
+    let mut decoded = vec![];
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = bytes.get(i + 1..i + 3).ok_or(FileError::OutsideProject)?;
+            let text = std::str::from_utf8(hex).map_err(|_| FileError::OutsideProject)?;
+            decoded.push(u8::from_str_radix(text, 16).map_err(|_| FileError::OutsideProject)?);
+            i += 3;
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(decoded).map_err(|_| FileError::OutsideProject)
+}
+
 pub fn external_link(uri: &str) -> bool {
     let lower = uri.to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:"))

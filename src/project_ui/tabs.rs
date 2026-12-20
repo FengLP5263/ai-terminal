@@ -323,11 +323,12 @@ impl Tabs {
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
-        root: Option<&Path>,
+        client: &FileClient,
         patch: Option<&PatchResult>,
         session: Option<SessionTab<'_>>,
         editors: &super::edit::Editors,
     ) -> Option<TabAction> {
+        let root = client.root.as_deref();
         if let Some(tab) = self.active.map(|active| &mut self.entries[active])
             && let Target::Diff(source, path) = &tab.target
             && let Some(patch) = patch.filter(|p| p.source == *source && p.path == *path)
@@ -473,7 +474,7 @@ impl Tabs {
                                         crate::git_ui::diff::show_metadata(ui, patch);
                                     }
                                 });
-                            button.context_menu(|ui| super::copy_path_menu(ui, root, path));
+                            button.context_menu(|ui| super::path_menu(ui, client, path, matches!(tab.target, Target::File(_))));
                             button.widget_info(|| {
                                 egui::WidgetInfo::selected(
                                     egui::WidgetType::Button,

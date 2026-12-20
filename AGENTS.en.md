@@ -29,7 +29,7 @@ Windows-native Agent terminal manager. The project focuses on project/session na
 
 - Use `main` as the single long-lived development and release branch. Branch from the latest `main` using `feature/<name>` for features and `fix/<name>` for fixes.
 - Choose releases with the [semantic version policy](docs/versioning.en.md): patch for compatible fixes, minor with patch reset for compatible features, and major for incompatible stable contracts; the policy defines 0.x conventions. Classify the full range since the previous stable tag and never overwrite published tags/artifacts.
-- After validation and review, merge work branches directly into `main` through PRs. Commit, remote, tag, PR merge, and release actions follow the user's current authorization separately.
+- After validation and review, maintainers normally merge work branches into `main` locally and push directly when authorized. PRs are optional. Commits, merges, remote operations, tags, and releases each require the user's current authorization.
 - Do not track real `.env` files, private keys, user configuration, databases, output, runtime data, or handoff archives. Optional machine-local `.tools/env.ps1` and `.tools/cargo-network.toml` remain ignored.
 - Use relative paths or environment variables in documentation; do not include developer usernames or personal workspace paths.
 - Maintain current project-authored documentation in Chinese and English, with reciprocal links and governance checks as described in the [bilingual policy](docs/i18n.en.md); the ledger records historical translation progress.

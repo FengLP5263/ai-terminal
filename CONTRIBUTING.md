@@ -23,8 +23,8 @@
 .\scripts\windows\project.ps1 run
 ```
 
-`main` 是开发主线和发版基线。从上游最新的 `main` 创建 `feature/<name>` 或 `fix/<name>` 分支。使用 Fork 的贡献者也以同一主线为基线，直接向上游 `main` 提交 PR。
-保持提交范围清晰，不改写其他人的历史。验证和维护者审查通过后合并。分支同步、PR 合并与发布的具体流程见 [Git 协作规范](.agents/skills/ai-terminal-git-workflow/SKILL.md)。
+`main` 是开发主线和发版基线。从上游最新的 `main` 创建 `feature/<name>` 或 `fix/<name>` 分支。通过验证和审查后，维护者可以在本地合入 `main` 并直接推送，无需 PR。使用 Fork 的贡献者向上游 `main` 提交 PR。
+保持提交范围清晰，不改写其他人的历史。分支同步、合并与发布的具体流程见 [Git 协作规范](.agents/skills/ai-terminal-git-workflow/SKILL.md)。
 
 ## 修改时请保留的边界
 

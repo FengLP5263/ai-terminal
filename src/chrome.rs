@@ -143,6 +143,48 @@ pub(crate) fn document_notice(ui: &mut egui::Ui, text: &str) -> Response {
     })
 }
 
+/// A standalone state owns the space below the document controls. Notices
+/// accompanying readable content stay inline with that content.
+pub(crate) fn document_placeholder(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    color: Color32,
+    action: Option<&str>,
+) -> bool {
+    let area = ui.available_rect_before_wrap();
+    let width = (area.width() - 2.0 * f32::from(DOCUMENT_INSET)).clamp(1.0, 460.0);
+    let gap = 10.0;
+    let action_height = if action.is_some() { gap + CONTROL } else { 0.0 };
+    let font = egui::FontId::proportional(13.0);
+    let mut job = egui::text::LayoutJob::simple(text.into(), font.clone(), color, width);
+    job.halign = egui::Align::Center;
+    let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    job.wrap.max_rows = ((area.height() - action_height) / line_height)
+        .floor()
+        .max(1.0) as usize;
+    let message = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let height = message.size().y + action_height;
+    let content = Rect::from_center_size(area.center(), Vec2::new(width, height));
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt("document-placeholder")
+            .max_rect(content)
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+        |ui| {
+            ui.shrink_clip_rect(area);
+            ui.style_mut().override_font_id = Some(font);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(message);
+            action.is_some_and(|label| {
+                ui.add_space(gap);
+                ui.add(document_button(label).min_size(Vec2::new(width.min(108.0), CONTROL)))
+                    .clicked()
+            })
+        },
+    )
+    .inner
+}
+
 pub(crate) fn document_navigation<R>(
     ui: &mut egui::Ui,
     salt: &'static str,

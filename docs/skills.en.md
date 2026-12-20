@@ -4,7 +4,7 @@
 
 The user-facing [skills/ai-terminal](../skills/ai-terminal/SKILL.en.md) is separate from the source-development/testing skills under .agents/skills. It contains a standard SKILL.md, English counterpart, Agent display metadata, and references for sessions, groups, team plans, protocol and troubleshooting. It needs neither this repository's source nor an extra MCP service; commands are provided by the installed ai-terminal-cli.
 
-The [viewing reference](../skills/ai-terminal/references/viewing.en.md) covers opening a PDF and checking the preview type with existing file commands. Page content and interaction stay in the native window.
+The [viewing reference](../skills/ai-terminal/references/viewing.en.md) covers opening a PDF or HTML file and checking the preview type with existing file commands. Page content and interaction stay in the native window.
 
 ## Install
 

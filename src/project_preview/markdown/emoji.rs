@@ -3,7 +3,7 @@ use egui::{Color32, Pos2, Rect, Shape, Ui, epaint::TextShape, layers::ShapeIdx};
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(super) fn paint_labels(ui: &mut Ui, has_emoji: bool, show: impl FnOnce(&mut Ui)) {
+pub(crate) fn paint_labels(ui: &mut Ui, has_emoji: bool, show: impl FnOnce(&mut Ui)) {
     // Measure the primary face once. Code, bold and CJK runs have different
     // ascenders, but share a single alphabetic baseline in the same line box.
     let family = egui::FontFamily::Name(crate::appearance::MARKDOWN_BODY_FAMILY.into());
@@ -29,6 +29,11 @@ pub(super) fn paint_labels(ui: &mut Ui, has_emoji: bool, show: impl FnOnce(&mut 
                     && let egui::FontFamily::Name(name) = &section.format.font_id.family
                     && name.starts_with("markdown-")
                     && let Some(height) = section.format.line_height
+                    // HTML can mix font sizes inside one rich text layout. Only
+                    // apply a shared baseline to runs with the same line metrics.
+                    && text.galley.job.sections.iter().all(|run|
+                        run.format.font_id.size == section.format.font_id.size
+                        && run.format.line_height == Some(height))
                 {
                     let offset = baseline_from_center * section.format.font_id.size;
                     crate::ui_text::align_baselines(&mut text.galley, height * 0.5 + offset);

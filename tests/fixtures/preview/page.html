@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>项目周报 · HTML</title>
+  <style>
+    body { margin: 0; background: #141c28; color: #ebf2fa; font-family: sans-serif; }
+    main { max-width: 780px; margin: 0 auto; padding: 36px; }
+    header { color: #70dbcd; font-size: 13px; font-weight: bold; }
+    h1 { font-size: 32px; margin: 12px 0; }
+    h2 { font-size: 20px; margin: 30px 0 10px; }
+    p { line-height: 1.5em; color: #b8c7da; margin: 0 0 22px; }
+    section { display: flex; gap: 14px; }
+    article { background: #223147; padding: 18px; border-radius: 8px; flex: 1; }
+    article b { color: #91e3d7; font-size: 26px; }
+    table { width: 100%; text-align: left; }
+    th { background: #2c405c; }
+    th, td { padding: 9px 12px; }
+    a { color: #82bfff; }
+    footer { color: #a7b7ce; font-size: 13px; margin-top: 28px; }
+  </style>
+</head>
+<body>
+<main>
+  <header>STUDIO  /  WEEK 12</header>
+  <h1>项目周报</h1>
+  <p>本周完成了 <strong>文件导航</strong> 和 <strong>本地预览</strong> 的交互验收。</p>
+  <section>
+    <article>完成任务<br><b>18</b></article>
+    <article>新增用例<br><b>24</b></article>
+    <article>待确认<br><b>03</b></article>
+  </section>
+  <h2>交付清单</h2>
+  <table>
+    <tr><th>模块</th><th>状态</th><th>负责人</th></tr>
+    <tr><td>路径复制</td><td>已完成</td><td>Lin</td></tr>
+    <tr><td>HTML &amp; CSS</td><td>已完成</td><td>Alex</td></tr>
+  </table>
+  <a href="../README.md">查看项目说明</a> · <a href="使用说明.md#%E7%AC%AC%E4%BA%8C%E8%8A%82">使用说明第二节</a>
+  <footer id="mode">静态页面 · 示例数据</footer>
+</main>
+<script>document.getElementById('mode').textContent = '浏览器已执行脚本 · 示例数据';</script>
+</body>
+</html>

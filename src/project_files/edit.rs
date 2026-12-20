@@ -79,8 +79,34 @@ impl Snapshot {
         })
     }
 
+    /// TextEdit uses LF internally, while the document limit applies to saved bytes.
+    pub(crate) fn fits_edit(&self, remaining: &str, inserted: &str) -> bool {
+        let utf8_len = remaining.len().saturating_add(inserted.len());
+        // Avoid walking arbitrarily large clipboard contents or scanning small drafts.
+        if utf8_len > MAX_EDIT_BYTES * 2 {
+            return false;
+        }
+        if self.bom + 4 * utf8_len <= MAX_EDIT_BYTES {
+            return true;
+        }
+        let bytes = |s: &str| {
+            let extra = if self.crlf {
+                s.match_indices('\n')
+                    .filter(|(i, _)| !s[..*i].ends_with('\r'))
+                    .count()
+            } else {
+                0
+            };
+            match self.encoding {
+                Encoding::Utf8 => s.len() + extra,
+                Encoding::Le | Encoding::Be => 2 * (s.encode_utf16().count() + extra),
+            }
+        };
+        self.bom + bytes(remaining) + bytes(inserted) <= MAX_EDIT_BYTES
+    }
+
     pub(crate) fn save(&self, root: &Path, path: &Path, text: String) -> Result<Self, FileError> {
-        if text.len() > MAX_EDIT_BYTES {
+        if !self.fits_edit("", &text) {
             return Err(FileError::TooLarge);
         }
         if text.contains('\0') {
@@ -203,6 +229,43 @@ mod tests {
             let saved = source.save(root.path(), path, "updated\n".into()).unwrap();
             assert_eq!(saved.text, "updated\n");
             assert_eq!(fs::read(&full).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn utf16_edit_limit_counts_encoded_bytes_including_bom_and_crlf() {
+        let root = tempfile::tempdir().unwrap();
+        let path = Path::new("中文.txt");
+        let full = root.path().join(path);
+        for (bom, le) in [([0xff, 0xfe], true), ([0xfe, 0xff], false)] {
+            let encoded = |s: &str| {
+                bom.into_iter()
+                    .chain(s.encode_utf16().flat_map(|unit| {
+                        if le {
+                            unit.to_le_bytes()
+                        } else {
+                            unit.to_be_bytes()
+                        }
+                    }))
+                    .collect::<Vec<u8>>()
+            };
+            let body = "中".repeat(MAX_EDIT_BYTES / 2 - 4);
+            std::fs::write(&full, encoded(&format!("{body}\r\n"))).unwrap();
+            let source = Snapshot::open(root.path(), path).unwrap();
+            assert!(source.fits_edit(&body, "文\r\n"));
+            assert!(source.fits_edit(&body, "文\n"));
+            assert!(!source.fits_edit(&body, "文!\n"));
+            let saved = source
+                .save(root.path(), path, format!("{body}文\n"))
+                .unwrap();
+            let expected = encoded(&format!("{body}文\r\n"));
+            assert_eq!(expected.len(), MAX_EDIT_BYTES);
+            assert!(std::fs::read(&full).unwrap() == expected);
+            assert!(matches!(
+                saved.save(root.path(), path, format!("{body}文!\n")),
+                Err(FileError::TooLarge)
+            ));
+            assert!(std::fs::read(&full).unwrap() == expected);
         }
     }
 

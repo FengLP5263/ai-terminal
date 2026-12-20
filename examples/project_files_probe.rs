@@ -45,9 +45,13 @@ const CASES: &[(Language, f32, Option<&str>)] = &[
     (Language::ZhCn, 1.0, Some("docs/阅读.pdf")),
     (Language::En, 1.33, Some("docs/阅读.pdf")),
     (Language::ZhCn, 1.0, Some("dense.json")),
+    (Language::ZhCn, 1.0, Some("docs/样例 #1.html")),
+    (Language::En, 1.33, Some("docs/样例 #1.html")),
+    (Language::ZhCn, 1.0, Some("docs/样例 #1.html")),
 ];
 const COPY_STAGE: usize = 14;
-const PDF_STAGE: usize = CASES.len() - 3;
+const HTML_STAGE: usize = CASES.len() - 3;
+const PDF_STAGE: usize = HTML_STAGE - 3;
 const EXIT_STAGE: usize = PDF_STAGE - 1;
 const MARKDOWN_SOURCE_STAGE: usize = EXIT_STAGE - 1;
 const COMMENTS_STAGE: usize = MARKDOWN_SOURCE_STAGE - 2;
@@ -122,6 +126,9 @@ impl eframe::App for Probe {
                     )
                     .unwrap();
                 self.records.push(serde_json::json!({"image":name,"language":format!("{:?}",CASES[self.stage].0),"zoom":CASES[self.stage].1,"path":CASES[self.stage].2,"pty_pid":self.terminal.pty_id(),"lines":self.client.file.as_ref().and_then(|f|f.data.as_ref()).map(|d|d.content.lines.len()),"page_offset":self.client.file.as_ref().and_then(|f|f.data.as_ref()).map(|d|d.page.cursor.offset),"image_preview":self.client.file.as_ref().and_then(|f|f.data.as_ref()).is_some_and(|d|d.image.is_some()),"markdown_preview":self.client.file.as_ref().and_then(|f|f.data.as_ref()).is_some_and(|d|d.markdown.is_some())}));
+                if self.stage == HTML_STAGE + 1 {
+                    egui::Popup::close_all(ctx);
+                }
                 self.stage += 1;
                 self.frames = 0;
                 self.pending = false;
@@ -206,6 +213,20 @@ impl eframe::App for Probe {
                 modifiers: egui::Modifiers::NONE,
             });
             self.edit_step = 1;
+        }
+        if self.stage == HTML_STAGE + 1
+            && let Some(pos) = self.edit_point
+            && self.edit_step < 2
+        {
+            input.focused = true;
+            input.events.push(egui::Event::PointerMoved(pos));
+            input.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed: self.edit_step == 0,
+                modifiers: egui::Modifiers::NONE,
+            });
+            self.edit_step += 1;
         }
         if self.stage == SEARCH_STAGE {
             input.focused = true;
@@ -307,7 +328,8 @@ impl eframe::App for Probe {
         );
         assert!(actions.file.is_none());
         self.view.poll_editors(&mut self.client);
-        if self.stage == MARKDOWN_SOURCE_STAGE && self.frames > 2 {
+        if (self.stage == MARKDOWN_SOURCE_STAGE || self.stage == HTML_STAGE + 2) && self.frames > 2
+        {
             self.view.preview_mut().set_source(true);
         }
         if self.client.file.is_some() {
@@ -316,6 +338,9 @@ impl eframe::App for Probe {
             let view =
                 TerminalView::new(ui, &mut self.terminal).set_font(appearance::terminal_font(14.0));
             ui.add(view);
+        }
+        if self.stage == HTML_STAGE + 1 && self.frames > 3 && self.edit_point.is_none() {
+            self.edit_point = painted_label(ui, "样例 #1.html");
         }
         if self.stage == COPY_STAGE {
             // Inspect the actual copy command from the production view without replacing the system clipboard.
@@ -394,6 +419,11 @@ impl eframe::App for Probe {
                 .read_response(egui::Id::new(COLLAPSE_BUTTON))
                 .is_some_and(|button| button.hovered());
         let edit_ready = match self.stage {
+            HTML_STAGE => painted_label(ui, "项目周报").is_some(),
+            stage if stage == HTML_STAGE + 1 => {
+                self.edit_step == 2 && egui::Popup::is_any_open(&ctx)
+            }
+            stage if stage == HTML_STAGE + 2 => ctx.read_response(editor_id).is_some(),
             COPY_STAGE => painted_label(ui, "已复制").is_some(),
             SOURCE_STAGE => self.edit_step >= 4 && ctx.memory(|memory| memory.has_focus(editor_id)),
             FOLD_STAGE => {
@@ -451,13 +481,15 @@ fn main() -> eframe::Result {
         Some("edit") => SOURCE_STAGE,
         Some("comments") => COMMENTS_STAGE,
         Some("exit") => EXIT_STAGE,
+        Some("html") => HTML_STAGE,
         Some("pdf") => PDF_STAGE,
         _ => 0,
     };
     let end_stage = match first_stage {
         COPY_STAGE => COPY_STAGE + 1,
         EXIT_STAGE => PDF_STAGE,
-        PDF_STAGE => CASES.len(),
+        HTML_STAGE => CASES.len(),
+        PDF_STAGE => HTML_STAGE,
         COMMENTS_STAGE => EXIT_STAGE,
         SOURCE_STAGE => COMMENTS_STAGE,
         _ => SOURCE_STAGE,
@@ -506,7 +538,7 @@ fn main() -> eframe::Result {
         ),
         (
             "docs/使用说明.md",
-            "# 文件查看 👩🏽‍💻 ❤️\n\n这是中文与彩色 emoji 的只读预览。\n\n```json\n{ \"mode\": \"preview\" }\n```\n\n最后一行：继续使用原来的终端。\n",
+            "# 文件查看 👩🏽‍💻 ❤️\n\n这是中文与彩色 emoji 的只读预览。\n\n```json\n{ \"mode\": \"preview\" }\n```\n\n## 第二节\n\n最后一行：继续使用原来的终端。\n",
         ),
         ("empty.txt", ""),
         (".env.example", "MODE=preview\n"),
@@ -530,6 +562,13 @@ fn main() -> eframe::Result {
     }
     std::fs::write(root.join("scripts/legacy.ps1"), legacy).unwrap();
     std::fs::write(root.join("image.bin"), [0, 1, 2, 3]).unwrap();
+    if first_stage == HTML_STAGE {
+        std::fs::write(
+            root.join("docs/样例 #1.html"),
+            include_bytes!("../tests/fixtures/preview/page.html"),
+        )
+        .unwrap();
+    }
     if first_stage == PDF_STAGE {
         std::fs::write(
             root.join("docs/阅读.pdf"),
