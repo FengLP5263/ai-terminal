@@ -26,7 +26,7 @@
 - [本地 Markdown 相对链接](docs/使用说明.md)
 - [含空格和中文的路径](<docs/中文 空格/链接目标.md>)
 - [同页锚点](#脚注和公式示例) 与 [跨文件锚点](docs/使用说明.md#第二节)
-- [本地 PNG](images/透明图.png) · [本地 WAV](media/声道测试.wav) · [本地 MP4](media/画面测试.mp4)
+- [本地 PNG](images/透明图.png) · [本地 WAV](media/声道测试.wav) · [本地 MP4](media/画面测试.mp4) · [本地 PDF](docs/阅读.pdf)
 - [HTTPS 链接](https://example.com/) · [邮件链接](mailto:preview@example.invalid)
 - [文件不存在](docs/不存在.md) · [项目外路径](../项目外样例.txt)，用于检查路径限制。
 

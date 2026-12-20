@@ -16,6 +16,12 @@ The browser uses an available Git repository root, falling back to the current s
 
 Directories load on first opening or expansion and remain cached for the current view. Refresh or window focus regain updates on demand, without periodic project scanning. Refresh retains existing directory contents while reading. Files load on demand when opening, refreshing or editing. Browsing files does not execute scripts or load plugins.
 
+## Read a PDF
+
+Select a PDF in the tree or follow a project-local PDF link from Markdown. The read-only viewer starts in Fit width mode and scrolls continuously. Use the toolbar arrows or Page Up and Page Down to turn pages. Home and End select the first and last pages. Enter a page number and press Enter to jump. Use Fit page for a full page, plus and minus to zoom, and the percentage to return to 100%. Switching tabs preserves the reading position and zoom. Press Esc to exit the preview.
+
+Windows renders pages locally. Each document is limited to 64 MiB and 4,096 pages. The viewer reports password requirements, damaged files and exceeded limits. Text selection, full-text search and annotations are unavailable.
+
 ## Markdown reading layout
 
 Above source files and Git diffs, click a folder or filename in the path to browse its siblings. The menu highlights the current item. Select a folder to expand or collapse it in place, or a file to open its working copy or return to its existing tab. Right-click any component to copy its path. Press Esc or click outside the menu to dismiss it.
@@ -34,7 +40,9 @@ The source header shows the project-relative path. For Markdown and SVG, use the
 
 Line numbers stay in place when you scroll horizontally in source and diff views. The Markdown breadcrumb follows the caret and prioritizes the current heading in narrow panes. Jumping to a subsection places it below any pinned headings. When a Markdown or SVG draft has unsaved changes, the preview identifies the saved version. Press Ctrl+S in the preview to save the source and refresh it.
 
-Saving checks for external changes and keeps both the draft and the disk content when there is a conflict. A background task writes a temporary file in the same directory and replaces the original. Images, audio and video, binary files, and Git diffs remain previews.
+Saving checks for external changes and keeps both the draft and the disk content when there is a conflict. A background task writes a temporary file in the same directory and replaces the original. PDFs, images, audio and video, binary files, and Git diffs remain previews.
+
+Dense JSON and JSONC lines retain their colors beyond 256 highlighting spans. Brackets inside strings and comments leave nesting colors and folding intact. The paging limits below still apply to large files.
 
 ## Content and limits
 

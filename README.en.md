@@ -79,7 +79,7 @@ Click the magnifying glass at the top of the Files tab to search for files and f
 
 Open a supported text file to edit its source in the current tab with line numbers, Qoder Dark syntax colors, indentation guides and color emoji. A dot marks unsaved changes. Press Ctrl+S to save. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Select the pinned session tab on the left to return to your running terminal with files and drafts intact. The tab bar disappears when you close the last document. See [project files](docs/files.en.md) for encoding support and read limits.
 
-Zoom images and switch Markdown between rendered content and source. Text above 2 MiB remains readable through pages. Word and similar Office documents are not previewed, and remote images are not downloaded automatically.
+Read PDFs in a tab with continuous scrolling, page navigation and zoom. Zoom images and switch Markdown between rendered content and source. Text above 2 MiB remains readable through pages. Word and similar Office documents are not previewed, and remote images are not downloaded automatically.
 
 ![AI Terminal project files: tree, standard folder icons and read-only syntax highlighting](assets/readme/project-files.en.png)
 

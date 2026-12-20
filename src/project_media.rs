@@ -13,6 +13,7 @@ use std::{
 
 mod markdown;
 mod math;
+pub mod pdf;
 pub use markdown::{MarkdownHeading, MarkdownTable, prepare_markdown};
 pub use math::MathPicture;
 
@@ -73,6 +74,10 @@ pub fn markdown_path(path: &Path) -> bool {
         extension(path).as_str(),
         "md" | "markdown" | "mdown" | "mkd" | "mdx"
     )
+}
+pub fn pdf_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
 }
 pub fn image_path(path: &Path) -> bool {
     matches!(

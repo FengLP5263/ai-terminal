@@ -50,7 +50,7 @@ ai-terminal-cli file open --path README.md
 ```
 
 - [Settings/windows](../skills/ai-terminal/references/settings.en.md): all visible settings, floating enable/transparency/border/zoom/position, sidebar, window state and capture.
-- [Files/Git/media](../skills/ai-terminal/references/viewing.en.md): lazy tree, paginated reads, rendered Markdown, image zoom, media playback and read-only Git.
+- [Files/Git/media](../skills/ai-terminal/references/viewing.en.md): lazy tree, paginated reads, read-only PDF previews, rendered Markdown, image zoom, media playback and read-only Git.
 - [Terminal interaction](../skills/ai-terminal/references/terminal.en.md): explicit viewport reads, text/keys/local scrolling, stop/restart and unread acknowledgement.
 
 Commands reuse native implementations. Settings validate/save before immediate application. Files/Git/media queue asynchronous work; inspect loading/error and actual results. The CLI does not operate system file pickers, installation/uninstallation, other applications or the user's clipboard, and adds no Git writes absent from the GUI. See `--help` for the complete command list.

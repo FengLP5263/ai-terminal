@@ -566,12 +566,59 @@ fn source_editor_highlights_only_the_focused_caret_line_and_keeps_syntax_colors(
 }
 
 #[test]
+fn dense_json_stays_colored_in_both_paged_source_and_editor_layout() {
+    let mut f = Fixture::new();
+    let path = Path::new("package.json");
+    let items = serde_json::to_string(&vec!["}\"["; 5_500]).unwrap();
+    let source = format!("{{\n  \"items\": {items},\n  \"after\": true\n}}");
+    assert!(items.len() > 20_000);
+    std::fs::write(f.root.path().join(path), &source).unwrap();
+    let page = ai_terminal::project_files::read_file(f.root.path(), path, || false).unwrap();
+    let rows = &page.content.presentation.rows;
+    assert!(rows.len() > 4);
+    assert!(rows.iter().all(|r| !r.tokens.is_empty()));
+    assert_eq!(
+        rows[0].tokens[0].color,
+        rows.last().unwrap().tokens[0].color
+    );
+
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    f.editor(path, 1200.);
+    let output = f.frame(vec![], 1200.);
+    let job = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == source => Some(&text.galley.job),
+            _ => None,
+        })
+        .expect("editor laid out the entire source");
+    let color = |at| {
+        job.sections
+            .iter()
+            .find(|s| s.byte_range.contains(&egui::text::ByteIndex(at)))
+            .unwrap()
+            .format
+            .color
+    };
+    assert!(job.sections.len() > 10_000);
+    assert_eq!(color(0), color(source.len() - 1));
+    assert_eq!(
+        color(source.find("items").unwrap()),
+        color(source.find("after").unwrap())
+    );
+    assert_ne!(color(source.find('}').unwrap()), color(0));
+    assert_ne!(color(source.rfind(']').unwrap()), color(0));
+}
+
+#[test]
 fn folded_source_keeps_nested_state_line_numbers_and_full_copy_and_save() {
     let mut f = Fixture::new();
     let path = Path::new("config.json");
     // More than 256 escaped spans on one line must not drop the outer folds.
     let source = "{\n  \"options\": {\n    \"values\": [\n      \"[示例 ❤️]\",\n      \"}\"\n    ]\n  },\n  \"enabled\": true\n}\n";
     let source = source.replace("示例", &r#"示例(\"}]\")"#.repeat(150));
+    let source = source.replace(r#""}""#, &serde_json::to_string(&vec!["}"; 300]).unwrap());
     let source = source.as_str();
     let full = f.root.path().join(path);
     std::fs::write(&full, source).unwrap();
@@ -3194,4 +3241,99 @@ fn non_previewable_file_centers_message_and_reload_inside_the_preview() {
     assert!((message.center().x - f.document_right / 2.0).abs() < 12.0);
     assert!((reload.center().x - message.center().x).abs() < 2.0);
     assert!(message.top() > 300.0 && reload.bottom() < 480.0);
+}
+
+#[test]
+fn pdf_navigation_zoom_and_bookmark_are_read_only() {
+    let mut f = Fixture::new();
+    f.session = Some("Session");
+    let path = Path::new("sample.PDF");
+    let original = include_bytes!("fixtures/preview/reading.pdf");
+    std::fs::write(f.root.path().join(path), original).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    let w = 1120.;
+    let _ = f.frame(vec![], w);
+    let output = f.frame(vec![], w);
+    let fit = text_rect(&output, "Fit page").expect("fit page command");
+    assert!(text_rect(&output, "/ 3").is_some());
+    f.click(fit.center(), w);
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    f.frame(vec![key(egui::Key::PageDown)], w);
+    let output = f.frame(vec![], w);
+    assert!(
+        text_rect(&output, "2").is_some(),
+        "Page Down should show page 2"
+    );
+    let plus = text_rect(&output, "\u{ea60}").unwrap();
+    f.click(plus.center(), w);
+    let output = f.frame(vec![], w);
+    let percentage = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| {
+                let egui::Shape::Text(text) = &shape.shape else {
+                    return None;
+                };
+                text.galley.text().strip_suffix('%')?.parse::<u32>().ok()
+            })
+            .unwrap()
+    };
+    let zoom = percentage(&output);
+    let page = text_rect(&output, "2").unwrap();
+    f.click(page.center(), w);
+    f.frame(
+        vec![
+            Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            },
+            Event::Text("3".into()),
+            key(egui::Key::Enter),
+        ],
+        w,
+    );
+    let output = f.frame(vec![], w);
+    assert!(text_rect(&output, "3").is_some(), "typed page number");
+    f.view
+        .open_document(&f.ctx, &mut f.client, None, Path::new("src/app.rs"));
+    f.editor(Path::new("src/app.rs"), w);
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    f.frame(vec![], w);
+    let restored = f.frame(vec![], w);
+    assert!(text_rect(&restored, "3").is_some(), "restored page number");
+    assert_eq!(percentage(&restored), zoom);
+    let minus = text_rect(&restored, "\u{eb3b}").unwrap();
+    for _ in 0..18 {
+        f.click(minus.center(), w);
+    }
+    assert_eq!(percentage(&f.frame(vec![], w)), 10);
+    for (key_code, number) in [
+        (egui::Key::Home, "1"),
+        (egui::Key::PageDown, "2"),
+        (egui::Key::End, "3"),
+    ] {
+        f.frame(vec![key(key_code)], w);
+        assert!(
+            text_rect(&f.frame(vec![], w), number).is_some(),
+            "page {number} at 10%"
+        );
+    }
+    assert!(!f.view.has_unsaved_edits());
+    assert_eq!(std::fs::read(f.root.path().join(path)).unwrap(), original);
 }

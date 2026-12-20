@@ -23,6 +23,8 @@ ai-terminal-cli file reload
 ai-terminal-cli file close
 ```
 
+使用 `ai-terminal-cli file open --path docs/sample.pdf` 打开项目内 PDF，等待 `file show` 加载完成并确认 `document.kind` 为 `pdf`。翻页和缩放使用原生窗口。文本分页命令无法读取 PDF 正文。
+
 文件路径相对 project show 返回的 root；也接受该根内的绝对路径。拒绝 `..`、项目外路径和链接／junction；不会执行查看的脚本。open／refresh／翻页只是排队，show／list 返回 loading=true 时稍后查询；不要因尚未加载完成重复创建对象。读取失败查看 error；加载完成不等于文件成功。
 
 list 每级最多缓存 1,000 项、最多 64 个目录，响应携带 partial 和 next_offset；未展示完整时不能声称已枚举整个项目。file read 只返回当前有界文本页的 lines，--offset/--limit 为页内行下标，next_offset 用于响应分页；单次最多 200 项、序列化项约 256 KiB，按返回值继续。更大文件用 next/previous；show 给出字节偏移、首行、总字节和前后页标记。不要整文件连续读取来轮询状态。source/preview 仅切换 Markdown 源码与渲染。`file close` 遇到未保存修改或正在保存的文件时返回 `unsaved_file`，由用户在标签页内处理。

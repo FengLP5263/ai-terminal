@@ -28,6 +28,12 @@ Qoder、Qoder CN、TRAE CLI 和 ZCode 在会话进入及首轮结束时按当前
 
 会话切换仅保留该会话的文件路径、分页游标、查看控件状态和播放位置。重新进入时由同一文件读取线程验证根目录与路径并重读目标页，旧请求通过取消代次隔离。音视频播放器和纹理只归前台预览所有；恢复时等媒体元数据就绪，再应用进度和音量，保持暂停。
 
+## PDF 阅读与 JSON 高亮
+
+`project_files` 在项目根目录校验后将已打开文件交给原有后台线程。`project_media/pdf.rs` 用 Windows.Data.Pdf 从内存流读取页面尺寸并按需栅格化，复用文件请求序号和项目代次取消过期结果。每个阅读器同时只请求一页。`project_preview/pdf.rs` 按可见区保留纹理，切换文件释放纹理并保留阅读位置和缩放。
+
+`git/syntax/json.rs` 对 JSON 和 JSONC 做线性扫描，读页、编辑与差异沿用已有输入预算。每字节至多生成一个片段，续行保留词法状态，差异两侧状态相互独立。折叠与配色共用字符串和注释标记。
+
 ## 支持环境
 
 已验证 Windows x64、Rust 1.99.1 MSVC、Visual Studio C++ Build Tools 与 Windows SDK。

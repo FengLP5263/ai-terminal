@@ -4,6 +4,17 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.28.0] - 2026-12-20
+
+### Added
+
+- Open PDFs in a read-only file tab. Scroll continuously, jump to a page, fit the width or the whole page, or zoom manually. Switching tabs preserves the reading position and zoom.
+- Windows renders PDFs locally. Each file is limited to 64 MiB and 4,096 pages. Password entry, text selection, full-text search and annotations are not supported yet.
+
+### Fixed
+
+- Fixed JSON and JSONC lines losing their colors after 256 highlighting spans. Dense arrays and escaped strings retain highlighting, and brackets inside strings and comments no longer disrupt subsequent bracket colors or code folding.
+
 ## [0.27.1] - 2026-12-18
 
 ### Changed

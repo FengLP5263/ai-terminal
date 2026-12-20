@@ -46,6 +46,7 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, FileError> {
 impl Snapshot {
     pub(crate) fn open(root: &Path, path: &Path) -> Result<Self, FileError> {
         if crate::project_media::unsupported(path)
+            || crate::project_media::pdf_path(path)
             || crate::project_media::playable_path(path).is_some()
             || (crate::project_media::image_path(path) && !is_svg(path))
         {

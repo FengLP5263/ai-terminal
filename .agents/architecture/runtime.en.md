@@ -28,6 +28,12 @@ Qoder, Qoder CN, TRAE CLI and ZCode look up the title by conversation ID on entr
 
 Switching sessions retains the file path, page cursors, viewer controls, and playback position in the owning session. The same worker revalidates the project path and reloads the saved page on return. Cancellation generations isolate old requests. Only the foreground preview owns its player and textures. Restoration applies position and volume after media metadata loads, with playback paused.
 
+## PDF viewing and JSON highlighting
+
+After project-root validation, `project_files` passes the open file to the existing background reader. `project_media/pdf.rs` uses Windows.Data.Pdf with in-memory streams to read dimensions and rasterize pages on demand. The project epoch and file ticket discard stale results. Each viewer requests one page at a time. `project_preview/pdf.rs` retains visible textures and releases them on document switches while remembering location and zoom.
+
+`git/syntax/json.rs` scans JSON and JSONC linearly within existing read, edit and diff input budgets. It emits at most one span per byte, carries lexical state across display continuations and separates both sides of a diff. Folding and colors share string and comment markers.
+
 ## Supported environment
 
 Verified on Windows x64 with Rust 1.99.1 MSVC, Visual Studio C++ Build Tools and Windows SDK. `Cargo.toml` declares minimum Rust 1.92; packages record the actual compiler and do not claim bit-for-bit reproducibility. Python 3.11+ supports governance and packaging. POSIX entry points do not imply native macOS/Linux GUI support.

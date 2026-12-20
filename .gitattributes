@@ -9,6 +9,7 @@ Cargo.lock text eol=lf
 *.ps1 text eol=crlf whitespace=cr-at-eol
 *.ttf binary
 *.png binary
+tests/fixtures/preview/reading.pdf binary
 *.ico binary
 assets/windows/conpty/x64/*.dll binary
 assets/windows/conpty/x64/*.exe binary

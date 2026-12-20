@@ -23,6 +23,8 @@ ai-terminal-cli file reload
 ai-terminal-cli file close
 ```
 
+Use `ai-terminal-cli file open --path docs/sample.pdf` to open a project PDF. Wait for `file show` to finish loading and verify that `document.kind` is `pdf`. Navigate and zoom in the native window. Text pagination commands do not extract PDF text.
+
 Paths are relative to project show's root; absolute paths inside that root are accepted. Parent traversal, outside paths and links/junctions are rejected. Viewed scripts are never executed. Open/refresh/page commands enqueue work; query show/list after loading=true settles, without recreating objects. Check error: finished loading is not necessarily success.
 
 Directory caches hold at most 1,000 entries per level and 64 directories. Respect partial and next_offset; do not claim a complete project enumeration when truncated. file read returns only the current bounded text page's lines. --offset/--limit address page-local indices, with next_offset for response pagination. Responses hold at most 200 items and about 256 KiB of serialized items. Use next/previous for larger files; show exposes byte offset, first line, total bytes and page availability. Do not repeatedly read entire files to poll status. source/preview toggles Markdown source/rendered mode only. `file close` returns `unsaved_file` while a file has unsaved changes or a save is in progress. The user resolves the edit in the file tab.

@@ -4,6 +4,8 @@
 
 面向使用者的技能位于 [skills/ai-terminal](../skills/ai-terminal/SKILL.md)，与 .agents/skills 中维护本项目源码的开发／测试技能分开。包含标准 SKILL.md、英文版本、Agent 展示元数据，以及会话、分组、团队编排、协议与排错参考。技能包不依赖本仓库源码或额外 MCP 服务，命令能力由已安装的 ai-terminal-cli 提供。
 
+[查看参考](../skills/ai-terminal/references/viewing.md)说明如何用现有文件命令打开 PDF、确认预览类型。页面内容和交互留在原生窗口。
+
 ## 安装
 
 将整个 ai-terminal 文件夹放到所用 Agent 的技能目录中，保留 references 和 agents 子目录。支持项目级 .agents/skills 的 Agent 可放在 `<项目>/.agents/skills/ai-terminal/`；其他 Agent 使用其自身规定的技能目录。不要只复制入口文件，也不要放进 AI Terminal 的用户数据目录。无需修改用户 hook、认证或模型配置。
