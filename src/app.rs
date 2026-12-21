@@ -1198,7 +1198,8 @@ impl App {
         self.receive_events(ctx);
         self.project_view.poll_editors(&mut self.project_files);
         self.poll_control(ctx);
-        self.wechat.tick(&self.sessions);
+        self.wechat
+            .tick(&mut self.sessions, ctx, self.bridge.as_ref());
         self.project_view
             .preview_mut()
             .set_html_network_access(self.preferences.html_network_access);
@@ -1395,6 +1396,7 @@ impl App {
                 }
                 let viewing = focused && self.active.as_deref() == Some(&session.spec.id);
                 if session.event(&event, viewing) {
+                    self.wechat.observe(session, Some(&event));
                     self.dirty |= session.adopt_hook_title(&event);
                     session.request_session_title(&event, &mut self.session_titles);
                     session.last_event = Some(Instant::now());
@@ -1426,6 +1428,7 @@ impl App {
                         let (states, terminal_title) = backend.take_program_update(&title);
                         for state in states {
                             session.program_event(state, viewing);
+                            self.wechat.observe(session, None);
                         }
                         if let Some((app, title)) = terminal_title {
                             self.dirty |= session.adopt_terminal_title(app, &title);
@@ -2914,7 +2917,7 @@ Send-State 'state=clear'; Wait-Step 5
                 if step == 0 {
                     pairing.select(&app.sessions[0]);
                 }
-                pairing.tick(&app.sessions);
+                pairing.tick(&mut app.sessions, &ctx, app.bridge.as_ref());
                 assert!(pairing.open);
                 if activity == Activity::Completed {
                     assert!(app.sessions[0].status.unread);
@@ -2924,7 +2927,7 @@ Send-State 'state=clear'; Wait-Step 5
             wait_for_app(&mut app, &ctx, |app| {
                 app.sessions[0].display_agent() == Agent::Shell
             });
-            pairing.tick(&app.sessions);
+            pairing.tick(&mut app.sessions, &ctx, app.bridge.as_ref());
             assert!(!pairing.open);
             assert!(!app.sessions[0].status.native_lifecycle);
             assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);

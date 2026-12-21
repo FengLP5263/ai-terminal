@@ -142,7 +142,17 @@ impl From<TerminalSize> for WindowSize {
     }
 }
 
+/// One bounded live-grid row. Styling distinguishes dim/italic thought
+/// previews from regular answers without retaining an additional transcript.
+#[derive(Default)]
+pub struct RecentRow {
+    pub text: String,
+    pub italic_body: bool,
+    pub bold_prefix: bool,
+}
+
 pub struct TerminalBackend {
+    input_revision: u64,
     id: u64,
     pty_id: u32,
     url_regex: RegexSearch,
@@ -291,6 +301,7 @@ impl TerminalBackend {
             })?;
 
         Ok(Self {
+            input_revision: 0,
             id,
             pty_id,
             url_regex,
@@ -395,6 +406,7 @@ impl TerminalBackend {
         // Queue user input before waiting for the emulator grid, which can be
         // busy parsing output from the child process.
         if let BackendCommand::Write(input) = cmd {
+            self.input_revision = self.input_revision.wrapping_add(1);
             self.write(input);
             self.term.lock().scroll_display(Scroll::Bottom);
             return;
@@ -478,6 +490,43 @@ impl TerminalBackend {
         let line = min(line, terminal_size.num_lines as usize - 1);
 
         viewport_to_point(display_offset, Point::new(line, col))
+    }
+
+    /// Distinguish intervening keyboard, paste and controller writes without
+    /// retaining the input bytes. PTY protocol responses do not count as input.
+    pub fn input_revision(&self) -> u64 {
+        self.input_revision
+    }
+
+    /// Snapshot a bounded live-grid tail independently of scroll and selection.
+    pub fn recent_rows(&self) -> Vec<RecentRow> {
+        use alacritty_terminal::term::cell::Flags;
+
+        let term = self.term.lock();
+        let grid = term.grid();
+        let width = grid.columns();
+        if width < 4 {
+            return Vec::new();
+        }
+        let rows = grid.total_lines().min(512).min(131_072 / width);
+        let bottom = grid.screen_lines() as i32;
+        (bottom - rows as i32..bottom)
+            .map(|i| {
+                let line = Line(i);
+                let cells = &grid[line][..];
+                RecentRow {
+                    text: term.bounds_to_string(
+                        Point::new(line, Column(0)),
+                        Point::new(line, Column(width - 1)),
+                    ),
+                    italic_body: cells[3..]
+                        .iter()
+                        .find(|c| !c.c.is_whitespace())
+                        .is_some_and(|c| c.flags.contains(Flags::ITALIC)),
+                    bold_prefix: cells[1].flags.contains(Flags::BOLD),
+                }
+            })
+            .collect()
     }
 
     pub fn set_visible(&self, visible: bool) {

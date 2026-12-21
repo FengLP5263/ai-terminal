@@ -12,7 +12,7 @@ pub enum Activity {
     Exited,
 }
 
-/// Only metadata crosses the bridge. Prompts, tool arguments and credentials do not.
+/// Only metadata enters the status queue. Prompts, tool arguments and credentials do not.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]

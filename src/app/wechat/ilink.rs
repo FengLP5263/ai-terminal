@@ -1,5 +1,5 @@
 //! Personal WeChat, self-bind only. See Tencent/openclaw-weixin docs/protocol.md.
-use super::{Error, Guard, Result, Stage, Worker, codex, https};
+use super::{Error, Guard, Result, Stage, Target, Worker, https};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -145,19 +145,23 @@ impl Account {
 }
 
 fn chunks(text: &str) -> Vec<String> {
+    const LIMIT: usize = 3500;
+    const TRUNCATED: &str = "\n…（请在电脑上查看全文）";
     let mut chunks = Vec::new();
     let mut rest = text;
     while !rest.is_empty() && chunks.len() < 8 {
-        let end = rest.floor_char_boundary(3500);
+        let budget = if chunks.len() == 7 && rest.len() > LIMIT {
+            LIMIT - TRUNCATED.len()
+        } else {
+            LIMIT
+        };
+        let end = rest.floor_char_boundary(budget);
         let (head, tail) = rest.split_at(end);
         chunks.push(head.to_owned());
         rest = tail;
     }
     if !rest.is_empty() {
-        chunks
-            .last_mut()
-            .unwrap()
-            .push_str("\n…（请在电脑上查看全文）");
+        chunks.last_mut().unwrap().push_str(TRUNCATED);
     }
     chunks
 }
@@ -239,7 +243,19 @@ impl Inbox {
         };
         let reply = match ask(text) {
             Ok(answer) => answer,
-            Err(Error::Busy) => "Codex 正在处理其他任务，请稍后再发。".into(),
+            Err(Error::Busy) => "会话正忙或等待确认，请稍后再发。".into(),
+            Err(Error::Draft) => "未提交。请检查电脑上的对话输入框是否已就绪且为空。".into(),
+            Err(Error::Selection) => "未提交。终端里有选中的文字，请取消选择后重发。".into(),
+            Err(Error::PasteUnavailable) => {
+                "未提交。当前终端未开启安全粘贴，请确认已进入 Agent 对话界面。".into()
+            }
+            Err(Error::Scrolled) => "未提交。终端正在查看历史记录，请滚动到底部后重发。".into(),
+            Err(Error::PasteMismatch) => {
+                "未提交。粘贴后未能核对完整消息，请先在电脑上检查草稿，避免重复发送。".into()
+            }
+            Err(Error::InvalidInput) => {
+                "未提交。请发送简短的纯文字消息，勿发送命令或控制字符。".into()
+            }
             Err(Error::Unconfirmed) => "未能确认本轮回复，请在电脑上查看。".into(),
             Err(e) => return Err(e),
         };
@@ -250,9 +266,9 @@ impl Inbox {
     }
 }
 
-pub(super) fn run(worker: &Worker, target: &codex::Target) -> Result<()> {
+pub(super) fn run(worker: &Worker, target: &Target) -> Result<()> {
     let guard = &worker.guard;
-    codex::validate(target, guard)?;
+    target.validate(guard)?;
     let account = login(worker)?;
     let suffix = account
         .owner
@@ -270,7 +286,7 @@ pub(super) fn run(worker: &Worker, target: &codex::Target) -> Result<()> {
     if worker.input(Instant::now() + Duration::from_secs(120))? != "connect" {
         return Err(Error::Stopped);
     }
-    codex::validate(target, guard)?;
+    target.validate(guard)?;
     let mut inbox = Inbox {
         since: now_ms(),
         seen: VecDeque::new(),
@@ -307,7 +323,7 @@ pub(super) fn run(worker: &Worker, target: &codex::Target) -> Result<()> {
                     now_ms(),
                     |text| {
                         worker.update(Stage::Working)?;
-                        codex::ask(target, text, guard)
+                        target.ask(worker, text)
                     },
                     |body| {
                         account.post(guard, "/ilink/bot/sendmessage", body)?;
@@ -326,6 +342,11 @@ pub(super) fn run(worker: &Worker, target: &codex::Target) -> Result<()> {
 
 #[cfg(test)]
 pub(super) fn exercise_exchange(ask: impl FnOnce(&str) -> Result<String>) {
+    exercise_reply("offline-ok 你好", ask);
+}
+
+#[cfg(test)]
+pub(super) fn exercise_reply(expected: &str, ask: impl FnOnce(&str) -> Result<String>) {
     let mut inbox = Inbox {
         since: 100,
         seen: VecDeque::new(),
@@ -350,11 +371,14 @@ pub(super) fn exercise_exchange(ask: impl FnOnce(&str) -> Result<String>) {
             })
             .unwrap()
     );
-    assert_eq!(sent.len(), 1);
-    let msg = &sent[0]["msg"];
-    assert_eq!(msg["to_user_id"], "owner");
-    assert_eq!(msg["context_token"], "reply-to-42");
-    assert_eq!(msg["item_list"][0]["text_item"]["text"], "offline-ok 你好");
+    let mut actual = String::new();
+    for body in sent {
+        let msg = &body["msg"];
+        assert_eq!(msg["to_user_id"], "owner");
+        assert_eq!(msg["context_token"], "reply-to-42");
+        actual.push_str(msg["item_list"][0]["text_item"]["text"].as_str().unwrap());
+    }
+    assert_eq!(actual, expected);
     assert!(
         !inbox
             .dispatch(
@@ -435,7 +459,10 @@ mod tests {
         }
         let text = "中文❤️".repeat(800);
         assert_eq!(chunks(&text).concat(), text);
-        assert_eq!(chunks(&"A".repeat(50000)).len(), 8);
+        let long = chunks(&"问".repeat(20000));
+        assert_eq!(long.len(), 8);
+        assert!(long.iter().all(|part| part.len() <= 3500));
+        assert!(long.last().unwrap().ends_with("请在电脑上查看全文）"));
         assert!(matches!(
             checked(json!({"errcode":-14})),
             Err(Error::Expired)

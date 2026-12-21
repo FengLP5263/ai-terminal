@@ -114,4 +114,4 @@ src/bin/ai-terminal-cli.rs 是独立控制台入口，不初始化 GUI／字体�
 
 ## 可选的个人微信对话
 
-仅在用户主动配对时，src/app/wechat.rs 为一个运行中的 Codex 会话建立一条文本通道。后台工作线程负责 iLink 和本机 Codex App Server，界面通过有界队列交换阶段和确认操作。既有 PTY、hook 和状态归约器独立运行。
+用户主动配对后，src/app/wechat.rs 为一个运行中的 Agent 建立文本通道。后台线程负责 iLink 和 Codex App Server。其他 Agent 经有界队列交给主窗口 logic，复用受管终端和已接受的生命周期事件。状态队列只传元数据。src/bridge/reply.rs 在微信提交时登记一次性回复请求，匹配后单独接收结束通知中的答复。Kimi 使用原生完成通知与有界终端文本。普通 Shell 不接收微信输入。

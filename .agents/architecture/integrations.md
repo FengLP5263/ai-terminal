@@ -22,7 +22,7 @@
 
 hook 协议由 src/status.rs、bridge.rs、launch.rs 维护：事件带本地会话、代次、Agent session、turn 等元数据。
 可选 parent_invocation 和 console_processes 关联嵌套 Shell 的父调用与所属控制台；旧发送端缺失时兼容 None。ShellStarted／ShellEnded 仅更新临时头像，不推断任务状态，进程 ID 列表不持久化。
-只传 reducer 所需字段，不转发输入／输出正文；helper 返回空结果，不作权限决定。
+状态事件只传 reducer 所需字段。微信配对后的独立回复交换见下文；helper 返回空结果，不作权限决定。
 旧代次／旧回合／子会话过滤与重试去重须保持。CLI 版本变动可能使 hook 失效，不能仅依赖静态配置解析判定联调通过。
 
 验证顺序：安装并配置用户 CLI → 构建 manager/helper → 离线测试 → 隔离原生 smoke → 用户审查 hook → 按授权做真实回合。
@@ -107,8 +107,14 @@ Claude Code 使用 [官方 hook](https://code.claude.com/docs/en/hooks#sessionst
 
 本次复制文件专项实机验证：独立 Codex、ZCode 进程保留完整带空格的文件路径；Claude Code、Qoder CN 转换为原生图片占位符，四者均确认生成对应预览。Qoder 国际版在登录页面阻挡，Kimi、TRAE 未作本次真实粘贴验收。真实 Codex 再次验证连续四次粘贴带空格的长图片文件路径，全部生成缩略图（1 个文字路径、3 个原生附件）。合成 ConPTY 与文件解码回归另外核查混合 PNG/JPEG、普通文件过滤、原生占位符／路径删除以及 14 张缩略图和原生截图；新增 15 张截图、4 次重复长路径、11 张截图的 30 张混合软换行场景及慢解码隔离。
 
-## 个人微信与 Codex
+## 个人微信与运行中 Agent
 
 个人微信使用[腾讯 iLink](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) 自绑定流程和 WinHTTP HTTPS 长轮询。只接受扫码人确认连接后新发的私聊纯文字，按消息 ID 去重，使用原消息上下文回复。群聊、附件和陈旧消息丢弃。一次处理一条。发送者可使用目标会话已有的能力，权限审批留在电脑。
 
 [Codex App Server](https://developers.openai.com/codex/app-server/) 使用 CODEX_HOME（默认用户目录下的 .codex）里的 app-server-control/app-server-control.sock。仅连已有的本地共享服务。原生状态通知不能证明线程 ID，用户须核对同目录的会话。thread/read 验证指定 ID 与工作目录，空闲时才 turn/start。仅在该请求期间查询显式状态和最近回合摘要。仅回传 ID 与唯一用户消息标识都匹配的已完成回合的 final_answer。独立模式不可用。不会恢复线程、向 Shell 写入、修改授权或订阅其他会话。
+
+Claude Code、Qoder CN、Qoder、Kimi Code、ZCode 与 TRAE 使用 src/app/wechat/live.rs。要求已连接且空闲，终端滚动到底部并启用括号粘贴，原生输入框为空。只接受简短纯文字，换行归为空格，拒绝命令前缀与控制序列。直接粘贴问题，核对完整草稿后单独提交。输入框重绘期间短暂等待，检测到本地输入即取消提交。草稿、启动和完成分别最多等待 3 秒、30 秒和 15 分钟。超时或归属不明时提示在电脑上查看，不重试任务。
+
+除 Kimi 外，微信回合在提交前建立一次性内存请求。src/bridge/reply.rs 只对匹配本地会话、启动代次、调用和 Agent 会话的事件开启附加交换。管理器在已认证的本地连接上出示独立的 AI_TERMINAL_REPLY_KEY。UserPromptSubmit 时助手只比较完整 prompt 的 SHA-256 指纹并回复是否一致。匹配后仅从同一回合的 Stop 读取 last_assistant_message 或 response_text。两事件的 turn_id 必须一致，包括双方均缺省的情况。没有回合 ID 时核对完整问题、提交前后的输入序号和连续的事件顺序。新提问、失败或中断取消待收回复。界面仅使用已通过状态校验的提交和结束事件对应的结果。无待处理请求时不索取正文，不读取私有历史库。
+
+Kimi 使用原生 Working 和 Done。src/app/wechat/kimi.rs 在提交前记录上次已结束回合的内存指纹，完成后核对问题回显、最终答复和结束行。遇到旧画面、其他输入、斜体思考预览或不完整布局时不转发。

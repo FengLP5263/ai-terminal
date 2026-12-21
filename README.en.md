@@ -141,15 +141,21 @@ Restart existing CLI processes to apply these integrations. Review login, worksp
 
 ZCode was tested with the community distribution [zcode-app-cli](https://github.com/kingsword09/zcode-cli) 3.17.2-44 (runtime 0.17.1), not as acceptance of Z.ai's official standalone CLI. The manager forwards the installed public `zcode` entry and neither bundles nor installs Agents automatically. Icons reuse the production painter on a dark surface for legibility on light and dark README pages; see [third-party notices](THIRD_PARTY_NOTICES.en.md).
 
-## Connect personal WeChat to Codex
+## Connect personal WeChat to an agent
 
-1. Run `/status` in a running Codex session in AI Terminal and copy its session ID. Right-click that session in the sidebar, choose **WeChat…**, paste the ID and select **Get WeChat QR code**.
-2. Scan with your own account and confirm on your phone. If a code appears, enter it on the computer. Check the project, ID and scanning account. Select **Allow connection** only if you just scanned it yourself.
-3. Send a text in the private ClawBot chat. The answer also appears in the original session. Select **WeChat** in the header to disconnect. Closing the dialog keeps an established connection. Scan again after restarting the app.
+1. Right-click a running session in the sidebar and choose **WeChat…**. For Codex, run `/status` first and paste the current session ID. Claude Code, Qoder CN, Qoder, Kimi Code, ZCode and TRAE use the selected terminal once its status channel is connected.
+2. Choose **Get WeChat QR code**, scan with a personal account that supports [Tencent iLink](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) and confirm on your phone. If a code appears, enter it on the computer. Check the project, session and scanning account. Select **Allow connection** only if you just scanned it yourself.
+3. Send text in the private ClawBot chat. Switching tabs keeps the target. Closing the dialog leaves the link active. Select **WeChat** in the header to disconnect. Connect one session at a time and scan again after restarting.
 
-Connect one running local [Codex shared session](https://developers.openai.com/codex/app-server/) at a time using a personal account with [Tencent iLink](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) support. Standalone mode (`--no-daemon`) is unsupported. Check the ID carefully if sessions share a directory. Switching tabs or starting another conversation does not retarget the link. Only new private plain text from the scanning account is accepted. Groups and attachments are ignored. Retry later if busy. Long replies are split and very long answers can be read on the desktop.
+**Codex** requires a local shared [App Server](https://developers.openai.com/codex/app-server/) session. Standalone mode (`--no-daemon`) is unsupported. Check the ID if sessions share a directory.
 
-Tasks use the session’s existing permissions. They may change the project, incur model costs or return project information. Approvals stay on the desktop. Disconnecting does not undo submitted tasks. AI Terminal does not write WeChat credentials or messages to disk. WeChat and Codex retain their own histories under their respective settings.
+**Other agents** require an empty prompt with the terminal scrolled to the bottom. Send short messages up to 2 KiB. Line breaks become spaces. AI Terminal pastes the message without an ID or formatting instructions and verifies the complete draft before submitting. Check any unsent draft before retrying. A change in the observed conversation ID disconnects the link.
+
+**Only questions sent from WeChat receive replies there.** Desktop conversations stay on the computer. Claude Code, Qoder CN, Qoder, ZCode and TRAE use submission and completion hooks to receive the final answer independently of terminal dimensions. This requires a CLI version that supplies the relevant fields. Check the desktop if a reply is missing, interrupted or ambiguous. Long replies are split at UTF-8 boundaries into up to eight messages of 3,500 bytes each. A notice identifies truncated replies.
+
+**Kimi Code** binds to the running instance. Disconnect before switching chats. The current native completion notification carries no answer. After completion, AI Terminal matches the question and final answer in up to 512 trailing terminal rows. Check the desktop if there was intervening input, the turn has scrolled out of range, the answer exceeds 16 KiB or the layout is unrecognized.
+
+Only new private text from the scanning account is accepted. Groups and attachments are ignored. Retry later if busy. Tasks use existing permissions and may change the project, incur model costs or return project information. Approvals stay on the desktop. Disconnecting does not undo submitted tasks. AI Terminal does not write WeChat credentials or messages to disk. WeChat and each agent retain their own histories under their respective settings.
 
 ## Platform support
 

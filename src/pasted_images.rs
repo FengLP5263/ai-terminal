@@ -16,6 +16,7 @@ mod cache;
 mod draft;
 use crate::model::Agent;
 use cache::{PreparedPreview, PreviewTexture};
+pub use draft::composer_matches;
 use draft::{Draft, FileRegion};
 
 const MAX_EDGE: u32 = 2560;

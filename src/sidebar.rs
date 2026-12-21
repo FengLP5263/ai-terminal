@@ -894,7 +894,7 @@ pub fn show_with_groups(
                             actions.rename = Some(entry.id.into());
                             ui.close();
                         }
-                        if entry.agent == Agent::Codex
+                        if !entry.agent.is_shell()
                             && entry.activity != Activity::Exited
                             && ui
                                 .button(crate::i18n::tr(ui.ctx(), "微信对话…", "WeChat…"))

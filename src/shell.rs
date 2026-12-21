@@ -80,6 +80,7 @@ pub fn build(
         ("CLAUDECODE".into(), String::new()),
         ("AI_TERMINAL_ENDPOINT".into(), bridge.endpoint.clone()),
         ("AI_TERMINAL_TOKEN".into(), bridge.token.clone()),
+        ("AI_TERMINAL_REPLY_KEY".into(), bridge.reply_key.clone()),
         ("AI_TERMINAL_SESSION".into(), spec.id.clone()),
         ("AI_TERMINAL_GENERATION".into(), generation.clone()),
         (

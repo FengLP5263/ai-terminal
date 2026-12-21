@@ -102,4 +102,4 @@ src/bin/ai-terminal-cli.rs is a console entry without GUI/font/GPU initializatio
 
 ## Optional personal WeChat conversations
 
-On explicit pairing, src/app/wechat.rs connects a single live Codex thread to a text channel. A worker handles iLink and the local Codex App Server. Bounded queues carry progress and confirmations to and from the UI. The PTY, hooks and status reducer remain independent.
+After explicit pairing, src/app/wechat.rs connects one live agent. A worker handles iLink and the Codex App Server. For other agents, a bounded queue routes requests to the main window logic using the managed terminal and accepted lifecycle events. The status queue carries only metadata. At WeChat submission, src/bridge/reply.rs arms a one-shot request for the matching final answer on a separate exchange. Kimi uses native completion and bounded terminal text. Plain shells cannot receive WeChat input.

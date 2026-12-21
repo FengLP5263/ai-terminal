@@ -92,6 +92,10 @@ impl Draft {
     }
 
     pub fn read(agent: Agent, content: &RenderableContent) -> Option<Self> {
+        Self::read_inner(agent, content, false)
+    }
+
+    fn read_inner(agent: Agent, content: &RenderableContent, strict: bool) -> Option<Self> {
         if agent.is_shell() || content.display_offset != 0 {
             return None;
         }
@@ -146,7 +150,9 @@ impl Draft {
         {
             return Some(draft);
         }
-        if hidden || cursor_row == usize::MAX {
+        // Explicit remote input requires the complete native editor and footer.
+        // The looser attachment-display fallback is never sufficient.
+        if strict || hidden || cursor_row == usize::MAX {
             return None;
         }
         let start = (0..=cursor_row)
@@ -668,6 +674,183 @@ fn qoder_composer(content: &RenderableContent, width: usize) -> Option<Draft> {
     found
 }
 
+fn row_text(cells: &[RenderCell]) -> String {
+    use egui_term::TerminalCellFlags as Flags;
+    let mut text = String::new();
+    for cell in cells {
+        if !cell
+            .cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
+            text.push(cell.cell.c);
+            text.extend(cell.cell.zerowidth().unwrap_or_default());
+        }
+    }
+    text
+}
+
+// Kimi Code 2.10 places a full-width box inside a one-column gutter. Match
+// the trailing editor only. Older versions still use the plain fenced layout.
+fn kimi_box_matches(content: &RenderableContent, expected: &str) -> Option<bool> {
+    let mut rows = content
+        .cells
+        .chunk_by(|a, b| a.point.line == b.point.line)
+        .rev()
+        .skip_while(|row| row_blank(row));
+    let footer = rows.next()?;
+    let bottom = rows
+        .by_ref()
+        .take(2)
+        .find(|row| row.get(1).is_some_and(|c| c.cell.c == '╰'))?;
+    let size: WindowSize = content.terminal_size.into();
+    let width = usize::from(size.num_cols);
+    if !(12..=4096).contains(&width)
+        || !row_contains(footer, "context:")
+        || !row_contains(footer, "%")
+    {
+        return Some(false);
+    }
+    let rule = "─".repeat(width - 4);
+    if row_text(bottom) != format!(" ╰{rule}╯ ") {
+        return Some(false);
+    }
+    let mut body = Vec::new();
+    for row in rows.take(MAX_ROWS as usize + 1) {
+        if row.len() != width || row[1].cell.c != '│' {
+            if row_text(row) != format!(" ╭{rule}╮ ") || body.is_empty() {
+                return Some(false);
+            }
+            return Some(kimi_body_matches(&body, content, expected));
+        }
+        body.push(row);
+    }
+    Some(false)
+}
+
+// Rows run backwards from the bottom border. The VT caret tracks the
+// insertion point even when Kimi hides it and paints its own cursor.
+fn kimi_body_matches(body: &[&[RenderCell]], content: &RenderableContent, expected: &str) -> bool {
+    let cursor = content.cursor_point;
+    let col = cursor.column.0;
+    if cursor.line != body[0][0].point.line
+        || !(5..body[0].len() - 2).contains(&col)
+        || (expected.is_empty() && (body.len() != 1 || col != 5))
+    {
+        return false;
+    }
+    let mut remaining = expected;
+    for (index, row) in body.iter().rev().enumerate() {
+        let prefix = if index == 0 { " │ > " } else { " │   " };
+        let text = row_text(row);
+        let Some(value) = text.strip_prefix(prefix).and_then(|s| s.strip_suffix("│ ")) else {
+            return false;
+        };
+        // A word wrap can leave a space from the message immediately
+        // before the editor padding. Consume only spaces present in both.
+        let visible = value.trim_end_matches(' ');
+        let Some(tail) = remaining.strip_prefix(visible) else {
+            return false;
+        };
+        let spaces = tail.len() - tail.trim_start_matches(' ').len();
+        remaining = &tail[spaces.min(value.len() - visible.len())..];
+    }
+    remaining.is_empty()
+}
+
+/// Check only the trailing, unscrolled native editor. A positive match for an
+/// empty editor never authorizes submission. The *entire* paste must match again.
+pub fn composer_matches(agent: Agent, content: &RenderableContent, expected: &str) -> bool {
+    use egui_term::TerminalCellFlags as Flags;
+    if content.display_offset != 0
+        || content.selectable_range.is_some()
+        || content.cells.len() > MAX_DRAFT_CELLS
+    {
+        return false;
+    }
+    if agent == Agent::Kimi
+        && let Some(matches) = kimi_box_matches(content, expected)
+    {
+        return matches;
+    }
+    let Some(draft) = Draft::read_inner(agent, content, true) else {
+        return false;
+    };
+    if !draft.markers.is_empty() || draft.rows.is_empty() {
+        return false;
+    }
+    let mut remaining = expected;
+    for (index, line) in draft.rows.iter().enumerate() {
+        let start = content.cells.partition_point(|c| c.point.line.0 < *line);
+        let cells = &content.cells[start..];
+        let end = cells.partition_point(|c| c.point.line.0 == *line);
+        let text = row_text(&cells[..end]);
+        let mut row = text.trim_start();
+        if index == 0 && !matches!(agent, Agent::ZCode | Agent::Kimi) {
+            let Some(tail) = row.strip_prefix(['❯', '›', '>', '*']) else {
+                return false;
+            };
+            row = tail.trim_start();
+        } else if index == 0
+            && row.starts_with(['❯', '›', '>'])
+            && row.chars().nth(1).is_none_or(char::is_whitespace)
+        {
+            row = row.strip_prefix(['❯', '›', '>']).unwrap().trim_start();
+        }
+        // An unfocused or blinking editor may lose inverse video. Only
+        // accept its exact native hint when the cursor and footer agree.
+        if index == 0 && draft.rows.len() == 1 {
+            let caret = cells[..end]
+                .iter()
+                .find(|c| c.cell.flags.contains(Flags::INVERSE));
+            let hint = row.trim_end();
+            let at_start = |column: usize| {
+                content.cursor_point.line.0 == *line && content.cursor_point.column.0 == column
+            };
+            let footer_has = |needle: &str| {
+                cells[end..]
+                    .chunk_by(|a, b| a.point.line == b.point.line)
+                    .skip(1)
+                    .take(3)
+                    .any(|line| row_contains(line, needle))
+            };
+            if matches!(agent, Agent::Qoder | Agent::QoderCn)
+                && hint == "Type your message or @path/to/file"
+                && (caret.is_some_and(|c| c.cell.c == ' ' && c.point.column.0 <= 4)
+                    || (caret.is_none()
+                        && at_start(3)
+                        && (footer_has("context") || footer_has("ctx"))
+                        && footer_has("%")))
+                && text
+                    .trim_start()
+                    .strip_prefix(['>', '*'])
+                    .is_some_and(|s| s.starts_with("   "))
+            {
+                return expected.is_empty();
+            }
+            if agent == Agent::Claude
+                && hint.starts_with("Try ")
+                && hint[4..].starts_with(['"', '“'])
+                && hint.ends_with(['"', '”'])
+                && (caret.is_some_and(|c| c.cell.c == 'T' && c.point.column.0 <= 4)
+                    || (caret.is_none()
+                        && at_start(2)
+                        && footer_has("shortcuts")
+                        && cells
+                            .get(2)
+                            .is_some_and(|c| c.cell.flags.contains(Flags::DIM))))
+            {
+                return expected.is_empty();
+            }
+        }
+        let Some(tail) = remaining.trim_start().strip_prefix(row.trim_end()) else {
+            return false;
+        };
+        remaining = tail;
+    }
+    remaining.is_empty()
+}
+
 fn prompt(row: &[RenderCell], agent: Agent) -> bool {
     prompt_glyph(row).is_some_and(|glyph| match agent {
         Agent::Qoder | Agent::QoderCn => glyph == '>',
@@ -884,6 +1067,191 @@ mod tests {
             }
         }
         content
+    }
+
+    #[test]
+    fn placeholder_words_alone_never_authorize_a_paste() {
+        let rule = "-".repeat(80);
+        for (agent, hint, col) in [
+            (Agent::Qoder, " >   Type your message or @path/to/file", 3),
+            (Agent::Claude, "❯ Try \"fix lint errors\"", 2),
+        ] {
+            let mut view = grid(
+                &[&rule, "Shift+Tab", &rule, hint, &rule, "? for shortcuts"],
+                (3, col),
+                true,
+            );
+            assert!(!composer_matches(agent, &view, ""));
+            view.cells[3 * 80 + col]
+                .cell
+                .flags
+                .insert(egui_term::TerminalCellFlags::INVERSE);
+            assert!(composer_matches(agent, &view, ""));
+            assert!(!composer_matches(agent, &view, "message"));
+        }
+    }
+
+    #[test]
+    fn idle_hints_during_a_caret_blink_require_the_native_position_and_footer() {
+        let rule = "─".repeat(80);
+        for agent in [Agent::QoderCn, Agent::Qoder] {
+            let mut view = grid(
+                &[
+                    &rule,
+                    " Default Shift+Tab",
+                    &rule,
+                    " >   Type your message or @path/to/file",
+                    &rule,
+                    " Model · context 12%",
+                ],
+                (3, 3),
+                true,
+            );
+            assert!(composer_matches(agent, &view, ""));
+            assert!(!composer_matches(
+                agent,
+                &view,
+                "Type your message or @path/to/file"
+            ));
+            view.cursor_point.column.0 = 39;
+            assert!(!composer_matches(agent, &view, ""));
+        }
+        let mut view = grid(
+            &[&rule, "❯\u{a0}Try \"help\"", &rule, "? for shortcuts"],
+            (1, 2),
+            true,
+        );
+        view.cells[82]
+            .cell
+            .flags
+            .insert(egui_term::TerminalCellFlags::DIM);
+        assert!(composer_matches(Agent::Claude, &view, ""));
+        view.cursor_point.column.0 = 12;
+        assert!(!composer_matches(Agent::Claude, &view, ""));
+    }
+
+    #[test]
+    fn kimi_box_accepts_only_the_idle_editor_and_complete_paste() {
+        let top = format!(" ╭{}╮", "─".repeat(76));
+        let bottom = format!(" ╰{}╯", "─".repeat(76));
+        let first = |value: &str| format!(" │ > {value:<73}│");
+        let footer = "                                            context: 12%";
+        let empty = first("");
+        let lines = [&*top, &empty, &bottom, " kimi", footer, ""];
+        for hidden in [false, true] {
+            let mut view = grid(&lines, (1, 5), hidden);
+            assert!(composer_matches(Agent::Kimi, &view, ""));
+            assert!(!composer_matches(Agent::Claude, &view, ""));
+            assert!(!composer_matches(Agent::Kimi, &view, "missing"));
+            view.display_offset = 1;
+            assert!(!composer_matches(Agent::Kimi, &view, ""));
+        }
+        for caret in [(1, 6), (4, 5), (0, 5)] {
+            assert!(!composer_matches(
+                Agent::Kimi,
+                &grid(&lines, caret, true),
+                ""
+            ));
+        }
+        for (i, invalid) in [
+            (0, " ├─┤".to_owned()),
+            (1, first("draft")),
+            (1, first(" ").replace('>', "!")),
+            (1, empty.replace('│', " ")),
+            (2, " ╰─╯".to_owned()),
+            (4, " Allow permission?".to_owned()),
+            (5, " Choose an option".to_owned()),
+        ] {
+            let mut modified = lines;
+            modified[i] = &invalid;
+            assert!(!composer_matches(
+                Agent::Kimi,
+                &grid(&modified, (1, 5), true),
+                ""
+            ));
+        }
+        let head = "a".repeat(72);
+        let tail = format!(" │   {:<73}│", "│end│");
+        let view = grid(
+            &[&top, &first(&head), &tail, &bottom, footer],
+            (2, 10),
+            true,
+        );
+        assert!(composer_matches(
+            Agent::Kimi,
+            &view,
+            &format!("{head}│end│")
+        ));
+        assert!(composer_matches(
+            Agent::Kimi,
+            &view,
+            &format!("{head} │end│")
+        ));
+        assert!(!composer_matches(
+            Agent::Kimi,
+            &view,
+            &format!("{head}  │end│")
+        ));
+        for bad in ["", &head, &format!("{head}end"), &format!("{head}│end│!")] {
+            assert!(!composer_matches(Agent::Kimi, &view, bad));
+        }
+    }
+
+    #[test]
+    fn remote_text_requires_the_full_editor_and_the_exact_paste() {
+        let rule = "-".repeat(80);
+        for (agent, prompt, footer) in [
+            (Agent::Claude, "❯\u{a0}", "? for shortcuts"),
+            (Agent::QoderCn, "> ", "Qoder CN"),
+            (Agent::Qoder, "> ", "Qoder"),
+            (Agent::ZCode, "", "model: fixture · ctx 0%"),
+            (Agent::Kimi, "", "Ctrl shortcuts"),
+            (Agent::Trae, "❯ ", "TRAE · Ctrl shortcuts"),
+        ] {
+            let view = |text: &str, second: &str| {
+                grid(
+                    &[
+                        "older user message",
+                        &rule,
+                        "Shift+Tab",
+                        &rule,
+                        &format!("{prompt}{text}"),
+                        second,
+                        &rule,
+                        footer,
+                    ],
+                    (4, 2),
+                    agent == Agent::Claude,
+                )
+            };
+            assert!(composer_matches(agent, &view("", ""), ""), "{agent:?}");
+            assert!(!composer_matches(agent, &view("draft", ""), ""));
+            assert!(!composer_matches(agent, &view("[Image #1]", ""), ""));
+            assert!(composer_matches(
+                agent,
+                &view("微信问题", "测试"),
+                "微信问题测试"
+            ));
+            assert!(!composer_matches(
+                agent,
+                &view("微信问题", "测试!"),
+                "微信问题测试"
+            ));
+            assert!(!composer_matches(
+                agent,
+                &view("微信问题", ""),
+                "微信问题测试"
+            ));
+            let mut scrolled = view("", "");
+            scrolled.display_offset = 1;
+            assert!(!composer_matches(agent, &scrolled, ""));
+            let trust = grid(
+                &[&rule, "❯ Trust project?", &rule, "Enter to confirm"],
+                (1, 2),
+                false,
+            );
+            assert!(!composer_matches(agent, &trust, ""));
+        }
     }
 
     #[test]

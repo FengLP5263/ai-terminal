@@ -81,7 +81,10 @@ pub fn build(
         ("TERM_PROGRAM".into(), "ai-terminal".into()),
         ("AI_TERMINAL_ENDPOINT".into(), bridge.endpoint.clone()),
         ("AI_TERMINAL_TOKEN".into(), bridge.token.clone()),
+        ("AI_TERMINAL_REPLY_KEY".into(), bridge.reply_key.clone()),
         ("AI_TERMINAL_SESSION".into(), spec.id.clone()),
+        // A directly launched agent has no enclosing managed shell invocation.
+        ("AI_TERMINAL_INVOCATION".into(), String::new()),
         ("AI_TERMINAL_GENERATION".into(), generation.clone()),
         (
             "AI_TERMINAL_HELPER".into(),

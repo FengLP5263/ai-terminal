@@ -1,4 +1,4 @@
-//! Opt-in, in-memory link between one personal WeChat owner and one live Codex thread.
+//! Opt-in, in-memory link between one personal WeChat owner and one live Agent session.
 use super::{Agent, Session, chrome, tr};
 use ai_terminal::dialogs;
 use std::{
@@ -16,6 +16,33 @@ mod codex;
 mod https;
 #[path = "wechat/ilink.rs"]
 mod ilink;
+#[path = "wechat/live.rs"]
+mod live;
+
+use ai_terminal::{
+    bridge::Bridge,
+    status::{Activity, HookEvent},
+};
+
+enum Target {
+    Codex(codex::Target),
+    Composer,
+}
+impl Target {
+    fn validate(&self, guard: &Guard) -> Result<()> {
+        match self {
+            Self::Codex(target) => codex::validate(target, guard),
+            Self::Composer => guard.check(),
+        }
+    }
+
+    fn ask(&self, worker: &Worker, text: &str) -> Result<String> {
+        match self {
+            Self::Codex(target) => codex::ask(target, text, &worker.guard),
+            Self::Composer => live::ask(worker, text),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Error {
@@ -28,6 +55,12 @@ enum Error {
     Timeout,
     Rejected,
     Busy,
+    Draft,
+    Scrolled,
+    Selection,
+    PasteUnavailable,
+    PasteMismatch,
+    InvalidInput,
     Unconfirmed,
 }
 type Result<T> = std::result::Result<T, Error>;
@@ -99,6 +132,7 @@ enum Stage {
     Confirm(String),
     Online,
     Working,
+    Message(live::Request),
     Failed(Error),
 }
 
@@ -138,6 +172,9 @@ pub(super) struct Chat {
     local_id: String,
     generation: String,
     invocation: Option<String>,
+    agent: Agent,
+    conversation: Option<String>,
+    turn: Option<live::Turn>,
     thread: String,
     pin: String,
     stage: Stage,
@@ -151,6 +188,8 @@ impl Chat {
                 local_id: session.spec.id.clone(),
                 generation: session.generation.clone(),
                 invocation: session.invocation.clone(),
+                agent: session.display_agent(),
+                conversation: session.status.session_id.clone(),
                 ..Self::default()
             };
         }
@@ -163,12 +202,32 @@ impl Chat {
                 && s.generation == self.generation
                 && s.invocation == self.invocation
                 && s.backend.is_some()
-                && s.display_agent() == Agent::Codex
+                && s.display_agent() == self.agent
+                && !self.agent.is_shell()
+                && s.status.activity != Activity::Exited
+                && (self.agent == Agent::Codex
+                    || self.link.is_none()
+                    || (s.status.session_id == self.conversation && live::connected(s)))
                 && !s.agent_process.as_ref().is_some_and(|p| p.exited())
         })
     }
 
-    pub fn tick(&mut self, sessions: &[Session]) {
+    // Observe accepted events in order, including a start and stop in one UI pass.
+    pub fn observe(&mut self, session: &Session, event: Option<&HookEvent>) {
+        if self.agent != Agent::Codex && self.link.is_some() && session.spec.id == self.local_id {
+            if self.bound(std::slice::from_ref(session)).is_none() {
+                *self = Self::default();
+            } else if let Some(turn) = &mut self.turn {
+                if self.agent == Agent::Kimi {
+                    turn.observe(session.status.activity, turn.awaiting_start());
+                } else if let Some(event) = event {
+                    turn.hook(session.status.activity, event);
+                }
+            }
+        }
+    }
+
+    pub fn tick(&mut self, sessions: &mut [Session], ctx: &egui::Context, bridge: Option<&Bridge>) {
         if !self.open && self.link.is_none() {
             return;
         }
@@ -178,6 +237,10 @@ impl Chat {
         }
         if let Some(link) = &self.link {
             while let Ok(stage) = link.updates.try_recv() {
+                if let Stage::Message(request) = stage {
+                    self.turn = Some(live::Turn::new(request, self.agent));
+                    continue;
+                }
                 self.stage = stage;
                 if matches!(self.stage, Stage::Failed(_)) {
                     self.link = None;
@@ -185,6 +248,13 @@ impl Chat {
                     break;
                 }
             }
+        }
+        if let Some(turn) = &mut self.turn
+            && let Some(session) = sessions.iter_mut().find(|s| s.spec.id == self.local_id)
+            && let Some(result) = turn.advance(session, ctx, bridge)
+        {
+            turn.finish(result);
+            self.turn = None;
         }
     }
     pub fn online(&self) -> bool {
@@ -209,13 +279,21 @@ impl Chat {
     }
 
     fn start(&mut self, ctx: &egui::Context, session: &Session) {
-        let Ok(id) = uuid::Uuid::parse_str(self.thread.trim()) else {
+        let target = if self.agent == Agent::Codex {
+            let Ok(id) = uuid::Uuid::parse_str(self.thread.trim()) else {
+                return;
+            };
+            self.thread = id.to_string();
+            Target::Codex(codex::Target {
+                directory: session.spec.directory.clone(),
+                thread: self.thread.clone(),
+            })
+        } else if live::connected(session) {
+            self.conversation = session.status.session_id.clone();
+            self.thread = self.agent.label().to_owned();
+            Target::Composer
+        } else {
             return;
-        };
-        self.thread = id.to_string();
-        let target = codex::Target {
-            directory: session.spec.directory.clone(),
-            thread: self.thread.clone(),
         };
         let (tx, updates) = mpsc::sync_channel(8);
         let (input, rx) = mpsc::sync_channel(1);
@@ -233,7 +311,7 @@ impl Chat {
             input,
         });
         if std::thread::Builder::new()
-            .name("wechat-codex".into())
+            .name("wechat-agent".into())
             .spawn(move || {
                 if let Err(e) = ilink::run(&worker, &target) {
                     let _ = worker.update(Stage::Failed(e));
@@ -293,28 +371,47 @@ impl Chat {
         ui.add_space(6.);
         match &self.stage {
             Stage::Setup | Stage::Failed(_) => {
-                ui.label(tr(
-                    ctx,
-                    "在此 Codex 会话中输入 /status，复制会话 ID。",
-                    "Run /status in this Codex session and copy its session ID.",
-                ));
-                ui.add_sized(
-                    [width, chrome::CONTROL],
-                    egui::TextEdit::singleline(&mut self.thread)
-                        .hint_text(tr(ctx, "Codex 会话 ID", "Codex session ID"))
-                        .char_limit(64),
-                );
-                if let Stage::Failed(e) = self.stage {
-                    ui.colored_label(chrome::FAILED, e.label(ctx));
-                } else {
+                let valid = if self.agent == Agent::Codex {
+                    ui.label(tr(
+                        ctx,
+                        "在此 Codex 会话中输入 /status，复制会话 ID。",
+                        "Run /status in this Codex session and copy its session ID.",
+                    ));
+                    ui.add_sized(
+                        [width, chrome::CONTROL],
+                        egui::TextEdit::singleline(&mut self.thread)
+                            .hint_text(tr(ctx, "Codex 会话 ID", "Codex session ID"))
+                            .char_limit(64),
+                    );
                     ui.weak(tr(
                         ctx,
                         "连接固定到这个 ID。退出应用后需重新扫码。",
                         "The link stays with this ID. Scan again after restarting the app.",
                     ));
+                    uuid::Uuid::parse_str(self.thread.trim()).is_ok()
+                } else {
+                    ui.strong(self.agent.label());
+                    let ready = live::connected(session);
+                    if ready {
+                        ui.label(tr(
+                            ctx,
+                            "请保持输入框为空，并将终端滚动到底部。",
+                            "Leave the prompt empty and scroll to the bottom.",
+                        ));
+                        ui.weak(if self.agent == Agent::Kimi {
+                            tr(ctx,"只回传微信提问的答复。切换对话前请先断开。","Only WeChat questions receive replies. Disconnect before switching chats.")
+                        } else {
+                            tr(ctx,"只回传微信提问的答复。切换对话后需重新连接。","Only WeChat questions receive replies. Reconnect after switching chats.")
+                        });
+                    } else {
+                        ui.label(tr(ctx, "等待会话状态连接。请先在电脑上完成登录和启动设置。", "Waiting for session status. Finish sign-in and setup on this computer."));
+                    }
+                    ready
+                };
+                if let Stage::Failed(e) = self.stage {
+                    ui.colored_label(chrome::FAILED, e.label(ctx));
                 }
                 ui.add_space(6.);
-                let valid = uuid::Uuid::parse_str(self.thread.trim()).is_ok();
                 if primary(
                     ui,
                     tr(ctx, "获取微信二维码", "Get WeChat QR code"),
@@ -379,19 +476,19 @@ impl Chat {
                 ui.monospace(&self.thread);
                 ui.label(tr(
                     ctx,
-                    "确认是你本人刚刚扫码。此账号可给该会话发任务并接收回复。Codex 沿用原有权限，授权请求仍需在电脑上处理。",
-                    "Confirm you scanned this code. This account can send tasks and receive replies. Codex retains its current permissions. Handle approvals on this computer.",
+                    "确认是你本人刚刚扫码。此账号可给该会话发任务并接收回复。智能体沿用原有权限，授权请求仍需在电脑上处理。",
+                    "Confirm you scanned this code. This account can send tasks and receive replies. The agent retains its current permissions. Handle approvals on this computer.",
                 ));
                 ui.add_space(6.);
                 if primary(ui, tr(ctx, "允许连接", "Allow connection"), width, true) {
                     self.submit("connect".into());
                 }
             }
-            Stage::Online | Stage::Working => {
+            Stage::Online | Stage::Working | Stage::Message(_) => {
                 ui.colored_label(
                     chrome::COMPLETED,
                     if matches!(self.stage, Stage::Working) {
-                        tr(ctx, "Codex 正在处理微信消息", "Codex is handling a message")
+                        tr(ctx, "正在处理微信消息", "Processing a WeChat message")
                     } else {
                         tr(ctx, "微信已连接", "WeChat connected")
                     },
@@ -500,7 +597,7 @@ mod tests {
         chat.stage = Stage::Online;
         chat.select(&session("second"));
         assert_eq!(chat.local_id, "first");
-        chat.tick(&[session("second")]);
+        chat.tick(&mut [session("second")], &egui::Context::default(), None);
         assert!(!chat.online());
         assert!(matches!(guard.check(), Err(Error::Stopped)));
     }

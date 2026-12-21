@@ -4,6 +4,18 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.32.0] - 2026-12-21
+
+### Added
+
+- Personal WeChat now also connects to running Claude Code, Qoder CN, Qoder, Kimi Code, ZCode and TRAE sessions. Right-click the session, select WeChat, wait for status to connect, scan the code and confirm on the computer. Codex still uses a session ID.
+- Only tasks initiated in WeChat send replies back there. Conversations started on the computer stay on the computer. Long replies are split into messages with a notice if truncated.
+
+### Limitations
+
+- This release supports text in direct messages only. For agents other than Codex, leave the prompt empty and scroll to the bottom. Questions are limited to 2 KiB and line breaks become spaces. Check the draft on the computer before resending an unsubmitted message.
+- Kimi checks the current reply against the last 512 terminal lines. The other newly supported agents need a CLI version that supplies the reply field. Check the computer if a reply is incomplete or cannot be attributed to the request. Tasks use existing session permissions and approvals remain on the computer.
+
 ## [0.31.0] - 2026-12-21
 
 ### Added

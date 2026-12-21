@@ -4,6 +4,8 @@ Source: https://github.com/kemokempo/egui_term
 Revision: 31bbc7ab8503c9518fcee5717cfa29011e59f451
 License: MIT (LICENSE preserved).
 
+Unreleased: input_revision counts terminal writes without retaining input. recent_rows exposes up to 512 live rows and 131,072 cells with prefix and italic style hints for Kimi reply checks, preserving selection and scroll.
+
 Unreleased: exclude U+23F4..U+23F7 text triangles from emoji classification so
 Claude's U+23F5 mode badges retain their normal text scale and ANSI foreground.
 The Unicode Emoji property source and verification are in the paired records.

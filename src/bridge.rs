@@ -1,3 +1,4 @@
+pub mod reply;
 use crate::status::HookEvent;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,11 +17,15 @@ const MAX_FRAME: u64 = 8192;
 struct Envelope {
     token: String,
     event: HookEvent,
+    #[serde(default)]
+    reply_capable: bool,
 }
 
 pub struct Bridge {
     pub endpoint: String,
     pub token: String,
+    pub reply_key: String,
+    replies: reply::Replies,
     pub receiver: Receiver<HookEvent>,
     running: Arc<AtomicBool>,
 }
@@ -34,6 +39,10 @@ impl Bridge {
             uuid::Uuid::new_v4().simple()
         );
         let secret = token.clone();
+        let reply_key = uuid::Uuid::new_v4().simple().to_string();
+        let proof = reply_key.clone();
+        let replies = reply::Replies::default();
+        let active = replies.clone();
         let running = Arc::new(AtomicBool::new(true));
         let alive = running.clone();
         let (sender, receiver) = mpsc::sync_channel(256);
@@ -63,6 +72,12 @@ impl Bridge {
                     if envelope.token != secret {
                         continue;
                     }
+                    if active
+                        .receive(&mut stream, &proof, &envelope.event, envelope.reply_capable)
+                        .is_err()
+                    {
+                        continue;
+                    }
                     match sender.try_send(envelope.event) {
                         Ok(()) => {
                             // Queue acceptance must not wait for a UI lock or a long first paint.
@@ -79,6 +94,8 @@ impl Bridge {
         Ok(Self {
             endpoint,
             token,
+            reply_key,
+            replies,
             receiver,
             running,
         })
@@ -92,6 +109,15 @@ impl Drop for Bridge {
 }
 
 pub fn send(endpoint: &str, token: &str, event: HookEvent) -> std::io::Result<()> {
+    send_inner(endpoint, token, event, None)
+}
+
+fn send_inner(
+    endpoint: &str,
+    token: &str,
+    event: HookEvent,
+    reply: Option<(&str, &serde_json::Value)>,
+) -> std::io::Result<()> {
     let address: std::net::SocketAddr = endpoint
         .parse()
         .map_err(|_| std::io::Error::other("invalid bridge"))?;
@@ -103,6 +129,7 @@ pub fn send(endpoint: &str, token: &str, event: HookEvent) -> std::io::Result<()
     stream.set_write_timeout(Some(Duration::from_millis(150)))?;
     let mut frame = serde_json::to_vec(&Envelope {
         token: token.into(),
+        reply_capable: reply.is_some(),
         event,
     })?;
     if frame.len() as u64 >= MAX_FRAME {
@@ -112,6 +139,12 @@ pub fn send(endpoint: &str, token: &str, event: HookEvent) -> std::io::Result<()
     stream.write_all(&frame)?;
     let mut ack = [0; 3];
     stream.read_exact(&mut ack)?;
+    if matches!(&ack, b"ASK" | b"TXT")
+        && let Some((key, value)) = reply
+    {
+        reply::respond(&mut stream, key, value, &ack)?;
+        stream.read_exact(&mut ack)?;
+    }
     if ack == *b"BSY" {
         return Err(std::io::Error::new(
             std::io::ErrorKind::WouldBlock,
@@ -181,7 +214,9 @@ pub fn report_hook() {
             _ => None,
         };
         let event = HookEvent {
-            invocation: std::env::var("AI_TERMINAL_INVOCATION").ok(),
+            invocation: std::env::var("AI_TERMINAL_INVOCATION")
+                .ok()
+                .filter(|s| !s.is_empty()),
             process_id: None,
             parent_invocation: None,
             console_processes: None,
@@ -210,8 +245,21 @@ pub fn report_hook() {
                         .any(|t| t.get("status").and_then(|v| v.as_str()) == Some("running"))
                 }),
         };
+        let key = std::env::var("AI_TERMINAL_REPLY_KEY")
+            .ok()
+            .filter(|k| k.len() == 32);
+        // Only exact identifiers can authorize a reply. Status display
+        // otherwise retains its existing bounded metadata behavior.
+        let exact = ["session_id", "turn_id", "turnId"].iter().all(|key| {
+            value.get(key).is_none_or(|v| {
+                v.is_null()
+                    || v.as_str()
+                        .is_some_and(|s| !s.is_empty() && s.chars().count() <= 200)
+            })
+        });
+        let reply = key.as_deref().filter(|_| exact).map(|k| (k, &value));
         for attempt in 0..3 {
-            if send(&endpoint, &token, event.clone()).is_ok() {
+            if send_inner(&endpoint, &token, event.clone(), reply).is_ok() {
                 return Ok(());
             }
             if attempt < 2 {
