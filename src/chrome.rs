@@ -191,6 +191,11 @@ pub(crate) fn document_navigation<R>(
     height: f32,
     content: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    content(&mut document_bar(ui, salt, height))
+}
+
+/// Reserve the strip first when its controls depend on the remaining canvas.
+pub(crate) fn document_bar(ui: &mut egui::Ui, salt: &'static str, height: f32) -> egui::Ui {
     let spacing = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
     let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
@@ -207,14 +212,13 @@ pub(crate) fn document_navigation<R>(
     bar.spacing_mut().item_spacing.x = 4.0;
     bar.spacing_mut().button_padding = Vec2::new(8.0, 0.0);
     bar.style_mut().override_font_id = Some(egui::FontId::proportional(13.0));
-    let result = content(&mut bar);
     let pixel = 1.0 / ui.pixels_per_point();
     ui.painter().hline(
         row.x_range(),
         row.bottom() - pixel / 2.0,
         Stroke::new(pixel, CODE_GUIDE),
     );
-    result
+    bar
 }
 
 pub(crate) fn document_button(label: impl Into<String>) -> egui::Button<'static> {

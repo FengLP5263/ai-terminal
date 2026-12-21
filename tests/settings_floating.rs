@@ -330,6 +330,17 @@ fn settings_switches_language_through_the_dropdown_and_toggles_the_island() {
     let (out, prefs) = frame(vec![]);
     assert_eq!(prefs.language, Language::En);
     assert!(text_rect(&out, "Interface language").is_some());
+    assert!(!prefs.html_network_access);
+    for expected in [true, false] {
+        let (out, _) = frame(vec![]);
+        let pos = row_checkbox(&out, "Network access", "Allow network access");
+        for pressed in [true, false] {
+            frame(pointer(pos, pressed));
+        }
+        let (_, prefs) = frame(vec![]);
+        assert_eq!(prefs.html_network_access, expected);
+        assert!(!prefs.pasted_image_preview && !prefs.floating_enabled);
+    }
     assert!(text_rect(&out, "Done").is_none());
     assert!(!prefs.pasted_image_preview && !prefs.floating_enabled);
     let pos = row_checkbox(&out, "Pasted image previews", "Enabled");
@@ -424,6 +435,7 @@ fn settings_rows_align_and_fit_wide_and_narrow_views_without_changing_global_sty
             let labels = [
                 tr.text("界面语言", "Interface language"),
                 tr.text("终端字体", "Terminal font"),
+                tr.text("网络访问", "Network access"),
                 tr.text("置顶状态浮窗", "Always-on-top status bar"),
                 tr.text("浮窗缩放", "Floating bar scale"),
                 tr.text("背景透明度", "Background transparency"),

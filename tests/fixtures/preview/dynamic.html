@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>构建概览 · 本地样例</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f5f7fa; color: #162841; font: 15px/1.6 "Segoe UI", sans-serif; }
+  nav { padding: 18px 6%; color: white; background: #132741; }
+  nav a { margin-left: 24px; color: #b1c8e4; text-decoration: none; }
+  nav a:hover, nav a[aria-current] { color: white; text-decoration: underline; text-underline-offset: 6px; }
+  article { display: flex; justify-content: space-between; padding: 10px; }
+  article + article { border-top: 1px solid #dfe6ee; }
+  main { max-width: 960px; margin: 0 auto; padding: 5% 6%; }
+  h1 { font-size: 28px; margin: 0; }
+  p { color: #5e7186; margin: 6px 0 28px; }
+  section { padding: 22px; background: white; border: 1px solid #dfe6ee; border-radius: 8px; }
+  header { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+  button { background: white; border: 1px solid #ccd8e6; border-radius: 5px; padding: 6px 12px; color: #225eaf; cursor: pointer; }
+  figure { display: flex; gap: 3%; margin: 28px 0 12px; height: 160px; align-items: end; border-bottom: 1px solid #c8d5e4; }
+  i { flex: 1; background: #5d92ea; border-radius: 3px 3px 0 0; }
+  i:last-child { background: #15a28c; }
+  small { color: #637b96; }
+</style>
+<nav>本地工作台 <a href="#overview">概览</a><a href="#history">构建记录</a></nav>
+<main id="main"><div class="loading">正在加载...</div></main>
+<dialog>确认</dialog>
+<script>
+  const main = document.getElementById('main');
+  const values = [34, 68, 42, 58, 79, 66, 90];
+  function render() {
+    const history = location.hash === '#history';
+    document.querySelectorAll('nav a').forEach(a => a.toggleAttribute('aria-current',
+      a.hash === (history ? '#history' : '#overview')));
+    if (history) {
+      main.innerHTML = '<h1>构建记录</h1><p>最近 7 次构建 · 按时间倒序</p><section>' +
+        [...values].reverse().map((n, i) => '<article><b>构建 #' + (7 - i) + '</b><span>' +
+          n + ' 秒</span></article>').join('') + '</section>';
+      return;
+    }
+    main.innerHTML = '<h1>构建概览</h1><p>离线样例 · 所有数据均由页面脚本生成</p>' +
+      '<section><header><strong>最近 7 次构建耗时</strong><button>刷新数据</button></header>' +
+      '<figure>' + values.map(n => '<i style="height:' + n + '%"></i>').join('') +
+      '</figure><small>最近一次耗时 ' + values.at(-1) + ' 秒</small></section>';
+    main.querySelector('button').onclick = () => { values.push(values.shift()); render(); };
+  }
+  addEventListener('hashchange', render);
+  setTimeout(render, 160);
+</script>
+</html>

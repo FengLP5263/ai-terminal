@@ -6,7 +6,7 @@
 
 Windows 原生 Agent 终端管理器。只做项目／会话导航、真实终端、可靠状态提示和对话恢复；
 不在管理器中实现模型代理、存储 API Key 或自动处理 CLI 的信任／授权。
-技术栈 Rust、egui/eframe、Alacritty、ConPTY；产品不引入浏览器运行时。
+技术栈为 Rust、egui/eframe、Alacritty 和 ConPTY。主界面不依赖浏览器运行时。仅在用户为可信的本地 HTML 主动开启交互预览时，按需调用系统 WebView2，不捆绑运行时。
 
 ## 改动前必读
 

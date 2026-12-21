@@ -48,9 +48,13 @@ const CASES: &[(Language, f32, Option<&str>)] = &[
     (Language::ZhCn, 1.0, Some("docs/样例 #1.html")),
     (Language::En, 1.33, Some("docs/样例 #1.html")),
     (Language::ZhCn, 1.0, Some("docs/样例 #1.html")),
+    (Language::ZhCn, 1.0, Some("docs/动态页面.html")),
+    (Language::ZhCn, 1.0, Some("docs/动态页面.html")),
 ];
 const COPY_STAGE: usize = 14;
-const HTML_STAGE: usize = CASES.len() - 3;
+const INTERACTIVE_STAGE: usize = CASES.len() - 1;
+const DYNAMIC_STAGE: usize = INTERACTIVE_STAGE - 1;
+const HTML_STAGE: usize = DYNAMIC_STAGE - 3;
 const PDF_STAGE: usize = HTML_STAGE - 3;
 const EXIT_STAGE: usize = PDF_STAGE - 1;
 const MARKDOWN_SOURCE_STAGE: usize = EXIT_STAGE - 1;
@@ -140,6 +144,12 @@ impl eframe::App for Probe {
         input
             .events
             .retain(|e| matches!(e, egui::Event::Screenshot { .. }));
+        if self.stage == DYNAMIC_STAGE
+            && let Some(pos) = self.edit_point
+        {
+            input.focused = true;
+            input.events.push(egui::Event::PointerMoved(pos));
+        }
         if self.stage == TABS_STAGE
             && self.frames > 3
             && let Some(button) = ctx.read_response(egui::Id::new(COLLAPSE_BUTTON))
@@ -151,7 +161,7 @@ impl eframe::App for Probe {
         }
         if matches!(
             self.stage,
-            COPY_STAGE | SOURCE_STAGE | FOLD_STAGE | EDIT_STAGE | EXIT_STAGE
+            COPY_STAGE | SOURCE_STAGE | FOLD_STAGE | EDIT_STAGE | EXIT_STAGE | INTERACTIVE_STAGE
         ) && let Some(pos) = self.edit_point
         {
             input.focused = true;
@@ -247,8 +257,10 @@ impl eframe::App for Probe {
             }
         }
     }
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if self.stage == self.end_stage {
+            // Close child HWNDs while the parent and its message loop still exist.
+            self.view.release_document(ui.ctx());
             assert_eq!(self.terminal.pty_id(), self.initial_pid);
             std::fs::write(self.output.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({"ok":true,"version":env!("CARGO_PKG_VERSION"),"screenshots":self.records,"pty_pid":self.initial_pid,"same_pty":true,"model_requests":false,"user_profiles":false,"read_only":true,"fixture_ready":true})).unwrap()).unwrap();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -260,6 +272,14 @@ impl eframe::App for Probe {
             i18n::apply(ui.ctx(), language);
             self.view.release_document(ui.ctx());
             self.client.close_file();
+            if matches!(path, Some("transparent.png" | "photo.jpg" | "diagram.svg")) {
+                self.view.open_document(
+                    ui.ctx(),
+                    &mut self.client,
+                    None,
+                    std::path::Path::new("README.md"),
+                );
+            }
             if matches!(
                 self.stage,
                 TABS_STAGE | SOURCE_STAGE | FOLD_STAGE | EDIT_STAGE
@@ -289,8 +309,13 @@ impl eframe::App for Probe {
             }
         }
         if self.frames == 1 {
+            let size = if path == Some("diagram.svg") {
+                egui::vec2(520., 530.)
+            } else {
+                egui::vec2(1160., 760.)
+            };
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(
-                egui::vec2(1160.0, 760.0) / ui.ctx().zoom_factor(),
+                size / ui.ctx().zoom_factor(),
             ));
         }
         if path == Some("large-next.txt")
@@ -339,8 +364,16 @@ impl eframe::App for Probe {
                 TerminalView::new(ui, &mut self.terminal).set_font(appearance::terminal_font(14.0));
             ui.add(view);
         }
+        let web_visible = self.view.preview_mut().finish_interactive(&ctx, frame);
         if self.stage == HTML_STAGE + 1 && self.frames > 3 && self.edit_point.is_none() {
             self.edit_point = painted_label(ui, "样例 #1.html");
+        }
+        if self.frames > 3 && self.edit_point.is_none() {
+            if self.stage == DYNAMIC_STAGE {
+                self.edit_point = painted_label(ui, "在默认浏览器中打开");
+            } else if self.stage == INTERACTIVE_STAGE {
+                self.edit_point = painted_label(ui, "开启交互预览");
+            }
         }
         if self.stage == COPY_STAGE {
             // Inspect the actual copy command from the production view without replacing the system clipboard.
@@ -419,6 +452,20 @@ impl eframe::App for Probe {
                 .read_response(egui::Id::new(COLLAPSE_BUTTON))
                 .is_some_and(|button| button.hovered());
         let edit_ready = match self.stage {
+            INTERACTIVE_STAGE => {
+                // The egui screenshot contains only the parent surface. Check the
+                // child window separately before accepting the host layout.
+                web_visible
+                    && self.edit_step > 2
+                    && ctx.read_response(egui::Id::new("html-reload")).is_some()
+            }
+            DYNAMIC_STAGE => {
+                painted_label(ui, "联网已关闭").is_some()
+                    && self.edit_point.is_some_and(|target| {
+                        ctx.input(|input| input.pointer.hover_pos()) == Some(target)
+                            && painted_label(ui, "在默认浏览器中打开") == Some(target)
+                    })
+            }
             HTML_STAGE => painted_label(ui, "项目周报").is_some(),
             stage if stage == HTML_STAGE + 1 => {
                 self.edit_step == 2 && egui::Popup::is_any_open(&ctx)
@@ -482,13 +529,15 @@ fn main() -> eframe::Result {
         Some("comments") => COMMENTS_STAGE,
         Some("exit") => EXIT_STAGE,
         Some("html") => HTML_STAGE,
+        Some("interactive") => INTERACTIVE_STAGE,
         Some("pdf") => PDF_STAGE,
         _ => 0,
     };
     let end_stage = match first_stage {
         COPY_STAGE => COPY_STAGE + 1,
         EXIT_STAGE => PDF_STAGE,
-        HTML_STAGE => CASES.len(),
+        HTML_STAGE => INTERACTIVE_STAGE,
+        INTERACTIVE_STAGE => CASES.len(),
         PDF_STAGE => HTML_STAGE,
         COMMENTS_STAGE => EXIT_STAGE,
         SOURCE_STAGE => COMMENTS_STAGE,
@@ -496,7 +545,7 @@ fn main() -> eframe::Result {
     };
     std::fs::create_dir_all(&output).unwrap();
     assert!(!output.join("result.json").exists());
-    let root = output.join("demo-project");
+    let root = std::path::absolute(output.join("demo-project")).unwrap();
     std::fs::create_dir(&root).unwrap();
     {
         use std::io::Write as _;
@@ -562,7 +611,12 @@ fn main() -> eframe::Result {
     }
     std::fs::write(root.join("scripts/legacy.ps1"), legacy).unwrap();
     std::fs::write(root.join("image.bin"), [0, 1, 2, 3]).unwrap();
-    if first_stage == HTML_STAGE {
+    if matches!(first_stage, HTML_STAGE | INTERACTIVE_STAGE) {
+        std::fs::write(
+            root.join("docs/动态页面.html"),
+            include_bytes!("../tests/fixtures/preview/dynamic.html"),
+        )
+        .unwrap();
         std::fs::write(
             root.join("docs/样例 #1.html"),
             include_bytes!("../tests/fixtures/preview/page.html"),
@@ -609,13 +663,15 @@ fn main() -> eframe::Result {
         ])
     });
     rgba.save(root.join("transparent.png")).unwrap();
+    // Use a phone-sized portrait to check fit and centering at fractional UI zoom.
     image::DynamicImage::ImageRgba8(rgba)
+        .resize_exact(390, 844, image::imageops::FilterType::Nearest)
         .into_rgb8()
         .save(root.join("photo.jpg"))
         .unwrap();
     std::fs::write(root.join("diagram.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240"><rect width="640" height="240" rx="20" fill="#202b38"/><rect x="40" y="70" width="180" height="90" rx="8" fill="#326daa"/><path d="M230 115h150m-20-20 20 20-20 20" stroke="#80c0ef" stroke-width="4" fill="none"/><rect x="400" y="70" width="200" height="90" rx="8" fill="#365f4c"/><text x="60" y="122" fill="white" font-size="22">Project files</text><text x="422" y="122" fill="white" font-size="22">Native preview</text></svg>"##).unwrap();
     std::fs::write(root.join("docs/rich.md"), "# 项目预览\n\n支持 **Markdown**、表格、代码块和项目内图片。\n\n| 类型 | 查看方式 |\n|---|---|\n| 文本 | 分页源码 |\n| 图片 | 缩放预览 |\n\n```json\n{\n  \"name\": \"ai-terminal\",\n  \"preview\": true,\n  \"count\": 42\n}\n```\n\n![透明图片](../transparent.png)\n\n[查看 Rust 文件](../src/main.rs)\n").unwrap();
-    eframe::run_native(
+    let result = eframe::run_native(
         "ai-terminal project files preview",
         eframe::NativeOptions {
             renderer: eframe::Renderer::Glow,
@@ -655,5 +711,8 @@ fn main() -> eframe::Result {
                 edit_step: 0,
             }))
         }),
-    )
+    );
+    #[cfg(windows)]
+    ai_terminal::project_preview::finish_webview_cleanup();
+    result
 }

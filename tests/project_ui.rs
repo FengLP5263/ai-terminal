@@ -1885,7 +1885,7 @@ fn tabbed_markdown_switch_stays_in_the_navigation_row_when_editing_or_reading() 
 }
 
 #[test]
-fn tabbed_svg_keeps_the_toggle_above_zoom_controls_and_switches_back() {
+fn tabbed_svg_shares_the_zoom_row_and_keeps_source_action_in_place() {
     let mut f = Fixture::new();
     f.session = Some("Agent");
     f.files_open = false;
@@ -1900,13 +1900,37 @@ fn tabbed_svg_keeps_the_toggle_above_zoom_controls_and_switches_back() {
     let output = f.frame(vec![], width);
     let id = egui::Id::new("document-preview-toggle");
     let action = f.ctx.read_response(id).unwrap().rect;
-    assert!(text_rect(&output, "Fit").unwrap().top() >= action.bottom());
+    let fit = f
+        .ctx
+        .read_response(egui::Id::new("image-fit"))
+        .unwrap()
+        .rect;
+    assert_eq!(fit.center().y, action.center().y);
+    assert!(fit.right() <= action.left());
+    assert!(text_rect(&output, "100%").is_some());
     f.click(action.center(), width);
-    f.editor(path, width);
+    let editor = f.editor(path, width);
     assert_eq!(f.ctx.read_response(id).unwrap().rect, action);
+    f.click(editor.rect.left_top() + egui::vec2(0.5, 8.0), width);
+    f.frame(vec![Event::Text(" ".into())], width);
+    assert!(f.view.has_unsaved_edits());
     f.click(action.center(), width);
     let output = f.frame(vec![], width);
-    assert!(text_rect(&output, "Fit").is_some());
+    let notice = text_rect(
+        &output,
+        "Preview shows the saved version. Press Ctrl+S to save the source and refresh.",
+    )
+    .unwrap();
+    assert!(notice.top() >= action.bottom());
+    assert_eq!(f.ctx.read_response(id).unwrap().rect, action);
+    assert!(text_rect(&output, "100%").is_some());
+    assert_eq!(
+        f.ctx
+            .read_response(egui::Id::new("image-fit"))
+            .unwrap()
+            .rect,
+        fit
+    );
 }
 
 #[test]
@@ -2583,6 +2607,79 @@ fn markdown_code_blocks_share_reading_width_keep_gaps_and_copy_raw_emoji_and_tab
     );
 }
 
+fn image_bounds(f: &Fixture, output: &egui::FullOutput) -> (Rect, Rect) {
+    let manager = f.ctx.tex_manager();
+    let manager = manager.read();
+    output
+        .shapes
+        .iter()
+        .find_map(|shape| {
+            if let egui::Shape::Mesh(mesh) = &shape.shape
+                && manager
+                    .meta(mesh.texture_id)
+                    .is_some_and(|meta| meta.name == "project-image")
+            {
+                Some((mesh.calc_bounds(), shape.clip_rect))
+            } else {
+                None
+            }
+        })
+        .expect("The loaded image must be drawn")
+}
+
+#[test]
+fn image_toolbar_zooms_from_fit_and_reports_physical_size_without_moving_controls() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    f.session = Some("Agent");
+    let path = Path::new("portrait.png");
+    image::RgbaImage::from_pixel(390, 844, image::Rgba([30, 120, 210, 255]))
+        .save(f.root.path().join(path))
+        .unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| !s.loading)
+    });
+    let controls = |f: &Fixture| {
+        [
+            "image-zoom-out",
+            "image-original",
+            "image-zoom-in",
+            "image-fit",
+        ]
+        .map(|id| f.ctx.read_response(egui::Id::new(id)).unwrap().rect)
+    };
+    for width in [160., 330., 821.] {
+        f.frame(vec![], width);
+        let output = f.frame(vec![], width);
+        let rects = controls(&f);
+        assert!(rects[0].left() >= 0. && rects[3].right() <= f.document_right);
+        for pair in rects.windows(2) {
+            assert!(pair[0].right() <= pair[1].left());
+            assert_eq!(pair[0].center().y, pair[1].center().y);
+        }
+        let (image, _) = image_bounds(&f, &output);
+        let fit = image.height() * f.ctx.pixels_per_point() / 844.;
+        assert!(fit < 0.8);
+        assert!(text_rect(&output, &format!("{:.0}%", fit * 100.)).is_some());
+        f.click(rects[0].center(), width);
+        let output = f.frame(vec![], width);
+        assert!((image_bounds(&f, &output).0.height() - image.height() / 1.25).abs() < 0.1);
+        assert_eq!(rects, controls(&f));
+        f.click(rects[1].center(), width);
+        let output = f.frame(vec![], width);
+        assert!(text_rect(&output, "100%").is_some());
+        assert!((image_bounds(&f, &output).0.height() - 844.).abs() < 0.1);
+        f.click(rects[3].center(), width);
+        f.frame(vec![], width);
+        assert_eq!(f.view.preview_mut().controls().1, None);
+        f.click(rects[2].center(), width);
+        let output = f.frame(vec![], width);
+        assert!((image_bounds(&f, &output).0.height() - image.height() * 1.25).abs() < 0.1);
+        f.click(rects[3].center(), width);
+    }
+}
+
 #[test]
 fn image_controls_and_text_page_buttons_remain_inside_the_read_only_view() {
     let mut f = Fixture::new();
@@ -2595,30 +2692,19 @@ fn image_controls_and_text_page_buttons_remain_inside_the_read_only_view() {
     });
     f.frame(vec![], 1200.0);
     let output = f.frame(vec![], 1200.0);
-    assert!(text_rect(&output, "Fit").is_some());
+    assert!(text_rect(&output, "\u{eb4c}").is_some());
     assert!(text_rect(&output, "100%").is_some());
     assert!(text_rect(&output, "Read only").is_some());
     for (width, zoom) in [(800.0, 1.0), (1200.0, 1.33), (1600.0, 2.0)] {
         f.ctx.set_zoom_factor(zoom);
         f.frame(vec![], width);
         let output = f.frame(vec![], width);
-        let manager = f.ctx.tex_manager();
-        let manager = manager.read();
-        let image = output
-            .shapes
-            .iter()
-            .find_map(|shape| {
-                if let egui::Shape::Mesh(mesh) = &shape.shape
-                    && manager
-                        .meta(mesh.texture_id)
-                        .is_some_and(|meta| meta.name == "project-image")
-                {
-                    Some((mesh.calc_bounds(), shape.clip_rect))
-                } else {
-                    None
-                }
-            })
-            .expect("The loaded image must be drawn");
+        let image = image_bounds(&f, &output);
+        for edge in [image.0.left(), image.0.top()] {
+            let px = edge * f.ctx.pixels_per_point();
+            assert!((px - px.round()).abs() < 0.001);
+        }
+        assert!((image.0.width() * f.ctx.pixels_per_point() - 16.).abs() < 0.001);
         assert!(
             (image.0.center().x - image.1.center().x).abs() < 1.0,
             "Image must be centered horizontally"
@@ -3887,35 +3973,7 @@ fn html_browser_menu_dispatches_one_encoded_file_url_only_on_explicit_click() {
     let pos = text_rect(&menu, "Open in default browser")
         .unwrap()
         .center();
-    let mut output = press_mouse(&mut f, pos, PointerButton::Primary);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Some(url) = output
-            .platform_output
-            .commands
-            .iter()
-            .find_map(|c| match c {
-                egui::OutputCommand::OpenUrl(url) => Some(url),
-                _ => None,
-            })
-        {
-            let parsed = url::Url::parse(&url.url).unwrap();
-            assert_eq!(parsed.scheme(), "file");
-            assert!(parsed.fragment().is_none());
-            assert_eq!(
-                parsed.to_file_path().unwrap().canonicalize().unwrap(),
-                file.canonicalize().unwrap()
-            );
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{:?}",
-            output.platform_output.commands
-        );
-        std::thread::sleep(Duration::from_millis(5));
-        output = f.frame(vec![], 1200.);
-    }
+    assert_browser_opens(&mut f, pos, &file);
     assert!(f.client.file.is_none());
     assert!(
         !f.frame(vec![], 1200.)
@@ -4038,4 +4096,288 @@ fn html_shell_offers_an_explicit_browser_action_without_running_scripts() {
             .iter()
             .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
     );
+}
+
+#[test]
+fn html_loading_shell_with_navigation_offers_browser_without_auto_launch() {
+    let mut f = Fixture::new();
+    let path = Path::new("dynamic #1.html");
+    std::fs::write(
+        f.root.path().join(path),
+        include_bytes!("fixtures/preview/dynamic.html"),
+    )
+    .unwrap();
+    f.client.open_file(path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| s.data.is_some())
+    });
+    for width in [1200., 650., 1200.] {
+        f.frame(vec![], width);
+        let output = f.frame(vec![], width);
+        assert!(text_rect(&output, "Start interactive preview").is_some());
+        assert!(text_rect(&output, "正在加载...").is_none());
+        assert!(text_rect(&output, "确认").is_none());
+        assert!(text_rect(&output, "Open in default browser").is_some());
+        assert!(
+            !output
+                .platform_output
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::OutputCommand::OpenUrl(_)))
+        );
+    }
+    let output = f.frame(vec![], 1200.);
+    let pos = text_rect(&output, "Open in default browser")
+        .unwrap()
+        .center();
+    let file = f.root.path().join(path);
+    assert_browser_opens(&mut f, pos, &file);
+}
+
+fn assert_browser_opens(f: &mut Fixture, pos: Pos2, file: &Path) {
+    let mut output = press_mouse(f, pos, PointerButton::Primary);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(url) = output
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::OpenUrl(url) => Some(url),
+                _ => None,
+            })
+        {
+            let parsed = url::Url::parse(&url.url).unwrap();
+            assert_eq!(parsed.scheme(), "file");
+            assert!(parsed.fragment().is_none());
+            assert_eq!(
+                parsed.to_file_path().unwrap().canonicalize().unwrap(),
+                file.canonicalize().unwrap()
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            output.platform_output.commands
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        output = f.frame(vec![], 1200.);
+    }
+}
+
+#[test]
+fn interactive_html_needs_a_click_and_can_be_cancelled_or_switched_to_source() {
+    let mut f = Fixture::new();
+    let path = Path::new("dashboard.html");
+    let source = b"<main>Static content</main><script>document.title = 'Hello'</script>";
+    std::fs::write(f.root.path().join(path), source).unwrap();
+    f.client.open_file(path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| s.data.is_some())
+    });
+    let click_action = |f: &mut Fixture, id: &'static str| {
+        f.frame(vec![], 1200.);
+        let pos = f
+            .ctx
+            .read_response(egui::Id::new(id))
+            .unwrap()
+            .rect
+            .center();
+        f.click(pos, 1200.);
+    };
+    for cancel in [true, false] {
+        f.frame(vec![], 1200.);
+        let output = f.frame(vec![], 1200.);
+        assert!(text_rect(&output, "Static content").is_some());
+        assert!(text_rect(&output, "Start interactive preview").is_none());
+        click_action(&mut f, "html-interactive");
+        let output = f.frame(vec![], 1200.);
+        let pos = text_rect(&output, "Start interactive preview")
+            .unwrap()
+            .center();
+        f.click(pos, 1200.);
+        // No native window here. Exercise pending startup without running any script.
+        let output = f.frame(vec![], 1200.);
+        assert!(
+            !output
+                .platform_output
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::OutputCommand::OpenUrl(_)))
+        );
+        let cancel_pos = text_rect(&output, "Cancel").unwrap().center();
+        if cancel {
+            f.click(cancel_pos, 1200.);
+        } else {
+            click_action(&mut f, "document-preview-toggle");
+            click_action(&mut f, "document-preview-toggle");
+        }
+    }
+    assert!(text_rect(&f.frame(vec![], 1200.), "Static content").is_some());
+    assert_eq!(std::fs::read(f.root.path().join(path)).unwrap(), source);
+}
+
+#[test]
+fn html_stop_is_centered_and_only_appears_during_interactive_preview() {
+    let mut f = Fixture::new();
+    let path = Path::new("index.html");
+    std::fs::write(f.root.path().join(path), "<main>Static preview</main>").unwrap();
+    f.client.open_file(path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| s.data.is_some())
+    });
+    let button = |f: &Fixture, id: &str| {
+        f.ctx
+            .read_response(egui::Id::new(id))
+            .unwrap_or_else(|| panic!("missing {id} at {}x", f.ctx.zoom_factor()))
+            .rect
+    };
+    // read_response uses the preceding layout. Draw the new toolbar before querying it.
+    let toolbar = |f: &mut Fixture| {
+        f.frame(vec![], 1200.);
+        f.frame(vec![], 1200.)
+    };
+    for zoom in [1., 1.33, 2.] {
+        f.ctx.set_zoom_factor(zoom);
+        // egui rescales the previous viewport on the first pass after a zoom change.
+        f.frame(vec![Event::PointerGone], 1200.);
+        toolbar(&mut f);
+        f.click(button(&f, "html-interactive").center(), 1200.);
+        toolbar(&mut f);
+        assert!(f.ctx.read_response(egui::Id::new("html-stop")).is_none());
+        f.click(button(&f, "html-static").center(), 1200.);
+        assert!(text_rect(&toolbar(&mut f), "Static preview").is_some());
+
+        f.click(button(&f, "html-interactive").center(), 1200.);
+        let prompt = f.frame(vec![], 1200.);
+        f.click(
+            text_rect(&prompt, "Start interactive preview")
+                .unwrap()
+                .center(),
+            1200.,
+        );
+        let output = toolbar(&mut f);
+        let stop = button(&f, "html-stop");
+        let browser = button(&f, "html-browser");
+        assert_eq!(stop.size(), browser.size());
+        assert_eq!(stop.center().y, browser.center().y);
+        let center = stop.center();
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+            if c.center == center && c.stroke.width > 0. && c.radius > 5.))
+        );
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+            if r.rect.center() == center && r.rect.width() == r.rect.height() && r.fill == ai_terminal::chrome::FAILED)));
+        f.click(center, 1200.);
+        assert!(text_rect(&f.frame(vec![], 1200.), "Static preview").is_some());
+    }
+}
+
+#[test]
+fn changing_network_access_ends_html_startup_and_requires_another_click() {
+    let mut f = Fixture::new();
+    let path = Path::new("interactive.html");
+    std::fs::write(
+        f.root.path().join(path),
+        include_bytes!("fixtures/preview/dynamic.html"),
+    )
+    .unwrap();
+    f.client.open_file(path);
+    wait(&mut f.client, |client| {
+        client.file.as_ref().is_some_and(|file| file.data.is_some())
+    });
+    f.frame(vec![], 1200.);
+    for allow in [true, false] {
+        let output = f.frame(vec![], 1200.);
+        let status = if allow {
+            "Network off"
+        } else {
+            "Network on · Open trusted files only"
+        };
+        assert!(text_rect(&output, status).is_some());
+        assert!(text_rect(&output, "This page needs JavaScript").is_none());
+        assert!(text_rect(&output, "Open in default browser").is_some());
+        let launch = text_rect(&output, "Start interactive preview")
+            .unwrap()
+            .center();
+        f.click(launch, 1200.);
+        let output = f.frame(vec![], 1200.);
+        let mode = if allow { "Network off" } else { "Network on" };
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(t) if t.galley.job.text.contains(mode))));
+        assert!(text_rect(&output, "Cancel").is_some());
+        f.view.preview_mut().set_html_network_access(allow);
+        let output = f.frame(vec![], 1200.);
+        assert!(text_rect(&output, "Start interactive preview").is_some());
+        assert!(text_rect(&output, "Cancel").is_none());
+    }
+}
+
+#[test]
+fn html_preview_buttons_keep_their_bounds_at_hover_edges() {
+    fn layout(output: &egui::FullOutput) -> [(Rect, Rect); 2] {
+        ["开启交互预览", "在默认浏览器中打开"].map(|label| {
+            let text = text_rect(output, label).unwrap();
+            let button = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(shape)
+                        if shape.rect.contains(text.center()) && shape.rect.height() < 50. =>
+                    {
+                        Some(shape.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            (button, text)
+        })
+    }
+
+    let mut f = Fixture::new();
+    i18n::apply(&f.ctx, Language::ZhCn);
+    let path = Path::new("index.html");
+    std::fs::write(
+        f.root.path().join(path),
+        include_bytes!("fixtures/preview/dynamic.html"),
+    )
+    .unwrap();
+    f.client.open_file(path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| s.data.is_some())
+    });
+    for scale in [1., 1.365, 1.5] {
+        f.ctx.set_zoom_factor(scale);
+        f.frame(vec![Event::PointerGone], 1200.);
+        let idle = f.frame(vec![], 1200.);
+        assert!(text_rect(&idle, "联网已关闭").is_some());
+        let bounds = layout(&idle);
+        for (button, _) in bounds {
+            // The old hover padding lost a point on each edge, causing hit testing
+            // to alternate even with a stationary pointer.
+            for point in [
+                button.center(),
+                button.left_center() + egui::vec2(0.5, 0.),
+                button.center_bottom() - egui::vec2(0., 0.5),
+            ] {
+                for frame in 0..5 {
+                    let events = if frame == 0 {
+                        vec![Event::PointerMoved(point)]
+                    } else {
+                        vec![]
+                    };
+                    let output = f.frame(events, 1200.);
+                    assert_eq!(layout(&output), bounds, "scale {scale} at {point:?}");
+                    assert_eq!(
+                        output.platform_output.cursor_icon,
+                        egui::CursorIcon::PointingHand
+                    );
+                }
+            }
+        }
+    }
 }

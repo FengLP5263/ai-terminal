@@ -125,6 +125,8 @@ fn main() -> eframe::Result {
         }),
     );
     drop(manager_lease);
+    #[cfg(windows)]
+    ai_terminal::project_preview::finish_webview_cleanup();
     result?;
     if let Ok(staged) = restart_rx.try_recv() {
         staged.restart().map_err(app_error)?;

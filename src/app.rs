@@ -1062,6 +1062,7 @@ impl App {
         match crate::shutdown::SaveTask::start(save, wake) {
             Ok(task) => {
                 self.confirm_exit = false;
+                self.project_view.preview_mut().stop_interactive();
                 self.closing = Some(ShutdownPhase::Saving(task));
                 self.sync_visibility();
                 ctx.request_repaint();
@@ -1192,6 +1193,9 @@ impl App {
         self.receive_events(ctx);
         self.project_view.poll_editors(&mut self.project_files);
         self.poll_control(ctx);
+        self.project_view
+            .preview_mut()
+            .set_html_network_access(self.preferences.html_network_access);
         if self.closing.is_some() {
             return;
         }
@@ -2016,6 +2020,9 @@ impl App {
             &mut self.preferences,
             Some(&mut self.diagnostics.open),
         ) {
+            self.project_view
+                .preview_mut()
+                .set_html_network_access(self.preferences.html_network_access);
             if previous_image_preview != self.preferences.pasted_image_preview {
                 self.clear_disabled_image_previews();
             }
@@ -2385,7 +2392,7 @@ impl eframe::App for App {
         // eframe calls logic even when painting is suspended (e.g. minimized).
         self.background_tick(ctx);
     }
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         // A temporarily missing deferred callback must never render the main
         // terminal into a floating/hint viewport and resize its live ConPTY.
         if ui.ctx().viewport_id() != egui::ViewportId::ROOT {
@@ -2536,6 +2543,9 @@ impl eframe::App for App {
         }
         self.terminal(ui);
         self.dialogs(&ctx);
+        self.project_view
+            .preview_mut()
+            .finish_interactive(&ctx, frame);
         if self.closing.is_none() {
             self.persist();
             if !self.load_failed

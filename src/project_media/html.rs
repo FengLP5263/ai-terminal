@@ -16,6 +16,8 @@ pub struct Page {
     pub(crate) body: Block,
     pub(crate) background: Color32,
     pub(crate) empty: bool,
+    pub(crate) needs_script: bool,
+    pub(crate) source: Arc<str>,
     pub(crate) images: BTreeMap<String, Arc<PreviewImage>>,
 }
 #[derive(Debug)]
@@ -154,6 +156,7 @@ impl Builder<'_> {
             };
             let name = child.value().name();
             if child.attr("hidden").is_some()
+                || (name == "dialog" && child.attr("open").is_none())
                 || matches!(
                     name,
                     "script"
@@ -299,6 +302,75 @@ fn styles(root: &Path, document: &Path, dom: &Html) -> String {
     css
 }
 
+fn javascript(el: ElementRef<'_>) -> bool {
+    if el.value().name() != "script" {
+        return false;
+    }
+    let kind = el
+        .attr("type")
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    [
+        "",
+        "module",
+        "text/javascript",
+        "application/javascript",
+        "text/ecmascript",
+        "application/ecmascript",
+    ]
+    .iter()
+    .any(|v| kind.eq_ignore_ascii_case(v))
+        && (el.attr("src").is_some() || el.text().any(|s| !s.trim().is_empty()))
+}
+
+// A client-rendered page can have real navigation and a footer but no main
+// content yet. Look only at the primary region, never at an arbitrary spinner.
+fn script_placeholder(body: ElementRef<'_>) -> bool {
+    let primary = body
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .find(|el| {
+            el.attr("hidden").is_none()
+                && (el.value().name() == "main" || el.attr("role") == Some("main"))
+        })
+        .or_else(|| {
+            body.descendants().filter_map(ElementRef::wrap).find(|el| {
+                el.attr("hidden").is_none()
+                    && matches!(el.attr("id"), Some("app" | "root" | "__next"))
+            })
+        });
+    let region = primary.unwrap_or(body);
+    let mut label = String::new();
+    for node in region.descendants() {
+        if let Some(el) = ElementRef::wrap(node)
+            && matches!(el.value().name(), "img" | "picture" | "table" | "pre")
+        {
+            return false;
+        }
+        if let Some(text) = node.value().as_text() {
+            if node.parent().and_then(ElementRef::wrap).is_some_and(|el| {
+                matches!(
+                    el.value().name(),
+                    "style" | "script" | "template" | "noscript"
+                )
+            }) {
+                continue;
+            }
+            label.push_str(text.trim());
+            if label.len() > 64 {
+                return false;
+            }
+        }
+    }
+    let label = label.trim_end_matches(['.', '…', '。']).trim_end();
+    label.eq_ignore_ascii_case("loading")
+        || matches!(label, "正在加载" | "加载中")
+        || (primary.is_some() && label.is_empty() && region.attr("aria-busy") == Some("true"))
+}
+
 pub(crate) fn prepare(
     root: &Path,
     document: &Path,
@@ -357,8 +429,16 @@ pub(crate) fn prepare(
     } else {
         Color32::WHITE
     };
+    let empty = block.empty();
+    let needs_script = (empty || script_placeholder(body))
+        && html
+            .descendants()
+            .filter_map(ElementRef::wrap)
+            .any(javascript);
     Ok(Some(Page {
-        empty: block.empty(),
+        empty,
+        needs_script,
+        source: Arc::from(text),
         body: block,
         background,
         images: builder.images,
@@ -368,6 +448,51 @@ pub(crate) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn script_shell_detection_ignores_chrome_but_preserves_real_static_content() {
+        let requires_script = |text: &str| {
+            prepare(Path::new("."), Path::new("x.html"), text, &|| false)
+                .unwrap()
+                .unwrap()
+                .needs_script
+        };
+        assert!(requires_script(
+            r#"<nav>Overview</nav><main><div>正在加载...</div></main><dialog>OK</dialog><script>start()</script>"#
+        ));
+        assert!(requires_script(
+            r#"<div id="app">Loading…</div><script type="module" src="app.js"></script>"#
+        ));
+        assert!(requires_script(
+            r#"<div role="main" aria-busy="true"></div><script src="app.js"></script>"#
+        ));
+        for text in [
+            "<main>正在加载...</main>",
+            "<main>Loading...</main><script type='application/json'>{}</script>",
+            "<main>Loading...<p>Ready</p></main><script>start()</script>",
+            "<main><img alt='photo'>Loading...</main><script>start()</script>",
+            "<main>Article</main><aside>Loading...</aside><script>start()</script>",
+        ] {
+            assert!(!requires_script(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn interactive_source_preserves_script_references_and_hides_closed_dialogs() {
+        let parse = |text: &str| {
+            prepare(Path::new("."), Path::new("x.html"), text, &|| false)
+                .unwrap()
+                .unwrap()
+        };
+        let source = include_str!("../../tests/fixtures/preview/dynamic.html");
+        let external = format!("{source}<script src='vendor.js'></script>");
+        let page = parse(&external);
+        assert!(page.needs_script);
+        assert_eq!(&*page.source, external);
+        assert!(parse("<dialog>Hidden</dialog>").empty);
+        assert!(!parse("<dialog open>Visible</dialog>").empty);
+        assert!(!parse("<main>Ready</main><script>start()</script>").needs_script);
+    }
+
     #[test]
     fn html_images_stay_local_and_share_the_decode_budget() {
         let dir = tempfile::tempdir().unwrap();

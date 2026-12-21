@@ -52,3 +52,7 @@ Local SVG rasterization uses resvg/usvg 0.45.1 (Apache-2.0 OR MIT) and tiny-skia
 ## Markdown math typesetting
 
 [RaTeX](https://github.com/erweixin/RaTeX) parser/layout/svg/types are pinned to 0.1.15 (MIT). The document worker produces local SVG using the existing resvg rasterizer, without a browser or JavaScript runtime. The 20 original KaTeX TTF faces embedded by locked ratex-katex-fonts 0.1.16 use SIL OFL 1.1. File sizes, SHA-256, crate revisions and original licenses are recorded in [math font provenance](assets/math-fonts/SOURCE.json), [KaTeX OFL](assets/math-fonts/OFL.txt), [font notice](assets/math-fonts/FONT_NOTICE.txt) and [RaTeX MIT](assets/math-fonts/RaTeX-LICENSE.txt). No system fonts are installed; Chinese text can use a known Windows fallback font path on demand. Packaging verifies the original locked-crate font bytes and includes the source record and original notices.
+
+## Interactive HTML preview
+
+[webview2-com](https://github.com/wravery/webview2-rs), webview2-com-sys and webview2-com-macros are pinned to 0.39.1 (MIT). Windows MSVC builds use the Microsoft WebView2Loader static library supplied with the bindings. The app calls the installed Microsoft Edge WebView2 Runtime only on an explicit interactive preview request. The runtime is not bundled.

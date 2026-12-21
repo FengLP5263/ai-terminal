@@ -55,3 +55,7 @@ Git 分支、提交、复制和文件图标采用微软 [VS Code Codicons](https
 ## Markdown 数学排版
 
 [RaTeX](https://github.com/erweixin/RaTeX) 的 parser/layout/svg/types 固定为 0.1.15（MIT），只在文档后台线程生成本地 SVG；复用既有 resvg 栅格化，不引入浏览器或 JavaScript 运行时。数学字形来自锁定的 ratex-katex-fonts 0.1.16 所内嵌的 20 个 KaTeX 原始 TTF（SIL OFL 1.1）。逐文件字节数、SHA-256、crate 修订及原始许可见 [数学字体来源](assets/math-fonts/SOURCE.json)、[KaTeX OFL](assets/math-fonts/OFL.txt)、[字体来源声明](assets/math-fonts/FONT_NOTICE.txt) 与 [RaTeX MIT](assets/math-fonts/RaTeX-LICENSE.txt)。不安装系统字体；仅在公式需要中文时按已知 Windows 字体路径读取回退字体。ZIP 收录来源和原始许可并在打包时核对锁定 crate 的字体字节。
+
+## HTML 交互预览
+
+[webview2-com](https://github.com/wravery/webview2-rs)、webview2-com-sys 与 webview2-com-macros 固定为 0.39.1（MIT）。Windows MSVC 构建使用绑定提供的 Microsoft WebView2Loader 静态库。仅在用户主动开启交互预览时调用系统已安装的 Microsoft Edge WebView2 Runtime，应用不随附该运行时。

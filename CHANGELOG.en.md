@@ -4,6 +4,27 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.30.0] - 2026-12-21
+
+### Added
+
+- Choose **Start interactive preview** to click buttons, fill in fields and navigate trusted local HTML in its file tab. Use Back, Forward and Reload, or click the red square inside the circle to stop the preview and keep the tab open.
+- Network access is off by default. For external scripts, styles and APIs, enable **Allow network access** in **Settings → Interactive HTML preview**. The setting applies to all projects. Changing it ends the current preview.
+
+### Changed
+
+- Scripted pages whose main content only shows a loading message now offer interactive preview and the default browser. Ordinary HTML still opens in static preview without automatically running scripts.
+- Image details and zoom controls share one row. Click the current percentage for actual size or the four-corner icon to fit the window.
+
+### Fixed
+
+- Fixed HTML preview buttons shifting and flickering when hovered near their edges.
+- Zooming now starts at the fitted scale so clicking minus no longer enlarges a fitted image.
+
+### Upgrade notes
+
+- Interactive preview uses the installed WebView2 Runtime on demand. No browser engine is bundled. Without WebView2 you can still view the source or open the file in your default browser. Only enable interactive preview for trusted pages. With network access enabled, scripts can send data to servers.
+
 ## [0.29.0] - 2026-12-20
 
 ### Added

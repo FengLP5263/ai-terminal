@@ -1250,20 +1250,27 @@ impl FileView {
                     .map(|path| crate::project_preview::DocumentLink { path, anchor: None })
             } else {
                 document_surface(ui);
+                ui.style_mut().override_font_id = Some(font(ui));
                 if let Some(data) = &state.data {
-                    crate::project_preview::View::reading_navigation(
+                    readers.preview.show_contents(
                         ui,
+                        readers.client,
                         data,
+                        &state.path,
                         navigation_switch.as_mut(),
-                    );
+                        |ui| {
+                            if !source
+                                && dirty
+                                && let Some(root) = &root
+                            {
+                                readers.editors.preview_status(ui, root, &state.path);
+                            }
+                        },
+                    )
+                } else {
+                    file_placeholder(ui, readers.client, readers.preview, &state);
+                    None
                 }
-                if !source
-                    && dirty
-                    && let Some(root) = &root
-                {
-                    readers.editors.preview_status(ui, root, &state.path);
-                }
-                show_file(ui, readers.client, readers.preview, &state)
             };
             if let Some(next) = navigation_switch
                 && next != source
@@ -1319,16 +1326,12 @@ fn can_edit(state: &crate::project_files::FileState) -> bool {
         })
 }
 
-fn show_file(
+fn file_placeholder(
     ui: &mut egui::Ui,
     client: &mut FileClient,
     preview: &mut crate::project_preview::View,
     state: &crate::project_files::FileState,
-) -> Option<crate::project_preview::DocumentLink> {
-    ui.style_mut().override_font_id = Some(font(ui));
-    if let Some(data) = &state.data {
-        return preview.show_contents(ui, client, data, &state.path);
-    }
+) {
     let locale = i18n::locale(ui.ctx());
     if state.loading {
         chrome::document_placeholder(
@@ -1350,7 +1353,6 @@ fn show_file(
             client.reload_file();
         }
     }
-    None
 }
 
 fn file_header(

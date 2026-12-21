@@ -4,7 +4,7 @@
 
 ## Scope and boundaries
 
-Windows-native Agent terminal manager. The project focuses on project/session navigation, a real terminal, reliable status indicators, and conversation resumption. It does not implement a model proxy, store API keys, or automatically handle CLI trust or authorization. Stack: Rust, egui/eframe, Alacritty, and ConPTY; no browser runtime.
+Windows-native Agent terminal manager. The project focuses on project/session navigation, a real terminal, reliable status indicators, and conversation resumption. It does not implement a model proxy, store API keys, or automatically handle CLI trust or authorization. The native interface uses Rust, egui/eframe, Alacritty and ConPTY. Only an explicit request for interactive preview of trusted local HTML may use the system WebView2 Runtime. Do not bundle a runtime.
 
 ## Required reading
 

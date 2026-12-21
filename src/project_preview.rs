@@ -4,10 +4,14 @@ use crate::{
     git::FilePatch,
     i18n,
     project_files::{Document, FileClient},
-    project_media::{self, Markdown, PreviewImage},
+    project_media::{self, Markdown},
 };
 use egui::{Color32, TextureHandle};
 mod html;
+mod image;
+mod interactive;
+#[cfg(windows)]
+pub use interactive::finish_webview_cleanup;
 mod markdown;
 mod pdf;
 use std::{
@@ -67,6 +71,7 @@ pub struct View {
     selection: crate::git_ui::diff::Selection,
     zoom: Option<f32>,
     pdf: pdf::Viewer,
+    interactive: interactive::Preview,
     pdf_position: pdf::Position,
     texture: Option<TextureHandle>,
     checker: Option<TextureHandle>,
@@ -96,6 +101,9 @@ impl View {
         self.select(ctx, path, data);
     }
     pub fn set_source(&mut self, source: bool) {
+        if source {
+            self.stop_interactive();
+        }
         self.source = source;
     }
     pub fn set_zoom(&mut self, zoom: Option<f32>) {
@@ -182,6 +190,7 @@ impl View {
         self.document = None;
         self.texture = None;
         self.pdf = Default::default();
+        self.stop_interactive();
         self.note = None;
         self.pending_link = None;
     }
@@ -262,35 +271,53 @@ impl View {
         data: &Arc<Document>,
         path: &Path,
     ) -> Option<PathBuf> {
-        Self::reading_navigation(ui, data, None);
-        self.show_contents(ui, client, data, path)
+        self.show_contents(ui, client, data, path, None, |_| {})
             .map(|link| link.path)
     }
 
-    pub(crate) fn reading_navigation(
+    fn reading_navigation(
+        &mut self,
         ui: &mut egui::Ui,
         data: &Document,
         switch: Option<&mut bool>,
-    ) {
+    ) -> bool {
         let paged = data.page.next.is_some() || data.page.cursor.offset > 0;
-        if switch.is_none()
-            && (data.media.is_some() || data.image.is_some() || data.pdf.is_some() || paged)
-        {
-            return;
+        if switch.is_none() && (data.media.is_some() || data.pdf.is_some() || paged) {
+            return false;
         }
-        let label = if data.html.is_some() {
-            let kind = i18n::tr(ui.ctx(), "HTML 静态预览", "Static HTML preview");
+        let mut browser = false;
+        let label = if let Some(page) = &data.html {
+            let kind = if self.interactive.active() {
+                if self.interactive.allows_network() {
+                    i18n::tr(
+                        ui.ctx(),
+                        "HTML 交互预览 · 联网已开启",
+                        "Interactive HTML · Network on",
+                    )
+                } else {
+                    i18n::tr(
+                        ui.ctx(),
+                        "HTML 交互预览 · 联网已关闭",
+                        "Interactive HTML · Network off",
+                    )
+                }
+            } else if page.needs_script {
+                "HTML"
+            } else {
+                i18n::tr(ui.ctx(), "HTML 静态预览", "Static HTML preview")
+            };
             format!(
                 "{kind} · {} · {}",
                 data.encoding,
                 byte_size(data.page.total_bytes)
             )
-        } else if let Some(image) = &data.image {
-            image.format.to_string()
         } else {
             format!("{} · {}", data.encoding, byte_size(data.page.total_bytes))
         };
         chrome::file_navigation(ui, "document-reading-navigation", switch, |bar| {
+            if let Some(page) = &data.html {
+                browser = self.interactive.toolbar(bar, page);
+            }
             let width = bar.available_width().max(0.0);
             bar.allocate_ui_with_layout(
                 egui::vec2(width, bar.max_rect().height()),
@@ -300,6 +327,7 @@ impl View {
                 },
             );
         });
+        browser
     }
 
     pub(crate) fn show_contents(
@@ -308,8 +336,18 @@ impl View {
         client: &mut FileClient,
         data: &Arc<Document>,
         path: &Path,
+        switch: Option<&mut bool>,
+        preview_status: impl FnOnce(&mut egui::Ui),
     ) -> Option<DocumentLink> {
         self.select(ui.ctx(), path, data);
+        if let Some(image) = &data.image {
+            self.show_image(ui, image, data.page.total_bytes, switch, preview_status);
+            return None;
+        }
+        if self.reading_navigation(ui, data, switch) {
+            client.open_in_browser(path);
+        }
+        preview_status(ui);
         if let Some(pdf) = &data.pdf {
             self.pdf.show(
                 ui,
@@ -346,7 +384,7 @@ impl View {
         let preview_available = data.markdown.is_some() || data.html.is_some();
         let mut previous = false;
         let mut next = false;
-        if data.image.is_some() || paged {
+        if paged {
             chrome::document_details(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if is_markdown && !preview_available {
@@ -354,74 +392,36 @@ impl View {
                         ui.label(locale.text("源码", "Source"));
                         ui.add_space(8.0);
                     }
-                    if let Some(image) = &data.image {
-                        if ui
-                            .add(
-                                chrome::document_button(locale.text("适应窗口", "Fit"))
-                                    .selected(self.zoom.is_none())
-                                    .frame_when_inactive(self.zoom.is_none()),
-                            )
+                    if data.page.cursor.offset > 0
+                        && ui
+                            .add(chrome::document_button(locale.text("开头", "First")))
                             .clicked()
-                        {
-                            self.zoom = None;
-                        }
-                        if ui
-                            .add(
-                                chrome::document_button("100%")
-                                    .selected(self.zoom == Some(1.0))
-                                    .frame_when_inactive(self.zoom == Some(1.0)),
-                            )
-                            .clicked()
-                        {
-                            self.zoom = Some(1.0);
-                        }
-                        if ui.add(chrome::document_button("−")).clicked() {
-                            self.zoom = Some((self.zoom.unwrap_or(1.0) / 1.25).max(0.05));
-                        }
-                        if ui.add(chrome::document_button("+")).clicked() {
-                            self.zoom = Some((self.zoom.unwrap_or(1.0) * 1.25).min(8.0));
-                        }
-                        ui.weak(format!(
-                            "{} × {} · {} · {}",
-                            image.original[0],
-                            image.original[1],
-                            image.format,
-                            byte_size(data.page.total_bytes)
-                        ));
-                    } else {
-                        if data.page.cursor.offset > 0
-                            && ui
-                                .add(chrome::document_button(locale.text("开头", "First")))
-                                .clicked()
-                        {
-                            client.reload_file();
-                        }
-                        previous = ui
-                            .add_enabled(
-                                client.can_previous_page()
-                                    && !client.file.as_ref().is_some_and(|f| f.loading),
-                                chrome::document_button(locale.text("上一页", "Previous")),
-                            )
-                            .clicked();
-                        next = ui
-                            .add_enabled(
-                                data.page.next.is_some()
-                                    && !client.file.as_ref().is_some_and(|f| f.loading),
-                                chrome::document_button(locale.text("下一页", "Next")),
-                            )
-                            .clicked();
-                        let end = data.page.next.map_or(data.page.total_bytes, |c| c.offset);
-                        ui.weak(format!(
-                            "{}–{} / {}",
-                            byte_size(data.page.cursor.offset),
-                            byte_size(end),
-                            byte_size(data.page.total_bytes)
-                        ));
+                    {
+                        client.reload_file();
                     }
+                    previous = ui
+                        .add_enabled(
+                            client.can_previous_page()
+                                && !client.file.as_ref().is_some_and(|f| f.loading),
+                            chrome::document_button(locale.text("上一页", "Previous")),
+                        )
+                        .clicked();
+                    next = ui
+                        .add_enabled(
+                            data.page.next.is_some()
+                                && !client.file.as_ref().is_some_and(|f| f.loading),
+                            chrome::document_button(locale.text("下一页", "Next")),
+                        )
+                        .clicked();
+                    let end = data.page.next.map_or(data.page.total_bytes, |c| c.offset);
+                    ui.weak(format!(
+                        "{}–{} / {}",
+                        byte_size(data.page.cursor.offset),
+                        byte_size(end),
+                        byte_size(data.page.total_bytes)
+                    ));
                 })
             });
-        }
-        if paged {
             chrome::document_notice(
                 ui,
                 locale.text(
@@ -433,37 +433,14 @@ impl View {
         if let Some(note) = &self.note {
             chrome::document_notice(ui, note);
         }
-        if let Some(image) = &data.image {
-            if image.first_frame {
-                chrome::document_notice(
-                    ui,
-                    locale.text(
-                        "静态预览（动画仅显示首帧）",
-                        "Static preview (first frame for animation)",
-                    ),
-                );
-            }
-            if image.pixels.size != [image.original[0] as usize, image.original[1] as usize] {
-                chrome::document_notice(
-                    ui,
-                    locale.text(
-                        "大图已缩采样预览，原文件保持不变。",
-                        "Large image downsampled for preview; original file unchanged.",
-                    ),
-                );
-            }
-            self.show_image(ui, image);
-        } else if preview_available && !self.source {
-            if data.html.as_ref().is_some_and(|page| page.empty) {
-                if chrome::document_placeholder(
-                    ui,
-                    locale.text(
-                        "没有可显示的静态内容。此页面可能需要 JavaScript。",
-                        "No static content to display. This page may require JavaScript.",
-                    ),
-                    chrome::SECONDARY,
-                    Some(locale.text("在默认浏览器中打开", "Open in default browser")),
-                ) {
+        if preview_available && !self.source {
+            if let Some(page) = &data.html
+                && (self.interactive.engaged() || page.empty || page.needs_script)
+            {
+                if self
+                    .interactive
+                    .show(ui, page, client.root.as_deref(), path)
+                {
                     client.open_in_browser(path);
                 }
             } else {
@@ -513,69 +490,6 @@ impl View {
             client.next_page();
         }
         self.pending_link.take()
-    }
-    fn show_image(&mut self, ui: &mut egui::Ui, image: &PreviewImage) {
-        let texture = self.texture.get_or_insert_with(|| {
-            ui.ctx().load_texture(
-                "project-image",
-                egui::ImageData::Color(image.pixels.clone()),
-                egui::TextureOptions::LINEAR,
-            )
-        });
-        let checker = self.checker.get_or_insert_with(|| {
-            let pixels = (0..16)
-                .flat_map(|y| {
-                    (0..16).map(move |x| {
-                        Color32::from_gray(if (x / 8 + y / 8) % 2 == 0 { 48 } else { 62 })
-                    })
-                })
-                .collect();
-            ui.ctx().load_texture(
-                "project-image-checker",
-                egui::ColorImage::new([16, 16], pixels),
-                egui::TextureOptions {
-                    wrap_mode: egui::TextureWrapMode::Repeat,
-                    ..egui::TextureOptions::NEAREST
-                },
-            )
-        });
-        let available = (ui.available_size() - egui::Vec2::splat(32.0)).max(egui::vec2(1.0, 1.0));
-        let original = egui::vec2(image.original[0] as f32, image.original[1] as f32);
-        let points_per_pixel = 1.0 / ui.pixels_per_point();
-        let detail = (image.pixels.size[0] as f32 / original.x)
-            .min(image.pixels.size[1] as f32 / original.y);
-        let scale = self.zoom.map_or_else(
-            || {
-                (available.x / original.x)
-                    .min(available.y / original.y)
-                    .min(detail * points_per_pixel)
-            },
-            |zoom| zoom * points_per_pixel,
-        );
-        let size = original * scale;
-        chrome::scroll_viewport(
-            ui,
-            egui::ScrollArea::both()
-                .id_salt(("project-image", self.reading_view))
-                .auto_shrink([false, false]),
-            |ui, viewport| {
-                let (canvas, _) =
-                    ui.allocate_exact_size(viewport.size().max(size), egui::Sense::hover());
-                let rect = egui::Rect::from_center_size(canvas.center(), size);
-                ui.painter().image(
-                    checker.id(),
-                    rect,
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, (size / 16.0).to_pos2()),
-                    Color32::WHITE,
-                );
-                ui.painter().image(
-                    texture.id(),
-                    rect,
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            },
-        );
     }
     fn show_rich_document(&mut self, ui: &mut egui::Ui, path: &Path) {
         ui.style_mut().override_font_id = None;

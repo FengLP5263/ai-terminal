@@ -102,6 +102,7 @@ def create_text(project, cases):
 
     samples = {
         "docs/样例 #1.html": (FIXTURES / "page.html").read_bytes(),
+        "docs/动态页面.html": (FIXTURES / "dynamic.html").read_bytes(),
         "docs/阅读.pdf": (FIXTURES / "reading.pdf").read_bytes(),
         "errors/损坏.pdf": b"%PDF-1.7\nbroken\n",
         "large/密集.json": '{\n  "items": ' + json.dumps(["中文}]"] * 600, ensure_ascii=False)
@@ -221,6 +222,8 @@ def create_media(project, ffmpeg):
 """)
     shutil.copy2(ROOT / "assets/branding/ai-terminal.ico", images / "程序图标.ico")
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    run([*command, "-i", str(png), "-vf", "scale=390:844:flags=neighbor,setsar=1",
+         "-frames:v", "1", "-threads", "1", str(images / "竖图.png")])
     for name in ("照片样式.jpg", "透明图.webp", "色彩参考.bmp", "栅格参考.tiff"):
         run([*command, "-i", str(png), "-frames:v", "1", "-threads", "1", str(images / name)])
     run([*command, "-f", "lavfi", "-i", "testsrc=size=160x90:rate=4:duration=2",

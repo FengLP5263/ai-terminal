@@ -7,8 +7,7 @@ through glow/OpenGL by default. An optional wgpu/DX12 build is retained for A/B 
 Alacritty parser and ConPTY backend; a pinned MIT egui_term snapshot provides the
 input and rendering widget. Local performance/input patches are documented beside it.
 
-This avoids a browser engine and JavaScript runtime in the manager. It does not
-make the agents themselves lightweight: their process/memory costs are independent.
+The terminal, main interface and static preview remain native. Interactive preview of trusted local HTML creates a system WebView2 child window on request and closes it with the preview. Agent processes and memory use remain independent.
 Measure the release binary before making performance claims.
 
 ## Hot path
