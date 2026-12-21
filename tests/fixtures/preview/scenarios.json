@@ -198,7 +198,7 @@
   {
     "id": "agent",
     "title": "Agent 发现、标题、身份、状态、恢复、权限和合成通知",
-    "method": "离线回归及原生探针。真实 CLI 登录、信任和可能计费的模型回合单独验收",
+    "method": "离线回归及原生探针。个人微信私聊与运行中 Codex 使用模拟消息回归，真实扫码、CLI 登录、信任和可能计费的模型回合单独验收",
     "paths": [],
     "checks": [
       "tests/agent_identity.rs",
@@ -216,6 +216,10 @@
       "examples/qoder_cn_probe.rs",
       "scripts/verify-claude.py",
       "src/app/session_titles.rs",
+      "src/app/wechat.rs",
+      "src/app/wechat/codex.rs",
+      "src/app/wechat/https.rs",
+      "src/app/wechat/ilink.rs",
       "src/bridge.rs",
       "src/discovery.rs",
       "src/integration.rs",

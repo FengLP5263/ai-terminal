@@ -106,3 +106,9 @@ Claude Code 使用 [官方 hook](https://code.claude.com/docs/en/hooks#sessionst
 文件列表仍按原有带引号的路径写入 PTY；开启图片预览时，宿主收到与实际粘贴一致的未加引号路径列表，通过单个有界后台解码线程读取明确复制的图片文件。只有可识别的当前输入区确认原生图片占位符或对应的完整文件路径后才显示缩略图，按输入顺序排列。原生删除或移除路径时同步移除预览。非图片、无法读取、超限或无法确认的文件不显示；不开启时不解码文件，不改写剪贴板，不复制附件，也不改变 CLI 输入。
 
 本次复制文件专项实机验证：独立 Codex、ZCode 进程保留完整带空格的文件路径；Claude Code、Qoder CN 转换为原生图片占位符，四者均确认生成对应预览。Qoder 国际版在登录页面阻挡，Kimi、TRAE 未作本次真实粘贴验收。真实 Codex 再次验证连续四次粘贴带空格的长图片文件路径，全部生成缩略图（1 个文字路径、3 个原生附件）。合成 ConPTY 与文件解码回归另外核查混合 PNG/JPEG、普通文件过滤、原生占位符／路径删除以及 14 张缩略图和原生截图；新增 15 张截图、4 次重复长路径、11 张截图的 30 张混合软换行场景及慢解码隔离。
+
+## 个人微信与 Codex
+
+个人微信使用[腾讯 iLink](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) 自绑定流程和 WinHTTP HTTPS 长轮询。只接受扫码人确认连接后新发的私聊纯文字，按消息 ID 去重，使用原消息上下文回复。群聊、附件和陈旧消息丢弃。一次处理一条。发送者可使用目标会话已有的能力，权限审批留在电脑。
+
+[Codex App Server](https://developers.openai.com/codex/app-server/) 使用 CODEX_HOME（默认用户目录下的 .codex）里的 app-server-control/app-server-control.sock。仅连已有的本地共享服务。原生状态通知不能证明线程 ID，用户须核对同目录的会话。thread/read 验证指定 ID 与工作目录，空闲时才 turn/start。仅在该请求期间查询显式状态和最近回合摘要。仅回传 ID 与唯一用户消息标识都匹配的已完成回合的 final_answer。独立模式不可用。不会恢复线程、向 Shell 写入、修改授权或订阅其他会话。

@@ -56,6 +56,7 @@ pub struct Actions {
     pub toggle: bool,
     pub select: Option<String>,
     pub rename: Option<String>,
+    pub wechat: Option<String>,
     pub avatar: Option<(String, SessionAvatar)>,
     pub upload_avatar: Option<String>,
     pub delete_avatar: Option<uuid::Uuid>,
@@ -891,6 +892,15 @@ pub fn show_with_groups(
                             .clicked()
                         {
                             actions.rename = Some(entry.id.into());
+                            ui.close();
+                        }
+                        if entry.agent == Agent::Codex
+                            && entry.activity != Activity::Exited
+                            && ui
+                                .button(crate::i18n::tr(ui.ctx(), "微信对话…", "WeChat…"))
+                                .clicked()
+                        {
+                            actions.wechat = Some(entry.id.into());
                             ui.close();
                         }
                         egui::containers::menu::SubMenuButton::new(crate::i18n::tr(

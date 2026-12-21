@@ -56,3 +56,7 @@ Local SVG rasterization uses resvg/usvg 0.45.1 (Apache-2.0 OR MIT) and tiny-skia
 ## Interactive HTML preview
 
 [webview2-com](https://github.com/wravery/webview2-rs), webview2-com-sys and webview2-com-macros are pinned to 0.39.1 (MIT). Windows MSVC builds use the Microsoft WebView2Loader static library supplied with the bindings. The app calls the installed Microsoft Edge WebView2 Runtime only on an explicit interactive preview request. The runtime is not bundled.
+
+## WeChat conversations
+
+[base64 0.22.1](https://crates.io/crates/base64/0.22.1), [qrcode 0.14.1](https://crates.io/crates/qrcode/0.14.1) and [tungstenite 0.28.0](https://crates.io/crates/tungstenite/0.28.0) are available under MIT or Apache-2.0. [uds_windows 1.2.1](https://crates.io/crates/uds_windows/1.2.1) is MIT licensed.

@@ -59,3 +59,7 @@ Git 分支、提交、复制和文件图标采用微软 [VS Code Codicons](https
 ## HTML 交互预览
 
 [webview2-com](https://github.com/wravery/webview2-rs)、webview2-com-sys 与 webview2-com-macros 固定为 0.39.1（MIT）。Windows MSVC 构建使用绑定提供的 Microsoft WebView2Loader 静态库。仅在用户主动开启交互预览时调用系统已安装的 Microsoft Edge WebView2 Runtime，应用不随附该运行时。
+
+## 微信对话
+
+[base64 0.22.1](https://crates.io/crates/base64/0.22.1)、[qrcode 0.14.1](https://crates.io/crates/qrcode/0.14.1) 和 [tungstenite 0.28.0](https://crates.io/crates/tungstenite/0.28.0) 使用 MIT 或 Apache-2.0 许可。[uds_windows 1.2.1](https://crates.io/crates/uds_windows/1.2.1) 使用 MIT 许可。

@@ -31,6 +31,8 @@ mod diagnostics;
 mod session_titles;
 #[path = "app/update_ui.rs"]
 mod update_ui;
+#[path = "app/wechat.rs"]
+mod wechat;
 enum ShutdownPhase {
     Saving(crate::shutdown::SaveTask),
     Closing(crate::shutdown::ShutdownTask),
@@ -540,6 +542,7 @@ pub struct App {
     font: TerminalFont,
     preferences: model::UiSettings,
     settings_open: bool,
+    wechat: wechat::Chat,
     search: ai_terminal::session_search::Search,
     diagnostics: diagnostics::Panel,
     pub(crate) updater: Option<ai_terminal::updater::Updater>,
@@ -698,6 +701,7 @@ impl App {
             session_titles: session_titles::Lookup::new(cc.egui_ctx.clone()),
             control,
             control_receipts: VecDeque::new(),
+            wechat: wechat::Chat::default(),
             control_closers: Vec::new(),
             control_capture: Default::default(),
             control_floating_position: None,
@@ -1047,6 +1051,7 @@ impl App {
     }
 
     fn start_shutdown(&mut self, ctx: &egui::Context) {
+        self.wechat = wechat::Chat::default();
         let workspace = self.workspace_snapshot();
         let path = self.directory.join("sessions.json");
         let skip_save = self.load_failed || self.smoke;
@@ -1193,6 +1198,7 @@ impl App {
         self.receive_events(ctx);
         self.project_view.poll_editors(&mut self.project_files);
         self.poll_control(ctx);
+        self.wechat.tick(&self.sessions);
         self.project_view
             .preview_mut()
             .set_html_network_access(self.preferences.html_network_access);
@@ -1621,6 +1627,11 @@ impl App {
         if let Some((id, color)) = actions.color {
             self.set_session_color(&id, color);
         }
+        if let Some(id) = actions.wechat
+            && let Some(session) = self.sessions.iter().find(|s| s.spec.id == id)
+        {
+            self.wechat.select(session);
+        }
         if let Some(id) = actions.rename
             && let Some(session) = self.sessions.iter().find(|s| s.spec.id == id)
         {
@@ -1776,6 +1787,7 @@ impl App {
                     && !self.confirm_exit
                     && !self.confirm_file_exit
                     && !self.settings_open
+                    && !self.wechat.open
                     && !self.search.open
                     && !self.diagnostics.open
                     && !ai_terminal::project_ui::search_has_focus(&ctx)
@@ -1792,16 +1804,25 @@ impl App {
                 let live = self.sessions.iter().filter(|s| s.backend.is_some()).count();
                 let busy = self.sessions.iter().filter(|s| s.backend.is_some() && matches!(s.status.activity, Activity::Working | Activity::Waiting)).count();
                 let reset = egui::Frame::new().inner_margin(header_margin).show(ui, |ui| {
-                    if let Some(updater) = self.updater.as_mut().filter(|updater| updater.offer.is_some()) {
+                    let update = self.updater.as_mut().filter(|updater| updater.offer.is_some());
+                    let linked = self.wechat.online();
+                    if linked || update.is_some() {
                         ui.horizontal(|ui| {
-                            let action_width = ai_terminal::chrome::CONTROL + ui.spacing().item_spacing.x;
+                            let gap = ui.spacing().item_spacing.x;
+                            let action_width = if linked { 64.0 + gap } else { 0.0 }
+                                + if update.is_some() { chrome::CONTROL + gap } else { 0.0 };
                             let header_width = (ui.available_width() - action_width).max(0.0);
                             let reset = ui.allocate_ui_with_layout(
                                 egui::vec2(header_width, ai_terminal::chrome::CONTROL),
                                 egui::Layout::top_down(egui::Align::Min),
                                 header,
                             ).inner;
-                            update_ui::button(ui, updater, live, busy);
+                            if linked {
+                                self.wechat.status_button(ui);
+                            }
+                            if let Some(updater) = update {
+                                update_ui::button(ui, updater, live, busy);
+                            }
                             reset
                         }).inner
                     } else {
@@ -2456,6 +2477,7 @@ impl eframe::App for App {
         if !self.confirm_exit
             && !self.confirm_file_exit
             && !self.settings_open
+            && !self.wechat.open
             && !self.diagnostics.open
             && self.rename.is_none()
             && self.group_edit.is_none()
@@ -2467,6 +2489,7 @@ impl eframe::App for App {
             self.search.begin();
         }
         if !self.search.open
+            && !self.wechat.open
             && !self.diagnostics.open
             && !self.confirm_file_exit
             && ctx.input_mut(|i| {
@@ -2543,6 +2566,9 @@ impl eframe::App for App {
         }
         self.terminal(ui);
         self.dialogs(&ctx);
+        if !self.confirm_exit && !self.confirm_file_exit {
+            self.wechat.show(&ctx, &self.sessions);
+        }
         self.project_view
             .preview_mut()
             .finish_interactive(&ctx, frame);
@@ -2568,6 +2594,7 @@ impl eframe::App for App {
 }
 impl Drop for App {
     fn drop(&mut self) {
+        self.wechat = wechat::Chat::default();
         if !self.shutdown_saved && self.closing.is_none() {
             self.dirty = true;
             self.persist();
@@ -2866,6 +2893,7 @@ Send-State 'state=clear'; Wait-Step 5
             let arguments = std::fs::read_to_string(root.path().join("args.txt")).unwrap();
             assert!(arguments.starts_with("--remote|unix://|-C|"));
             assert!(arguments.ends_with("|resume|fixture-history"));
+            let mut pairing = wechat::Chat::default();
             for (step, activity) in [
                 Activity::Idle,
                 Activity::Working,
@@ -2883,6 +2911,11 @@ Send-State 'state=clear'; Wait-Step 5
                 });
                 assert_eq!(app.sessions[0].display_agent(), Agent::Codex);
                 assert!(app.sessions[0].invocation.is_none());
+                if step == 0 {
+                    pairing.select(&app.sessions[0]);
+                }
+                pairing.tick(&app.sessions);
+                assert!(pairing.open);
                 if activity == Activity::Completed {
                     assert!(app.sessions[0].status.unread);
                 }
@@ -2891,6 +2924,8 @@ Send-State 'state=clear'; Wait-Step 5
             wait_for_app(&mut app, &ctx, |app| {
                 app.sessions[0].display_agent() == Agent::Shell
             });
+            pairing.tick(&app.sessions);
+            assert!(!pairing.open);
             assert!(!app.sessions[0].status.native_lifecycle);
             assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
             assert_eq!(app.sessions[0].spec.name, "Custom name");

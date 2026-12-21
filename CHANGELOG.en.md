@@ -4,6 +4,18 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.31.0] - 2026-12-21
+
+### Added
+
+- Chat with a running Codex session from personal WeChat. Copy the session ID from `/status`, right-click the session in the sidebar, choose **WeChat…** and paste the ID to get a QR code. Scan and confirm on the desktop to exchange text in the private ClawBot chat.
+- Switching tabs keeps the link on the selected ID. Use **WeChat** in the header to view or disconnect it. AI Terminal does not save WeChat credentials or messages. Scan again after restarting.
+
+### Known limitations
+
+- Connect one local shared session at a time. Only new private text messages from the scanning account are accepted. Groups, attachments and standalone `--no-daemon` sessions are unsupported. Check the ID carefully when sessions share a directory.
+- Tasks use the current Codex permissions and can change the project, incur model costs or return project content to WeChat. Approvals stay on the desktop. Disconnecting does not cancel tasks already submitted.
+
 ## [0.30.0] - 2026-12-21
 
 ### Added
