@@ -70,47 +70,87 @@ fn file_icon_before(output: &egui::FullOutput, label: Rect) -> Option<&egui::epa
 }
 
 #[test]
-fn binary_diff_has_an_inset_notice_and_no_empty_review_controls() {
+fn standalone_diff_messages_are_centered_below_controls_even_when_wrapped() {
     use ai_terminal::git::{FilePatch, PatchResult, PatchSource};
     use std::sync::Arc;
     let ctx = egui::Context::default();
     appearance::setup(&ctx);
     i18n::apply(&ctx, Language::En);
     let path = "git-samples/sample.bin";
-    let result = PatchResult {
-        source: PatchSource::WorkingTree,
-        path: path.into(),
-        data: Some(Arc::new(FilePatch {
+    let patch = |binary| {
+        Some(Arc::new(FilePatch {
             source: PatchSource::WorkingTree,
             path: path.into(),
             presentation: ai_terminal::git::syntax::prepare(path, &[], || false),
             lines: vec![],
-            binary: true,
+            binary,
             partial: false,
             first_parent: false,
             max_columns: 0,
-        })),
-        error: None,
-        loading: false,
+        }))
     };
-    for scale in [1.0, 1.455, 2.055] {
-        ctx.set_zoom_factor(scale);
-        let mut bounds = Rect::NOTHING;
-        let output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(630.0, 400.0))),
+    for (data, error, message) in [
+        (
+            patch(true),
+            None,
+            "Binary file changed; text diff is unavailable.",
+        ),
+        (patch(false), None, "File is empty."),
+        (None, None, "Reading file diff…"),
+        (None, Some(GitError::Missing), "Could not read file diff"),
+        (
+            None,
+            Some(GitError::InvalidUtf8),
+            "File content is not valid UTF-8 and cannot be displayed accurately.",
+        ),
+    ] {
+        let result = PatchResult {
+            source: PatchSource::WorkingTree,
+            path: path.into(),
+            loading: data.is_none() && error.is_none(),
+            data,
+            error,
+        };
+        for (width, scale) in [(1050., 1.0), (630., 1.455), (230., 2.055)] {
+            ctx.set_zoom_factor(scale);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 400.0))),
                 ..Default::default()
-            },
-            |ui| {
-                bounds = ui.available_rect_before_wrap();
+            };
+            // egui applies zoom changes using the previous viewport for one frame.
+            let _ = ctx.run_ui(input.clone(), |_| {});
+            let mut body = Rect::NOTHING;
+            let output = ctx.run_ui(input, |ui| {
+                body = ui.available_rect_before_wrap();
+                body.min.y += ai_terminal::chrome::CONTROL;
                 assert!(!ai_terminal::git_ui::diff::show(ui, &result));
-            },
-        );
-        let notice = text_rect(&output, "Binary file changed; text diff is unavailable.").unwrap();
-        assert!((notice.left() - bounds.left() - 8.0).abs() < 1.0);
-        assert!(notice.top() >= bounds.top() + ai_terminal::chrome::CONTROL + 3.0);
-        assert!(text_rect(&output, "Inline").is_none());
-        assert!(text_rect(&output, "Side by side").is_none());
+            });
+            let text = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == message => Some(t),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {message}"));
+            let notice = text.galley.rect.translate(text.pos.to_vec2());
+            assert!(
+                (notice.center().y - body.center().y).abs() < 1.5,
+                "{notice:?} in {body:?}"
+            );
+            for row in &text.galley.rows {
+                let line = row.rect().translate(text.pos.to_vec2());
+                assert!(
+                    (line.center().x - body.center().x).abs() < 1.5,
+                    "{line:?} in {body:?}"
+                );
+            }
+            if width < 250. && matches!(result.error, Some(GitError::InvalidUtf8)) {
+                assert!(text.galley.rows.len() > 1, "{notice:?} in {body:?}");
+            }
+            assert!(text_rect(&output, "Inline").is_none());
+            assert!(text_rect(&output, "Side by side").is_none());
+        }
     }
 }
 

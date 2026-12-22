@@ -32,6 +32,19 @@ pub const WAITING: Color32 = Color32::from_rgb(255, 208, 82);
 pub const FAILED: Color32 = Color32::from_rgb(255, 103, 120);
 pub const NEW_TERMINAL_ID: &str = "new-terminal-sidebar";
 
+/// Project a temporary list order without moving any live entries before drop.
+pub(crate) fn drag_slot(slot: usize, source: usize, destination: usize) -> usize {
+    if slot == destination {
+        source
+    } else if source < destination && (source..destination).contains(&slot) {
+        slot + 1
+    } else if source > destination && (destination + 1..=source).contains(&slot) {
+        slot - 1
+    } else {
+        slot
+    }
+}
+
 /// Resize targets may be wider than the visible rule.
 pub(crate) fn resize_stroke(ui: &egui::Ui, resize: &Response) -> Stroke {
     let widgets = &ui.visuals().widgets;
@@ -51,6 +64,7 @@ pub(crate) fn resize_stroke(ui: &egui::Ui, resize: &Response) -> Stroke {
 #[derive(Clone, Copy)]
 pub enum ActionIcon {
     Add,
+    NewTerminal,
     Settings,
     Close,
     Collapse,
@@ -83,6 +97,30 @@ pub fn paint_action(painter: &egui::Painter, rect: Rect, icon: ActionIcon, color
         ActionIcon::Add => {
             painter.line_segment([point(-6.0, 0.0), point(6.0, 0.0)], stroke);
             painter.line_segment([point(0.0, -6.0), point(0.0, 6.0)], stroke);
+        }
+        ActionIcon::NewTerminal => {
+            // Leave the top right of the terminal outline open for the plus.
+            let outline = Stroke::new(1.25 * scale, color);
+            painter.add(egui::Shape::line(
+                vec![
+                    point(0.5, -5.0),
+                    point(-5.5, -5.0),
+                    point(-7.0, -3.5),
+                    point(-7.0, 4.5),
+                    point(-5.5, 6.0),
+                    point(4.0, 6.0),
+                    point(5.5, 4.5),
+                    point(5.5, -0.5),
+                ],
+                outline,
+            ));
+            painter.add(egui::Shape::line(
+                vec![point(-4.5, -2.0), point(-2.0, 0.5), point(-4.5, 3.0)],
+                outline,
+            ));
+            painter.line_segment([point(-0.5, 3.0), point(3.0, 3.0)], outline);
+            painter.line_segment([point(2.0, -5.0), point(8.0, -5.0)], stroke);
+            painter.line_segment([point(5.0, -8.0), point(5.0, -2.0)], stroke);
         }
         ActionIcon::Collapse | ActionIcon::Expand => {
             let outline = Stroke::new(1.2 * scale, color);
@@ -145,12 +183,13 @@ pub(crate) fn document_notice(ui: &mut egui::Ui, text: &str) -> Response {
 
 /// A standalone state owns the space below the document controls. Notices
 /// accompanying readable content stay inline with that content.
+/// Returns the button response if present, otherwise the message response for tooltips.
 pub(crate) fn document_placeholder(
     ui: &mut egui::Ui,
     text: impl Into<String>,
     color: Color32,
     action: Option<&str>,
-) -> bool {
+) -> Response {
     let area = ui.available_rect_before_wrap();
     let width = (area.width() - 2.0 * f32::from(DOCUMENT_INSET)).clamp(1.0, 460.0);
     let gap = 10.0;
@@ -174,12 +213,13 @@ pub(crate) fn document_placeholder(
             ui.shrink_clip_rect(area);
             ui.style_mut().override_font_id = Some(font);
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(message);
-            action.is_some_and(|label| {
+            let response = ui.label(message);
+            if let Some(label) = action {
                 ui.add_space(gap);
                 ui.add(document_button(label).min_size(Vec2::new(width.min(108.0), CONTROL)))
-                    .clicked()
-            })
+            } else {
+                response
+            }
         },
     )
     .inner

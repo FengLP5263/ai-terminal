@@ -157,7 +157,7 @@ pub fn header(
     client: Option<&GitClient>,
     open: &mut bool,
 ) -> bool {
-    header_inner(ui, header, client, open, None)
+    header_inner(ui, header, client, open, None, None).reset_scale
 }
 pub fn header_with_files(
     ui: &mut egui::Ui,
@@ -167,22 +167,51 @@ pub fn header_with_files(
     files: &mut bool,
     project: Option<&std::path::Path>,
 ) -> bool {
-    let root = project
-        .or_else(|| {
-            client
-                .and_then(|g| g.snapshot.as_ref())
-                .map(|s| s.root.as_path())
-        })
-        .unwrap_or(header.directory);
-    header_inner(ui, header, client, open, Some((files, root)))
+    header_inner(ui, header, client, open, Some((files, project)), None).reset_scale
 }
+
+pub struct HeaderActions {
+    pub reset_scale: bool,
+    pub new_terminal: Option<crate::model::Agent>,
+}
+
+pub fn session_header(
+    ui: &mut egui::Ui,
+    header: Header<'_>,
+    client: Option<&GitClient>,
+    open: &mut bool,
+    files: &mut bool,
+    project: Option<&std::path::Path>,
+    session_id: &str,
+) -> HeaderActions {
+    header_inner(
+        ui,
+        header,
+        client,
+        open,
+        Some((files, project)),
+        Some(session_id),
+    )
+}
+
 fn header_inner(
     ui: &mut egui::Ui,
     header: Header<'_>,
     client: Option<&GitClient>,
     open: &mut bool,
-    files: Option<(&mut bool, &std::path::Path)>,
-) -> bool {
+    files: Option<(&mut bool, Option<&std::path::Path>)>,
+    session_id: Option<&str>,
+) -> HeaderActions {
+    let files = files.map(|(files, project)| {
+        let root = project
+            .or_else(|| {
+                client
+                    .and_then(|g| g.snapshot.as_ref())
+                    .map(|s| s.root.as_path())
+            })
+            .unwrap_or(header.directory);
+        (files, root)
+    });
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), chrome::CONTROL),
         egui::Sense::hover(),
@@ -190,7 +219,6 @@ fn header_inner(
     let font = header_font(ui);
     let gap = 8.0;
     let mut right = rect.right();
-    let mut reset = false;
     let child = |ui: &mut egui::Ui, name: &str, left: f32, width: f32| {
         let bounds = egui::Rect::from_min_size(
             egui::pos2(left, rect.top()),
@@ -211,7 +239,7 @@ fn header_inner(
     let scale_width = (text_width(ui, &scale) + 8.0).min(rect.width() * 0.3);
     right -= scale_width;
     let mut scale_ui = child(ui, "terminal-header-scale", right, scale_width);
-    reset |= scale_ui
+    let reset_scale = scale_ui
         .add_sized(
             [scale_width, chrome::CONTROL],
             egui::Button::new(scale).frame(false),
@@ -223,6 +251,28 @@ fn header_inner(
         ))
         .clicked();
     right -= gap;
+    let mut new_terminal = None;
+    if let Some(id) = session_id
+        && right - rect.left() >= chrome::CONTROL
+    {
+        right -= chrome::CONTROL;
+        let trigger = chrome::icon_at(
+            ui,
+            egui::Rect::from_min_size(
+                egui::pos2(right, rect.top()),
+                egui::Vec2::splat(chrome::CONTROL),
+            ),
+            egui::Id::new(("new-terminal-tab", id)),
+            chrome::ActionIcon::NewTerminal,
+            i18n::tr(
+                ui.ctx(),
+                "在此会话中新建终端",
+                "New terminal in this session",
+            ),
+        );
+        new_terminal = crate::sidebar::shell_menu(&trigger);
+        right -= gap;
+    }
     if let Some((agent, status)) = header.connection
         && rect.width() > 540.0
     {
@@ -278,7 +328,7 @@ fn header_inner(
         right -= gap;
     }
     if let Some((files, root)) = files {
-        let width = files_width;
+        let width = files_width.min((right - rect.left()).max(0.0));
         right -= width;
         let mut button_ui = child(ui, "terminal-header-files", right, width);
         if crate::project_ui::project_button(&mut button_ui, root, width, *files).clicked() {
@@ -317,7 +367,10 @@ fn header_inner(
             crate::ui_text::multiline_label(ui, &header.directory.display().to_string());
         });
     }
-    reset
+    HeaderActions {
+        reset_scale,
+        new_terminal,
+    }
 }
 impl GitView {
     pub fn select_commit(&mut self, id: &str) {

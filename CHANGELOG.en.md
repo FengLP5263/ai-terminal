@@ -4,6 +4,23 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.33.0] - 2026-12-22
+
+### Added
+
+- Use the terminal-plus icon beside the zoom level to open PowerShell, CMD or Git Bash in the session directory. Shells keep running across session switches. Closing a tab ends only its shell and child processes.
+- Right-click a running session to pair a Feishu bot in a private chat. WeChat and Feishu can send images to the agent and receive local Markdown images from its final reply. Only tasks started in that chat send replies back there.
+
+### Improvements and fixes
+
+- Drag files, Git diffs and manual terminals into any order. Tabs highlight on press and move aside as you drag. Press Esc to cancel. The main session stays pinned on the left and the tab bar hides when only that session remains.
+- The right panel keeps Files and Git accessible as it narrows. Git messages for binary diffs, empty views and loading errors appear in the center of the content area.
+
+### Limitations
+
+- Feishu requires the official lark-cli with long-connection event support and a configured custom bot. Connect one channel and session at a time. Approve requests on the computer. Pair again after restarting the app. Manual terminal processes do not resume.
+- Send one image per message, up to 8 MiB. Codex receives the image directly. Other agents get a temporary file path and need a compatible model and file access. Replies can include up to four images from allowed paths. Simulations passed for WeChat images and Feishu messaging. Live account verification is pending.
+
 ## [0.32.0] - 2026-12-21
 
 ### Added

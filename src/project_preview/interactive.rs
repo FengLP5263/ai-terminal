@@ -234,7 +234,9 @@ impl Preview {
                 locale.text("正在启动交互预览…", "Starting interactive preview…"),
                 chrome::SECONDARY,
                 Some(locale.text("取消", "Cancel")),
-            ) {
+            )
+            .clicked()
+            {
                 self.reset();
                 ui.ctx().request_repaint();
             }

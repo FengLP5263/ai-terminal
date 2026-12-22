@@ -82,19 +82,6 @@ struct DragSession {
     grab: Vec2,
 }
 
-/// Project a temporary list order without moving any live sessions before drop.
-fn drag_slot(slot: usize, source: usize, destination: usize) -> usize {
-    if slot == destination {
-        source
-    } else if source < destination && (source..destination).contains(&slot) {
-        slot + 1
-    } else if source > destination && (destination + 1..=source).contains(&slot) {
-        slot - 1
-    } else {
-        slot
-    }
-}
-
 #[derive(Clone)]
 pub struct Icons {
     companions: companions::Portraits,
@@ -774,7 +761,9 @@ pub fn show_with_groups(
                 });
                 for slot in 0..entries.len() {
                     let index = match (source, destination) {
-                        (Some(source), Some(destination)) => drag_slot(slot, source, destination),
+                        (Some(source), Some(destination)) => {
+                            chrome::drag_slot(slot, source, destination)
+                        }
                         _ => slot,
                     };
                     let entry = &entries[index];
@@ -897,7 +886,11 @@ pub fn show_with_groups(
                         if !entry.agent.is_shell()
                             && entry.activity != Activity::Exited
                             && ui
-                                .button(crate::i18n::tr(ui.ctx(), "微信对话…", "WeChat…"))
+                                .button(crate::i18n::tr(
+                                    ui.ctx(),
+                                    "微信 / 飞书对话…",
+                                    "WeChat / Feishu…",
+                                ))
                                 .clicked()
                         {
                             actions.wechat = Some(entry.id.into());
@@ -1204,7 +1197,7 @@ fn new_session_menu_inner(ui: &mut egui::Ui, id: egui::Id, rail: bool) -> Option
     shell_menu(&trigger)
 }
 
-/// The same shell choices for the sidebar and the empty workspace.
+/// Shared by the session header, sidebar and empty workspace.
 pub fn shell_menu(trigger: &egui::Response) -> Option<Agent> {
     let mut selected = None;
     egui::Popup::menu(trigger)

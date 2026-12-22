@@ -1,5 +1,7 @@
 //! Personal WeChat, self-bind only. See Tencent/openclaw-weixin docs/protocol.md.
-use super::{Error, Guard, Result, Stage, Target, Worker, https};
+use super::{Error, Guard, Result, Stage, Target, Worker, https, media::Reply};
+#[path = "wxmedia.rs"]
+mod wxmedia;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -131,7 +133,7 @@ impl Account {
             Some(&self.token),
         )?)
     }
-    fn reply_body(&self, context: &str, text: String) -> Value {
+    fn reply_body(&self, context: &str, item: Value) -> Value {
         json!({"msg":{
             "from_user_id":"",
             "to_user_id":self.owner,
@@ -139,12 +141,12 @@ impl Account {
             "message_type":2,
             "message_state":2,
             "context_token":context,
-            "item_list":[{"type":1,"text_item":{"text":text}}]
+            "item_list":[item]
         }})
     }
 }
 
-fn chunks(text: &str) -> Vec<String> {
+pub(super) fn chunks(text: &str) -> Vec<String> {
     const LIMIT: usize = 3500;
     const TRUNCATED: &str = "\n…（请在电脑上查看全文）";
     let mut chunks = Vec::new();
@@ -166,11 +168,45 @@ fn chunks(text: &str) -> Vec<String> {
     chunks
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[derive(Debug, PartialEq)]
+struct Incoming<'a> {
+    text: &'a str,
+    image: Option<&'a Value>,
+    context: &'a str,
+}
+
+fn content(msg: &Value) -> Option<Incoming<'_>> {
+    let items = msg["item_list"].as_array()?;
+    if !(1..=2).contains(&items.len()) {
+        return None;
+    }
+    let mut text = None;
+    let mut image = None;
+    for item in items {
+        match item["type"].as_u64()? {
+            1 if text.is_none() => text = Some(item["text_item"]["text"].as_str()?.trim()),
+            2 if image.is_none() && item["image_item"]["media"].is_object() => {
+                image = Some(&item["image_item"])
+            }
+            _ => return None,
+        }
+    }
+    let text = text.unwrap_or_default();
+    if (text.is_empty() && image.is_none()) || text.len() > 16384 {
+        return None;
+    }
+    Some(Incoming {
+        text,
+        image,
+        context: field(msg, "context_token").ok()?,
+    })
 }
 
 struct Inbox {
@@ -179,13 +215,8 @@ struct Inbox {
 }
 
 impl Inbox {
-    fn take<'a>(
-        &mut self,
-        account: &Account,
-        msg: &'a Value,
-        now: u64,
-    ) -> Option<(&'a str, &'a str)> {
-        // Incoming text must be a direct, recent message from the QR owner.
+    fn take<'a>(&mut self, account: &Account, msg: &'a Value, now: u64) -> Option<Incoming<'a>> {
+        // Incoming content must be a direct, recent message from the QR owner.
         if msg["message_type"] != 1
             || msg["from_user_id"] != account.owner
             || !(msg["group_id"].is_null() || msg["group_id"] == "")
@@ -210,24 +241,14 @@ impl Inbox {
         if self.seen.iter().any(|(key, _)| key == &id) {
             return None;
         }
-        let [item] = msg["item_list"].as_array()?.as_slice() else {
-            return None;
-        };
-        if item["type"] != 1 {
-            return None;
-        }
-        let text = item["text_item"]["text"].as_str()?.trim();
-        let context = field(msg, "context_token").ok()?;
-        if text.is_empty() || text.len() > 16384 {
-            return None;
-        }
+        let incoming = content(msg)?;
         if self.seen.len() >= 256
             && let Some((_, age)) = self.seen.pop_front()
         {
             self.since = self.since.max(age + 1);
         }
         self.seen.push_back((id, time));
-        Some((text, context))
+        Some(incoming)
     }
 
     fn dispatch(
@@ -235,35 +256,65 @@ impl Inbox {
         account: &Account,
         message: &Value,
         now: u64,
-        ask: impl FnOnce(&str) -> Result<String>,
+        ask: impl FnOnce(&str, Option<&Value>) -> Result<Reply>,
         mut send: impl FnMut(Value) -> Result<()>,
+        upload: impl FnMut(&[u8]) -> Result<Value>,
     ) -> Result<bool> {
-        let Some((text, context)) = self.take(account, message, now) else {
+        let Some(request) = self.take(account, message, now) else {
             return Ok(false);
         };
-        let reply = match ask(text) {
-            Ok(answer) => answer,
-            Err(Error::Busy) => "会话正忙或等待确认，请稍后再发。".into(),
-            Err(Error::Draft) => "未提交。请检查电脑上的对话输入框是否已就绪且为空。".into(),
-            Err(Error::Selection) => "未提交。终端里有选中的文字，请取消选择后重发。".into(),
-            Err(Error::PasteUnavailable) => {
-                "未提交。当前终端未开启安全粘贴，请确认已进入 Agent 对话界面。".into()
-            }
-            Err(Error::Scrolled) => "未提交。终端正在查看历史记录，请滚动到底部后重发。".into(),
-            Err(Error::PasteMismatch) => {
-                "未提交。粘贴后未能核对完整消息，请先在电脑上检查草稿，避免重复发送。".into()
-            }
-            Err(Error::InvalidInput) => {
-                "未提交。请发送简短的纯文字消息，勿发送命令或控制字符。".into()
-            }
-            Err(Error::Unconfirmed) => "未能确认本轮回复，请在电脑上查看。".into(),
-            Err(e) => return Err(e),
-        };
-        for chunk in chunks(&reply) {
-            send(account.reply_body(context, chunk))?;
-        }
+        let result = ask(request.text, request.image);
+        deliver(
+            result,
+            |item| send(account.reply_body(request.context, item)),
+            upload,
+        )?;
         Ok(true)
     }
+}
+
+fn deliver(
+    result: Result<Reply>,
+    mut send: impl FnMut(Value) -> Result<()>,
+    mut upload: impl FnMut(&[u8]) -> Result<Value>,
+) -> Result<()> {
+    let reply = answer(result)?;
+    for chunk in chunks(&reply.text) {
+        send(json!({"type":1,"text_item":{"text":chunk}}))?;
+    }
+    for image in reply.images {
+        let item = match upload(&image) {
+            Ok(item) => item,
+            Err(Error::Stopped) => return Err(Error::Stopped),
+            Err(_) => json!({"type":1,"text_item":{"text":"图片上传失败，请在电脑上查看。"}}),
+        };
+        send(item)?;
+    }
+    Ok(())
+}
+
+pub(super) fn answer(result: Result<Reply>) -> Result<Reply> {
+    let message: String = match result {
+        Ok(reply) => return Ok(reply),
+        Err(Error::Media) => {
+            "图片读取失败或超过限制，未提交。请发送 8 MiB 以内的 PNG、JPEG、WebP 或 GIF 图片。"
+                .into()
+        }
+        Err(Error::Busy) => "会话正忙或等待确认，请稍后再发。".into(),
+        Err(Error::Draft) => "未提交。请检查电脑上的对话输入框是否已就绪且为空。".into(),
+        Err(Error::Selection) => "未提交。终端里有选中的文字，请取消选择后重发。".into(),
+        Err(Error::PasteUnavailable) => {
+            "未提交。当前终端未开启安全粘贴，请确认已进入 Agent 对话界面。".into()
+        }
+        Err(Error::Scrolled) => "未提交。终端正在查看历史记录，请滚动到底部后重发。".into(),
+        Err(Error::PasteMismatch) => {
+            "未提交。粘贴后未能核对完整消息，请先在电脑上检查草稿，避免重复发送。".into()
+        }
+        Err(Error::InvalidInput) => "未提交。请发送简短的纯文字消息，勿发送命令或控制字符。".into(),
+        Err(Error::Unconfirmed) => "未能确认本轮回复，请在电脑上查看。".into(),
+        Err(e) => return Err(e),
+    };
+    Ok(message.into())
 }
 
 pub(super) fn run(worker: &Worker, target: &Target) -> Result<()> {
@@ -321,14 +372,19 @@ pub(super) fn run(worker: &Worker, target: &Target) -> Result<()> {
                     &account,
                     message,
                     now_ms(),
-                    |text| {
+                    |text, image| {
                         worker.update(Stage::Working)?;
-                        target.ask(worker, text)
+                        let bytes = image
+                            .map(|v| wxmedia::download(guard, v))
+                            .transpose()
+                            .map_err(|_| Error::Media)?;
+                        target.ask(worker, text, bytes.as_deref())
                     },
                     |body| {
                         account.post(guard, "/ilink/bot/sendmessage", body)?;
                         Ok(())
                     },
+                    |bytes| wxmedia::upload(guard, &account, bytes),
                 )?;
                 if sent {
                     worker.update(Stage::Online)?;
@@ -365,10 +421,20 @@ pub(super) fn exercise_reply(expected: &str, ask: impl FnOnce(&str) -> Result<St
     let mut sent = Vec::new();
     assert!(
         inbox
-            .dispatch(&account, &inbound, 102, ask, |body| {
-                sent.push(body);
-                Ok(())
-            })
+            .dispatch(
+                &account,
+                &inbound,
+                102,
+                |text, image| {
+                    assert!(image.is_none());
+                    ask(text).map(Reply::from)
+                },
+                |body| {
+                    sent.push(body);
+                    Ok(())
+                },
+                |_| unreachable!()
+            )
             .unwrap()
     );
     let mut actual = String::new();
@@ -385,6 +451,7 @@ pub(super) fn exercise_reply(expected: &str, ask: impl FnOnce(&str) -> Result<St
                 &account,
                 &inbound,
                 103,
+                |_, _| unreachable!(),
                 |_| unreachable!(),
                 |_| unreachable!()
             )
@@ -427,7 +494,14 @@ mod tests {
             assert!(inbox.take(&account, &invalid, 102).is_none());
         }
         assert!(inbox.take(&account, &v, 300102).is_none());
-        assert_eq!(inbox.take(&account, &v, 102), Some(("你好", "reply-here")));
+        assert_eq!(
+            inbox.take(&account, &v, 102),
+            Some(Incoming {
+                text: "你好",
+                context: "reply-here",
+                image: None
+            })
+        );
         assert!(inbox.take(&account, &v, 103).is_none());
     }
     #[test]
@@ -473,5 +547,85 @@ mod tests {
     fn fetch_anonymous_qr() {
         let (_, payload) = qr(&Guard::default()).unwrap();
         assert!(qrcode::QrCode::new(payload.as_bytes()).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    #[test]
+    fn photo_and_caption_are_dispatched_once_to_the_same_peer() {
+        let mut inbox = Inbox {
+            since: 100,
+            seen: VecDeque::new(),
+        };
+        let account = Account {
+            host: HOST.into(),
+            bot: "bot".into(),
+            owner: "owner".into(),
+            token: String::new(),
+        };
+        let mut msg = json!({"message_type":1,"from_user_id":"owner","to_user_id":"bot","create_time_ms":101,"message_id":1,"context_token":"ctx","item_list":[
+            {"type":2,"image_item":{"media":{"encrypt_query_param":"img"}}},
+            {"type":1,"text_item":{"text":"看看"}}]});
+        let mut sent = Vec::new();
+        for key in ["from_user_id", "group_id", "to_user_id"] {
+            let mut other = msg.clone();
+            other[key] = json!("another");
+            assert!(inbox.take(&account, &other, 102).is_none());
+        }
+        assert!(
+            inbox
+                .dispatch(
+                    &account,
+                    &msg,
+                    102,
+                    |text, image| {
+                        assert_eq!(text, "看看");
+                        assert_eq!(image.unwrap()["media"]["encrypt_query_param"], "img");
+                        Ok(Reply {
+                            text: "答复".into(),
+                            images: vec![vec![1, 2, 3]],
+                        })
+                    },
+                    |body| {
+                        sent.push(body);
+                        Ok(())
+                    },
+                    |bytes| {
+                        assert_eq!(bytes, &[1, 2, 3]);
+                        Ok(json!({"type":2}))
+                    }
+                )
+                .unwrap()
+        );
+        assert_eq!(sent.len(), 2);
+        for (n, body) in sent.iter().enumerate() {
+            assert_eq!(body["msg"]["context_token"], "ctx");
+            assert_eq!(body["msg"]["to_user_id"], "owner");
+            assert_eq!(body["msg"]["item_list"][0]["type"], n + 1);
+        }
+        assert!(inbox.take(&account, &msg, 103).is_none());
+        msg["message_id"] = json!(2);
+        msg["item_list"].as_array_mut().unwrap().pop();
+        assert!(inbox.take(&account, &msg, 104).unwrap().text.is_empty());
+    }
+    #[test]
+    fn upload_error_does_not_repeat_a_task_or_leak_a_path() {
+        let mut sent = Vec::new();
+        deliver(
+            Ok(Reply {
+                text: String::new(),
+                images: vec![vec![1]],
+            }),
+            |body| {
+                sent.push(body);
+                Ok(())
+            },
+            |_| Err(Error::Media),
+        )
+        .unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["type"], 1);
     }
 }

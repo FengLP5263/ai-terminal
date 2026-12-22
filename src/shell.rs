@@ -131,34 +131,7 @@ pub fn build(
             std::fs::copy(helper, &target).map_err(|e| e.to_string())?;
         }
     }
-    let mut paths = vec![bin];
-    if spec.agent == Agent::Bash
-        && let Some(root) = crate::discovery::git_bash_root(&binary)
-    {
-        paths.push(root.join("usr/bin"));
-        paths.push(root.join("bin"));
-        // Match the installed Git architecture, rather than the developer's drive/user.
-        for (directory, msystem) in [
-            ("clangarm64", "CLANGARM64"),
-            ("mingw64", "MINGW64"),
-            ("mingw32", "MINGW32"),
-        ] {
-            if root.join(directory).is_dir() {
-                environment.insert("MSYSTEM".into(), msystem.into());
-                break;
-            }
-        }
-    }
-    paths.extend(std::env::split_paths(
-        &search.child_path().map_err(|e| e.to_string())?,
-    ));
-    environment.insert(
-        "PATH".into(),
-        std::env::join_paths(paths)
-            .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .into_owned(),
-    );
+    configure_path(&search, spec.agent, &binary, vec![bin], &mut environment)?;
     let arguments = match spec.agent {
         Agent::Shell => {
             let code = format!(
@@ -200,6 +173,44 @@ pub fn build(
         environment,
         generation,
     })
+}
+
+/// Reuse Git for Windows discovery for both managed sessions and manual terminal tabs.
+pub fn configure_path(
+    search: &CliSearch,
+    shell: Agent,
+    binary: &Path,
+    mut paths: Vec<PathBuf>,
+    environment: &mut HashMap<String, String>,
+) -> Result<(), String> {
+    if shell == Agent::Bash
+        && let Some(root) = crate::discovery::git_bash_root(binary)
+    {
+        paths.push(root.join("usr/bin"));
+        paths.push(root.join("bin"));
+        // Match the installed Git architecture, rather than the developer's drive/user.
+        for (directory, msystem) in [
+            ("clangarm64", "CLANGARM64"),
+            ("mingw64", "MINGW64"),
+            ("mingw32", "MINGW32"),
+        ] {
+            if root.join(directory).is_dir() {
+                environment.insert("MSYSTEM".into(), msystem.into());
+                break;
+            }
+        }
+    }
+    paths.extend(std::env::split_paths(
+        &search.child_path().map_err(|e| e.to_string())?,
+    ));
+    environment.insert(
+        "PATH".into(),
+        std::env::join_paths(paths)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned(),
+    );
+    Ok(())
 }
 
 /// Reproduce Git Bash's login configuration before adding the session integration.

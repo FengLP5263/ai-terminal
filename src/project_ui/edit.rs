@@ -593,12 +593,12 @@ impl Editor {
             outline::navigation(ui, picker, location, None, None, false, switch);
             show_error(ui);
             if matches!(&self.state, State::Loading(_)) {
-                chrome::document_details(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.weak(locale.text("正在读取源码…", "Reading source…"));
-                    })
-                });
+                chrome::document_placeholder(
+                    ui,
+                    locale.text("正在读取源码…", "Reading source…"),
+                    chrome::SECONDARY,
+                    None,
+                );
             }
             return;
         };

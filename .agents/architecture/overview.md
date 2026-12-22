@@ -112,6 +112,6 @@ src/bin/ai-terminal-cli.rs 是独立控制台入口，不初始化 GUI／字体�
 
 0.14.0-preview.2：src/control/actions.rs 与 cli/native.rs 定义原生控制命令，src/app/control/native.rs 在 App::logic 执行设置、窗口／浮窗、面板、文件／Git 只读查看、媒体及显式终端 I/O。设置完整校验并原子保存后应用，不重启 PTY。文件／Git 复用有界后台读取，返回 loading、error 与分页；媒体复用当前文档拥有的原生引擎。终端读取仅当前 viewport；输入最多 64 KiB，只有显式请求才传递，不作为状态推断来源。回执保存 SHA-256 请求指纹与无正文确认，读取响应不缓存。截图只捕获本实例主窗口，PNG 编码在后台执行，不覆盖已有文件；输出是显式请求的制品而非自动日志。能力由 instance capabilities 发现；旧管理器通过 Info 预检明确拒绝新命令。
 
-## 可选的个人微信对话
+## 可选的微信和飞书对话
 
-用户主动配对后，src/app/wechat.rs 为一个运行中的 Agent 建立文本通道。后台线程负责 iLink 和 Codex App Server。其他 Agent 经有界队列交给主窗口 logic，复用受管终端和已接受的生命周期事件。状态队列只传元数据。src/bridge/reply.rs 在微信提交时登记一次性回复请求，匹配后单独接收结束通知中的答复。Kimi 使用原生完成通知与有界终端文本。普通 Shell 不接收微信输入。
+用户主动配对后，src/app/wechat.rs 为一个运行中的 Agent 建立文字与图片通道。后台线程负责 iLink、飞书官方 CLI 和 Codex App Server。其他 Agent 经有界队列交给主窗口 logic，复用受管终端和已接受的生命周期事件。状态队列只传元数据。src/bridge/reply.rs 在远程提交时登记一次性回复请求，匹配后单独接收结束通知中的答复。Kimi 使用原生完成通知与有界终端文本。普通 Shell 不接收远程对话输入。

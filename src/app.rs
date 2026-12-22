@@ -29,6 +29,8 @@ mod control;
 mod diagnostics;
 #[path = "app/session_titles.rs"]
 mod session_titles;
+#[path = "app/terminal_tabs.rs"]
+mod terminal_tabs;
 #[path = "app/update_ui.rs"]
 mod update_ui;
 #[path = "app/wechat.rs"]
@@ -101,6 +103,8 @@ struct Session {
     project_panel: model::ProjectPanel,
     avatar: model::SessionAvatar,
     document_tabs: Option<ai_terminal::project_ui::DocumentTabs>,
+    terminals: Vec<terminal_tabs::ManualTerminal>,
+    terminal_error: Option<String>,
     pasted_images: ai_terminal::pasted_images::Previews,
     status: Status,
     backend: Option<TerminalBackend>,
@@ -130,6 +134,8 @@ impl Session {
             project_panel: Default::default(),
             avatar: Default::default(),
             document_tabs: None,
+            terminals: Vec::new(),
+            terminal_error: None,
             pasted_images: Default::default(),
             status: Status::default(),
             backend: None,
@@ -479,7 +485,7 @@ impl Session {
         (resources.job.is_some() || resources.backend.is_some()).then_some(resources)
     }
     fn shutdown(&mut self) {
-        drop(self.take_resources());
+        drop(self.take_all_resources());
     }
 }
 
@@ -533,6 +539,7 @@ pub struct App {
     rename: Option<String>,
     rename_text: String,
     close_session: Option<String>,
+    close_terminal: Option<u64>,
     confirm_exit: bool,
     confirm_file_exit: bool,
     allow_exit: bool,
@@ -716,6 +723,7 @@ impl App {
             rename: None,
             rename_text: String::new(),
             close_session: None,
+            close_terminal: None,
             confirm_exit: false,
             confirm_file_exit: false,
             allow_exit: false,
@@ -954,9 +962,16 @@ impl App {
     }
     fn sync_visibility(&self) {
         let visible = self.terminal_surface_visible();
+        let manual = self.project_view.active_terminal();
         for s in &self.sessions {
+            let selected = visible && self.active.as_ref() == Some(&s.spec.id);
             if let Some(b) = &s.backend {
-                b.set_visible(visible && self.active.as_deref() == Some(&s.spec.id));
+                b.set_visible(selected && manual.is_none());
+            }
+            for terminal in &s.terminals {
+                terminal
+                    .backend
+                    .set_visible(selected && manual == Some(terminal.id));
             }
         }
     }
@@ -1003,11 +1018,13 @@ impl App {
             let session = &mut self.sessions[index];
             session.project_panel.apply(&mut self.preferences);
             let directory = &session.spec.directory;
-            let bookmark = session
-                .document_tabs
-                .take()
-                .filter(|preview| directory.starts_with(&preview.root));
-            let root = bookmark.as_ref().map_or(directory, |preview| &preview.root);
+            let bookmark = session.document_tabs.take();
+            let root = bookmark
+                .as_ref()
+                .filter(|preview| {
+                    !preview.root.as_os_str().is_empty() && directory.starts_with(&preview.root)
+                })
+                .map_or(directory, |preview| &preview.root);
             self.project_files.set_root(Some(root));
             if let Some(git) = &mut self.git
                 && git.set_directory(Some(directory))
@@ -1105,7 +1122,7 @@ impl App {
                             let resources: Vec<_> = self
                                 .sessions
                                 .iter_mut()
-                                .filter_map(Session::take_resources)
+                                .flat_map(Session::take_all_resources)
                                 .collect();
                             let wake_context = ctx.clone();
                             let wake = Arc::new(move || {
@@ -1247,8 +1264,10 @@ impl App {
             })
             .or_else(|| active_directory.map(std::path::Path::to_owned));
         let root_changed = self.project_files.set_root(project_root.as_deref());
-        if root_changed || session_changed {
+        if session_changed {
             self.project_view.release_document(ctx);
+        } else if root_changed {
+            self.project_view.release_project(ctx);
         }
         self.project_files.poll();
         self.project_view
@@ -1377,7 +1396,8 @@ impl App {
     }
     fn receive_events(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
-        let question_viewed = focused && self.terminal_surface_visible();
+        let main_viewed = focused && self.project_view.active_terminal().is_none();
+        let question_viewed = main_viewed && self.terminal_surface_visible();
         let mut git_prompt = false;
         if let Some(bridge) = &self.bridge {
             for event in bridge.receiver.try_iter().take(256) {
@@ -1394,7 +1414,7 @@ impl App {
                 {
                     continue;
                 }
-                let viewing = focused && self.active.as_deref() == Some(&session.spec.id);
+                let viewing = main_viewed && self.active.as_deref() == Some(&session.spec.id);
                 if session.event(&event, viewing) {
                     self.wechat.observe(session, Some(&event));
                     self.dirty |= session.adopt_hook_title(&event);
@@ -1413,17 +1433,22 @@ impl App {
                 }
             }
         }
+        let mut exited_terminals = Vec::new();
         for (terminal_id, event) in self.pty_receiver.try_iter().take(256) {
             let Some(session) = self
                 .sessions
                 .iter_mut()
                 .find(|s| s.terminal_id == terminal_id)
             else {
+                // No shell title or Agent state from a manual tab belongs to its parent.
+                if matches!(event, PtyEvent::Exit) {
+                    exited_terminals.push(terminal_id);
+                }
                 continue;
             };
             match event {
                 PtyEvent::Title(title) if title.starts_with(egui_term::CODEX_PROGRAM_EVENT) => {
-                    let viewing = focused && self.active.as_deref() == Some(&session.spec.id);
+                    let viewing = main_viewed && self.active.as_deref() == Some(&session.spec.id);
                     if let Some(backend) = &session.backend {
                         let (states, terminal_title) = backend.take_program_update(&title);
                         for state in states {
@@ -1485,7 +1510,7 @@ impl App {
                     session.agent_ended();
                     session.status.activity = if session.error.is_some() {
                         session.status.unread =
-                            !(focused && self.active.as_deref() == Some(&session.spec.id));
+                            !(main_viewed && self.active.as_deref() == Some(&session.spec.id));
                         Activity::Failed
                     } else {
                         Activity::Exited
@@ -1496,6 +1521,9 @@ impl App {
                 PtyEvent::Bell => {} // Agent lifecycle events own status; terminal bells are not completion.
                 _ => {}
             }
+        }
+        for id in exited_terminals {
+            self.remove_manual(id, ctx);
         }
         for (target, title) in self.session_titles.titles() {
             if let Some(session) = self
@@ -1509,7 +1537,7 @@ impl App {
         if git_prompt && let Some(git) = &mut self.git {
             git.refresh_if_needed();
         }
-        if focused
+        if main_viewed
             && let Some(session) = self
                 .sessions
                 .iter_mut()
@@ -1736,6 +1764,7 @@ impl App {
             0.0
         };
         let document = self.project_view.document_active();
+        let manual = self.project_view.active_terminal();
         let tabs = self.project_view.has_documents();
         let surface = if document {
             ai_terminal::chrome::DOCUMENT_BG
@@ -1786,6 +1815,7 @@ impl App {
                 let editor_focus = self.rename.is_none()
                     && self.group_edit.is_none()
                     && self.close_session.is_none()
+                    && self.close_terminal.is_none()
                     && self.delete_avatar.is_none()
                     && !self.confirm_exit
                     && !self.confirm_file_exit
@@ -1798,15 +1828,15 @@ impl App {
                 let session = &self.sessions[index];
                 let was_git_open = self.preferences.git_panel_open;
                 let was_files_open = self.preferences.project_files_open;
-                let mut header = |ui: &mut egui::Ui| ai_terminal::git_ui::header_with_files(ui, ai_terminal::git_ui::Header {
+                let mut header = |ui: &mut egui::Ui| ai_terminal::git_ui::session_header(ui, ai_terminal::git_ui::Header {
                     name: &session.spec.name,
                     directory: &session.spec.directory,
                     scale: self.preferences.ui_scale,
                     connection: (session.backend.is_some() && !session.display_agent().is_shell()).then_some((session.display_agent(), &session.status)),
-                }, self.git.as_ref(), &mut self.preferences.git_panel_open, &mut self.preferences.project_files_open, self.project_files.root.as_deref());
-                let live = self.sessions.iter().filter(|s| s.backend.is_some()).count();
+                }, self.git.as_ref(), &mut self.preferences.git_panel_open, &mut self.preferences.project_files_open, self.project_files.root.as_deref(), &session.spec.id);
+                let live = self.sessions.iter().filter(|s| s.has_live_terminals()).count();
                 let busy = self.sessions.iter().filter(|s| s.backend.is_some() && matches!(s.status.activity, Activity::Working | Activity::Waiting)).count();
-                let reset = egui::Frame::new().inner_margin(header_margin).show(ui, |ui| {
+                let header_actions = egui::Frame::new().inner_margin(header_margin).show(ui, |ui| {
                     let update = self.updater.as_mut().filter(|updater| updater.offer.is_some());
                     let linked = self.wechat.online();
                     if linked || update.is_some() {
@@ -1815,7 +1845,7 @@ impl App {
                             let action_width = if linked { 64.0 + gap } else { 0.0 }
                                 + if update.is_some() { chrome::CONTROL + gap } else { 0.0 };
                             let header_width = (ui.available_width() - action_width).max(0.0);
-                            let reset = ui.allocate_ui_with_layout(
+                            let actions = ui.allocate_ui_with_layout(
                                 egui::vec2(header_width, ai_terminal::chrome::CONTROL),
                                 egui::Layout::top_down(egui::Align::Min),
                                 header,
@@ -1826,7 +1856,7 @@ impl App {
                             if let Some(updater) = update {
                                 update_ui::button(ui, updater, live, busy);
                             }
-                            reset
+                            actions
                         }).inner
                     } else {
                         header(ui)
@@ -1840,9 +1870,16 @@ impl App {
                     ctx.request_repaint();
                 }
                 ui.add_space(if tabs { 2.0 } else { 8.0 });
-                if reset {
+                if header_actions.reset_scale {
                     self.set_ui_scale(1.0, &ctx);
                     self.terminal_focus_pending = true;
+                }
+                if let Some(error) = &self.sessions[index].terminal_error
+                    && ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(YELLOW, error);
+                        ui.small_button(tr(&ctx, "关闭", "Dismiss")).clicked()
+                    }).inner {
+                    self.sessions[index].terminal_error = None;
                 }
                 let session = &self.sessions[index];
                 let occupied = self.project_view.workspace(
@@ -1855,10 +1892,16 @@ impl App {
                         icons: &self.icons,
                     }),
                 );
-                if document != self.project_view.document_active() {
+                if let Some(shell) = header_actions.new_terminal {
+                    self.terminal_action(index, ai_terminal::project_ui::TerminalAction::New(shell), &ctx);
+                } else if let Some(action) = self.project_view.take_terminal_action() {
+                    self.terminal_action(index, action, &ctx);
+                }
+                let selected_terminal = self.project_view.active_terminal();
+                if tabs != self.project_view.has_documents() || document != self.project_view.document_active() || manual != selected_terminal {
                     self.sync_visibility();
                     self.terminal_focus_pending = !self.project_view.document_active();
-                    ctx.request_discard("Switched between the document and terminal surfaces");
+                    ctx.request_discard("Switched workspace tabs");
                 }
                 if occupied {
                     return;
@@ -1868,6 +1911,10 @@ impl App {
                 let mut rect = ui.available_rect_before_wrap();
                 rect.min.x += f32::from(header_margin.left);
                 let ui = &mut ui.new_child(egui::UiBuilder::new().id_salt("terminal-body").max_rect(rect));
+                if let Some(id) = selected_terminal {
+                    self.manual_view(ui, index, id, focus && self.close_terminal.is_none(), divider);
+                    return;
+                }
                 let session = &mut self.sessions[index];
                 if let Some(error) = &session.error {
                     ui.colored_label(YELLOW, error);
@@ -2128,6 +2175,7 @@ impl App {
                 }
             }
         }
+        self.confirm_manual_close(ctx);
         if let Some(id) = self.close_session.clone() {
             let choice = ai_terminal::dialogs::confirm(
                 ctx,
@@ -2135,8 +2183,8 @@ impl App {
                 tr(ctx, "关闭会话？", "Close session?"),
                 tr(
                     ctx,
-                    "该会话的运行进程将结束，对话历史仍由 Agent 保留。",
-                    "This session will stop. Conversation history remains with the agent.",
+                    "主会话及其所有终端标签中的进程将结束，对话历史仍由 Agent 保留。",
+                    "The main session and all its terminal tabs will stop. The agent keeps the conversation history.",
                 ),
                 tr(ctx, "关闭会话", "Close session"),
             );
@@ -2169,8 +2217,8 @@ impl App {
                 tr(ctx, "退出 ai-terminal？", "Quit ai-terminal?"),
                 tr(
                     ctx,
-                    "终端会话将关闭，下次可以恢复对话历史。",
-                    "Terminal sessions will close. You can resume conversations next time.",
+                    "所有会话和终端标签中的进程将结束。下次可以恢复对话历史。",
+                    "All sessions and their terminal tabs will stop. You can resume conversations next time.",
                 ),
                 tr(ctx, "退出", "Quit"),
             );
@@ -2460,7 +2508,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if self.confirm_file_exit || self.project_view.has_unsaved_edits() {
                 self.begin_shutdown(&ctx);
-            } else if self.sessions.iter().any(|s| s.backend.is_some()) {
+            } else if self.sessions.iter().any(Session::has_live_terminals) {
                 self.confirm_exit = true;
                 self.sync_visibility();
             } else {
@@ -2485,6 +2533,7 @@ impl eframe::App for App {
             && self.rename.is_none()
             && self.group_edit.is_none()
             && self.close_session.is_none()
+            && self.close_terminal.is_none()
             && ctx.input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::K)
             })
@@ -2495,6 +2544,7 @@ impl eframe::App for App {
             && !self.wechat.open
             && !self.diagnostics.open
             && !self.confirm_file_exit
+            && self.close_terminal.is_none()
             && ctx.input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
             })
@@ -3590,6 +3640,9 @@ Send-State 'state=clear'; Wait-Step 5
             )
         };
         frame(&mut app, vec![]);
+        let solo = app.terminal_rect.unwrap();
+        let session_tab = egui::Id::new("project-session-tab");
+        assert!(ctx.read_response(session_tab).is_none());
         let pid = app.sessions[0].backend.as_ref().unwrap().pty_id();
         let id = app.active.clone();
         app.project_files.set_root(Some(directory.path()));
@@ -3693,7 +3746,8 @@ Send-State 'state=clear'; Wait-Step 5
         assert!(!app.project_view.has_documents());
         assert!(app.project_files.file.is_none());
         frame(&mut app, vec![]);
-        assert!(app.terminal_rect.is_some());
+        assert!(ctx.read_response(session_tab).is_none());
+        assert_eq!(app.terminal_rect.unwrap(), solo);
         frame(
             &mut app,
             vec![

@@ -221,7 +221,7 @@ impl App {
                     return Err(ApiError::new("busy", "Session cleanup queue is full"));
                 }
                 let i = self.control_index(id, caller)?;
-                if self.sessions[i].backend.is_some() && !force {
+                if self.sessions[i].has_live_terminals() && !force {
                     return Err(ApiError::new(
                         "session_running",
                         "Closing this session stops its owned process tree; repeat with --force if intended",
@@ -240,10 +240,11 @@ impl App {
                 self.control_save(&next)?;
                 let was_active = self.active.as_deref() == Some(&id);
                 let mut cleanup_error = None;
-                if let Some(resources) = self.sessions[i].take_resources() {
+                let resources = self.sessions[i].take_all_resources();
+                if !resources.is_empty() {
                     let context = ctx.clone();
                     match crate::shutdown::ShutdownTask::start(
-                        vec![resources],
+                        resources,
                         Arc::new(move || context.request_repaint_of(egui::ViewportId::ROOT)),
                     ) {
                         Ok(task) => self.control_closers.push(task),

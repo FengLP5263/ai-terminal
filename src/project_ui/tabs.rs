@@ -22,6 +22,8 @@ pub struct SessionTab<'a> {
 const TAB_HEIGHT: f32 = 36.0;
 const TAB_WIDTH: f32 = 136.0;
 const CLOSE_WIDTH: f32 = 26.0;
+const TAB_ACTIVE: egui::Color32 = egui::Color32::from_rgb(37, 44, 51);
+const TAB_PRESSED: egui::Color32 = egui::Color32::from_rgb(45, 73, 99);
 
 fn tab_icon(rect: egui::Rect) -> egui::Rect {
     egui::Rect::from_center_size(
@@ -34,14 +36,36 @@ fn tab_icon(rect: egui::Rect) -> egui::Rect {
 enum Target {
     File(PathBuf),
     Diff(PatchSource, String),
+    Terminal {
+        id: u64,
+        shell: Agent,
+        number: usize,
+        directory: PathBuf,
+    },
 }
 
 impl Target {
-    fn path(&self) -> &Path {
+    fn terminal_id(&self) -> Option<u64> {
         match self {
-            Self::File(path) => path,
-            Self::Diff(_, path) => Path::new(path),
+            Self::Terminal { id, .. } => Some(*id),
+            _ => None,
         }
+    }
+
+    fn label(&self) -> std::borrow::Cow<'_, str> {
+        let path = match self {
+            Self::File(path) => path.as_path(),
+            Self::Diff(_, path) => Path::new(path),
+            Self::Terminal {
+                shell, number: 1, ..
+            } => return shell.label().into(),
+            Self::Terminal { shell, number, .. } => {
+                return format!("{} {number}", shell.label()).into();
+            }
+        };
+        path.file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
     }
 }
 
@@ -61,6 +85,17 @@ pub struct DocumentTabs {
     tabs: Tabs,
 }
 
+pub enum TerminalAction {
+    New(Agent),
+    Close(u64),
+}
+
+impl DocumentTabs {
+    pub fn remove_terminal(&mut self, id: u64) {
+        self.tabs.remove_terminal(id);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Tabs {
     entries: Vec<Tab>,
@@ -68,6 +103,8 @@ pub(super) struct Tabs {
     active: Option<usize>,
     reveal: bool,
     viewport_width: Option<f32>,
+    terminal_action: Option<TerminalAction>,
+    drag: Option<TabDrag>,
 }
 
 pub(super) struct Readers<'a> {
@@ -97,11 +134,80 @@ impl Readers<'_> {
 pub(super) enum TabAction {
     Select(Option<usize>),
     Close(usize),
+    Move(usize, usize),
 }
 
 impl Tabs {
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    // A prompt in the main session can change the project root. Only documents
+    // depend on that root. Never detach a running tab from its owning session.
+    pub fn keep_terminals(&mut self) {
+        let selected = self.active_terminal();
+        self.entries.retain(|t| t.target.terminal_id().is_some());
+        self.active = selected.and_then(|id| self.terminal_index(id));
+        self.reveal = true;
+        self.drag = None;
+    }
+
+    fn terminal_index(&self, id: u64) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|t| t.target.terminal_id() == Some(id))
+    }
+
+    pub fn active_terminal(&self) -> Option<u64> {
+        self.entries[self.active?].target.terminal_id()
+    }
+
+    pub fn terminal_label(&self, id: u64) -> Option<std::borrow::Cow<'_, str>> {
+        Some(self.entries[self.terminal_index(id)?].target.label())
+    }
+
+    pub fn take_terminal_action(&mut self) -> Option<TerminalAction> {
+        self.terminal_action.take()
+    }
+
+    pub fn open_terminal(
+        &mut self,
+        ctx: &egui::Context,
+        readers: &mut Readers<'_>,
+        id: u64,
+        shell: Agent,
+        directory: PathBuf,
+    ) {
+        self.track(readers.client, readers.git.as_deref());
+        let occupied = |n: &usize| {
+            self.entries.iter().any(|tab| {
+                matches!(tab.target, Target::Terminal { shell: agent, number, .. } if agent == shell && number == *n)
+            })
+        };
+        let number = (1..).find(|n| !occupied(n)).unwrap();
+        let index = self.index(Target::Terminal {
+            id,
+            shell,
+            number,
+            directory,
+        });
+        self.select(ctx, readers, Some(index));
+    }
+
+    pub fn remove_terminal(&mut self, id: u64) {
+        if let Some(index) = self.terminal_index(id) {
+            self.remove(index);
+        }
+    }
+
+    fn reorder(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.entries.len() || to >= self.entries.len() {
+            return;
+        }
+        let entry = self.entries.remove(from);
+        self.entries.insert(to, entry);
+        // Reordering never selects, closes or reloads a reader.
+        self.active = self.active.map(|i| chrome::drag_slot(i, to, from));
     }
 
     fn index(&mut self, target: Target) -> usize {
@@ -172,9 +278,10 @@ impl Tabs {
                         return;
                     }
                 }
+                Target::Terminal { .. } => return,
                 Target::File(_) => {}
             }
-            self.remove_active(index);
+            self.remove(index);
         }
     }
 
@@ -182,7 +289,7 @@ impl Tabs {
         let git = readers.git.as_deref();
         if readers.client.file.is_some() || git.is_some_and(|git| git.patch.is_some()) {
             self.track(readers.client, git);
-        } else if self.active.is_some() {
+        } else if self.document_active() {
             self.resume(readers);
         }
     }
@@ -222,7 +329,8 @@ impl Tabs {
         if self.entries.is_empty() {
             return None;
         }
-        let root = readers.client.root.clone()?;
+        let root = readers.client.root.clone().unwrap_or_default();
+        self.drag = None;
         self.remember(ctx, readers);
         Some(DocumentTabs {
             root,
@@ -231,11 +339,12 @@ impl Tabs {
     }
 
     pub fn restore(&mut self, saved: DocumentTabs, readers: &mut Readers<'_>) {
-        if readers.client.root.as_ref() == Some(&saved.root) {
-            *self = saved.tabs;
-            self.reveal = true;
-            self.resume(readers);
+        *self = saved.tabs;
+        if readers.client.root.as_ref() != Some(&saved.root) {
+            self.keep_terminals();
         }
+        self.reveal = true;
+        self.resume(readers);
     }
 
     fn select(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, index: Option<usize>) {
@@ -246,8 +355,15 @@ impl Tabs {
         self.resume(readers);
     }
 
-    fn remove_active(&mut self, index: usize) {
+    fn remove(&mut self, index: usize) {
+        self.drag = None;
         self.entries.remove(index);
+        if self.active != Some(index) {
+            self.active = self
+                .active
+                .map(|active| active - usize::from(index < active));
+            return;
+        }
         self.active = self
             .entries
             .len()
@@ -272,13 +388,10 @@ impl Tabs {
             }
             readers.preview.clear(ctx);
             readers.close_diff();
-            self.remove_active(index);
+            self.remove(index);
             self.resume(readers);
         } else {
-            self.entries.remove(index);
-            self.active = self
-                .active
-                .map(|active| active - usize::from(index < active));
+            self.remove(index);
         }
         true
     }
@@ -291,6 +404,7 @@ impl Tabs {
     ) -> bool {
         self.track(readers.client, readers.git.as_deref());
         if let Some(index) = self.active
+            && self.document_active()
             && matches!(self.entries[index].target, Target::Diff(..)) == diff
         {
             self.close(ctx, readers, index)
@@ -302,14 +416,19 @@ impl Tabs {
     pub fn apply(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, action: TabAction) {
         match action {
             TabAction::Select(index) => self.select(ctx, readers, index),
+            TabAction::Move(from, to) => self.reorder(from, to),
             TabAction::Close(index) => {
-                self.close(ctx, readers, index);
+                if let Some(id) = self.entries[index].target.terminal_id() {
+                    self.terminal_action = Some(TerminalAction::Close(id));
+                } else {
+                    self.close(ctx, readers, index);
+                }
             }
         }
     }
 
     pub fn document_active(&self) -> bool {
-        self.active.is_some()
+        self.active.is_some() && self.active_terminal().is_none()
     }
 
     pub fn has_tabs(&self) -> bool {
@@ -328,7 +447,6 @@ impl Tabs {
         session: Option<SessionTab<'_>>,
         editors: &super::edit::Editors,
     ) -> Option<TabAction> {
-        let root = client.root.as_deref();
         if let Some(tab) = self.active.map(|active| &mut self.entries[active])
             && let Target::Diff(source, path) = &tab.target
             && let Some(patch) = patch.filter(|p| p.source == *source && p.path == *path)
@@ -337,8 +455,6 @@ impl Tabs {
             tab.binary = data.binary;
         }
         let band = ui.available_rect_before_wrap();
-        let locale = i18n::locale(ui.ctx());
-        let font = super::navigation_font(ui);
         let mut action = None;
         let spacing = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -354,11 +470,9 @@ impl Tabs {
         } else {
             TAB_WIDTH
         };
-        let width = preferred.min((band.width() * 0.5).max(88.0));
-        let divider = egui::Stroke::new(
-            1.0 / ui.pixels_per_point(),
-            egui::Color32::from_rgb(48, 48, 45),
-        );
+        let available = band.width().max(1.0);
+        let width = preferred.min((available * 0.5).max(88.0));
+        let divider = tab_divider(ui);
         ui.painter().rect_filled(
             egui::Rect::from_min_size(band.min, egui::vec2(band.width(), height)),
             0,
@@ -366,8 +480,9 @@ impl Tabs {
         );
         ui.painter()
             .hline(band.x_range(), band.top() + height, divider);
+        let owner = session.as_ref().map(|s| s.id);
         let session_width = session.map_or(0.0, |session| {
-            let compact = band.width() < 2.0 * 88.0;
+            let compact = available < 2.0 * 88.0;
             let size = egui::vec2(if compact { height } else { width }, height);
             let rect = egui::Rect::from_min_size(band.min, size);
             if session_tab(ui, session, self.active.is_none(), rect, divider)
@@ -377,15 +492,16 @@ impl Tabs {
             }
             size.x
         });
-        let tab_width = (band.width() - session_width).max(1.0);
+        let tab_width = (available - session_width).max(1.0);
         let resized = self
             .viewport_width
             .replace(tab_width)
             .is_some_and(|previous| (previous - tab_width).abs() >= 0.5);
-        let reveal = std::mem::take(&mut self.reveal) || resized;
+        self.reveal |= resized;
         let mut viewport = band;
         viewport.min.x += session_width;
         viewport.max.x = viewport.left() + tab_width;
+        viewport.max.y = viewport.top() + height + 4.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(viewport), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(viewport));
             ui.spacing_mut().scroll = egui::style::ScrollStyle {
@@ -403,169 +519,417 @@ impl Tabs {
             chrome::scroll(
                 ui,
                 egui::ScrollArea::horizontal()
-                    .id_salt("project-document-tabs")
+                    .id_salt(("project-document-tabs", owner))
                     .auto_shrink([false, true]),
                 |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        for (index, tab) in self.entries.iter().enumerate() {
-                            let active = self.active == Some(index);
-                            let path = tab.target.path();
-                            let name = path
-                                .file_name()
-                                .unwrap_or(path.as_os_str())
-                                .to_string_lossy();
-                            let close_width = CLOSE_WIDTH;
-                            let badge = match &tab.target {
-                                Target::File(_) => None,
-                                Target::Diff(PatchSource::Commit(id), _) => {
-                                    Some(id.chars().take(7).collect())
-                                }
-                                Target::Diff(PatchSource::WorkingTree, _) => {
-                                    Some(locale.text("更改", "Changes").to_owned())
-                                }
-                            }
-                            .map(|text| {
-                                ui.painter()
-                                    .layout_no_wrap(text, font.clone(), chrome::SECONDARY)
-                            })
-                            .filter(|badge| width - close_width - badge.size().x >= 68.0);
-                            let badge_width = badge.as_ref().map_or(0.0, |g| g.size().x + 8.0);
-                            let padding = 32.0 + close_width + badge_width;
-                            let color = if active {
-                                chrome::TEXT
-                            } else {
-                                chrome::SECONDARY
-                            };
-                            let galley = ui_text::layout_font_rows(
-                                ui.ctx(),
-                                &name,
-                                font.clone(),
-                                color,
-                                (width - padding).max(1.0),
-                                1,
-                            );
-                            let (_, rect) = ui.allocate_space(egui::vec2(width, height));
-                            let mut open_rect = rect;
-                            open_rect.max.x -= close_width;
-                            let button = ui
-                                .interact(
-                                    open_rect,
-                                    ui.make_persistent_id(("document-tab", &tab.target)),
-                                    egui::Sense::click(),
-                                )
-                                .on_hover_ui(|ui| {
-                                    ui_text::multiline_label(ui, &path.to_string_lossy());
-                                    if let Some(root) = root {
-                                        ui_text::multiline_label(
-                                            ui,
-                                            &root.join(path).to_string_lossy(),
-                                        );
-                                    }
-                                    if let Target::Diff(source, _) = &tab.target {
-                                        match source {
-                                            PatchSource::Commit(id) => ui.weak(id),
-                                            PatchSource::WorkingTree => {
-                                                ui.weak(locale.text("本地更改", "Local changes"))
-                                            }
-                                        };
-                                    }
-                                    if let Some(patch) = patch.filter(|_| active) {
-                                        crate::git_ui::diff::show_metadata(ui, patch);
-                                    }
-                                });
-                            button.context_menu(|ui| super::path_menu(ui, client, path, matches!(tab.target, Target::File(_))));
-                            button.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::WidgetType::Button,
-                                    true,
-                                    active,
-                                    &*name,
-                                )
-                            });
-                            let hovered = paint_tab(ui, rect, active, divider);
-                            if active && reveal {
-                                ui.scroll_to_rect_animation(
-                                    rect,
-                                    (rect.width() > tab_width).then_some(egui::Align::Max),
-                                    egui::style::ScrollAnimation::none(),
-                                );
-                            }
-                            let icon = tab_icon(rect);
-                            file_icons::icon(path.to_string_lossy().as_ref(), tab.binary)
-                                .paint(ui, icon);
-                            let label = egui::Rect::from_min_max(
-                                egui::pos2(icon.right() + 5.0, rect.top()),
-                                open_rect.max - egui::vec2(badge_width, 0.0),
-                            );
-                            let painter =
-                                ui.painter().with_clip_rect(label.intersect(ui.clip_rect()));
-                            let pos = label.left_center() - egui::vec2(0.0, galley.size().y / 2.0);
-                            painter.galley(pos, galley.clone(), color);
-                            ui_text::paint_emoji(&painter, pos, &galley, font.size, color);
-                            if let Some(badge) = badge {
-                                let origin = open_rect.right_center()
-                                    - egui::vec2(badge.size().x + 3.0, badge.size().y / 2.0);
-                                ui.painter().galley(origin, badge, chrome::SECONDARY);
-                            }
-                            if button.clicked() && !active {
-                                action = Some(TabAction::Select(Some(index)));
-                            }
-                            {
-                                let hit = egui::Rect::from_min_max(
-                                    egui::pos2(open_rect.right(), rect.top()),
-                                    rect.max,
-                                );
-                                let unsaved = matches!(&tab.target, Target::File(path)
-                                    if root.is_some_and(|root| editors.unsaved(root, path)));
-                                let saving = matches!(&tab.target, Target::File(path)
-                                    if root.and_then(|root| editors.active(root, path)).is_some_and(super::edit::Editor::saving));
-                                if super::document_close(
-                                    ui,
-                                    hit,
-                                    if self.multiple() {
-                                        ui.make_persistent_id(("close-document-tab", &tab.target))
-                                    } else {
-                                        egui::Id::new(match tab.target {
-                                            Target::File(_) => "project-document-close",
-                                            Target::Diff(..) => "git-diff-close",
-                                        })
-                                    },
-                                    unsaved,
-                                    saving,
-                                    active || hovered,
-                                ) {
-                                    action = Some(TabAction::Close(index));
-                                }
-                            }
+                        if let Some(change) = self.row(
+                            ui,
+                            client,
+                            patch,
+                            editors,
+                            viewport,
+                            egui::vec2(width, height),
+                        ) {
+                            action = Some(change);
                         }
                     });
-                });
+                },
+            );
         });
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.drag = None;
+        }
         ui.spacing_mut().item_spacing.y = spacing;
+        action
+    }
+
+    fn row(
+        &mut self,
+        ui: &mut egui::Ui,
+        client: &FileClient,
+        patch: Option<&PatchResult>,
+        editors: &super::edit::Editors,
+        viewport: egui::Rect,
+        size: egui::Vec2,
+    ) -> Option<TabAction> {
+        let root = client.root.as_deref();
+        let font = super::navigation_font(ui);
+        let locale = i18n::locale(ui.ctx());
+        let divider = tab_divider(ui);
+        let mut action = None;
+        ui.spacing_mut().item_spacing.x = 0.0;
+
+        let drag = self.drag_preview(ui, viewport, size);
+        let reveal = drag.is_none() && std::mem::take(&mut self.reveal);
+        if let Some(preview) = drag
+            && preview.dropped
+        {
+            action = Some(TabAction::Move(preview.source, preview.target));
+        }
+        for slot in 0..self.entries.len() {
+            let index = drag.map_or(slot, |d| chrome::drag_slot(slot, d.source, d.target));
+            let tab = &self.entries[index];
+            let active = self.active == Some(index);
+            let name = tab.target.label();
+
+            let (_, rect) = ui.allocate_space(size);
+            let mut open_rect = rect;
+            open_rect.max.x -= CLOSE_WIDTH;
+            let button = ui.interact(
+                open_rect,
+                ui.make_persistent_id(("document-tab", &tab.target)),
+                egui::Sense::click_and_drag(),
+            );
+            button.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, &*name)
+            });
+            if active && reveal {
+                ui.scroll_to_rect_animation(
+                    rect,
+                    (rect.width() > viewport.width()).then_some(egui::Align::Max),
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
+
+            let unsaved = matches!(&tab.target, Target::File(path)
+                if root.is_some_and(|root| editors.unsaved(root, path)));
+            let saving = matches!(&tab.target, Target::File(path)
+                if root.and_then(|root| editors.active(root, path)).is_some_and(super::edit::Editor::saving));
+            let hit = egui::Rect::from_min_max(egui::pos2(open_rect.right(), rect.top()), rect.max);
+            if let Some(preview) = drag
+                && !preview.dropped
+                && index == preview.source
+            {
+                preview.paint_gap(ui, rect);
+                let floating = preview.foreground(ui);
+                tab.paint(&floating, preview.rect, &name, &font, true);
+                let hit = hit.translate(preview.rect.min - rect.min);
+                super::paint_close_indicator(&floating, hit, unsaved, active, false);
+                continue;
+            }
+            let hovered = drag.is_none() && ui.rect_contains_pointer(rect);
+            let pressed = drag.is_none() && tab_pressed(&button);
+            paint_tab(ui, rect, active, pressed, hovered, divider);
+            tab.paint(ui, rect, &name, &font, active || pressed);
+            if drag.is_some() {
+                super::paint_close_indicator(ui, hit, unsaved, active, false);
+                continue;
+            }
+            if button.clicked() && !active {
+                action = Some(TabAction::Select(Some(index)));
+            }
+            let path = tab.path();
+            let button = button.on_hover_ui(|ui| {
+                let Some(path) = path else {
+                    if let Target::Terminal { directory, .. } = &tab.target {
+                        ui.label(name.as_ref());
+                        ui_text::multiline_label(ui, &directory.to_string_lossy());
+                    }
+                    return;
+                };
+                ui_text::multiline_label(ui, &path.to_string_lossy());
+                if let Some(root) = root {
+                    ui_text::multiline_label(ui, &root.join(path).to_string_lossy());
+                }
+                if let Target::Diff(source, _) = &tab.target {
+                    match source {
+                        PatchSource::Commit(id) => ui.weak(id),
+                        PatchSource::WorkingTree => {
+                            ui.weak(locale.text("本地更改", "Local changes"))
+                        }
+                    };
+                }
+                if let Some(patch) = patch.filter(|_| active) {
+                    crate::git_ui::diff::show_metadata(ui, patch);
+                }
+            });
+            if let Some(path) = path {
+                button.context_menu(|ui| {
+                    super::path_menu(ui, client, path, matches!(tab.target, Target::File(_)));
+                });
+            }
+            if super::document_close(
+                ui,
+                hit,
+                if self.multiple() {
+                    ui.make_persistent_id(("close-document-tab", &tab.target))
+                } else {
+                    egui::Id::new(match tab.target {
+                        Target::Terminal { .. } => "project-terminal-close",
+                        Target::File(_) => "project-document-close",
+                        Target::Diff(..) => "git-diff-close",
+                    })
+                },
+                unsaved,
+                saving,
+                active || hovered,
+            ) {
+                action = Some(TabAction::Close(index));
+            }
+        }
+
         action
     }
 }
 
-fn paint_tab(ui: &egui::Ui, rect: egui::Rect, active: bool, divider: egui::Stroke) -> bool {
-    let hovered = ui.rect_contains_pointer(rect);
-    if active {
+fn tab_divider(ui: &egui::Ui) -> egui::Stroke {
+    egui::Stroke::new(
+        1.0 / ui.pixels_per_point(),
+        egui::Color32::from_rgb(48, 48, 45),
+    )
+}
+
+impl Tab {
+    fn path(&self) -> Option<&Path> {
+        match &self.target {
+            Target::File(path) => Some(path),
+            Target::Diff(_, path) => Some(Path::new(path)),
+            Target::Terminal { .. } => None,
+        }
+    }
+
+    // Both the strip and the moving tab use the original icon, name and revision.
+    fn paint(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        name: &str,
+        font: &egui::FontId,
+        bright: bool,
+    ) {
+        let locale = i18n::locale(ui.ctx());
+        let width = rect.width();
+        let path = self.path();
+        let mut open_rect = rect;
+        open_rect.max.x -= CLOSE_WIDTH;
+        let close_width = CLOSE_WIDTH;
+        let badge = match &self.target {
+            Target::File(_) | Target::Terminal { .. } => None,
+            Target::Diff(PatchSource::Commit(id), _) => Some(id.chars().take(7).collect()),
+            Target::Diff(PatchSource::WorkingTree, _) => {
+                Some(locale.text("更改", "Changes").to_owned())
+            }
+        }
+        .map(|text| {
+            ui.painter()
+                .layout_no_wrap(text, font.clone(), chrome::SECONDARY)
+        })
+        .filter(|badge| width - close_width - badge.size().x >= 68.0);
+        let badge_width = badge.as_ref().map_or(0.0, |g| g.size().x + 8.0);
+        let padding = 32.0 + close_width + badge_width;
+        let color = if bright {
+            chrome::TEXT
+        } else {
+            chrome::SECONDARY
+        };
+        let galley = ui_text::layout_font_rows(
+            ui.ctx(),
+            name,
+            font.clone(),
+            color,
+            (width - padding).max(1.0),
+            1,
+        );
+        let icon = tab_icon(rect);
+        if let Target::Terminal { shell, .. } = self.target {
+            chrome::paint_shell(ui.painter(), icon, shell);
+        } else if let Some(path) = path {
+            file_icons::icon(path.to_string_lossy().as_ref(), self.binary).paint(ui, icon);
+        }
+        let label = egui::Rect::from_min_max(
+            egui::pos2(icon.right() + 5.0, rect.top()),
+            open_rect.max - egui::vec2(badge_width, 0.0),
+        );
+        let painter = ui.painter().with_clip_rect(label.intersect(ui.clip_rect()));
+        let pos = label.left_center() - egui::vec2(0.0, galley.size().y / 2.0);
+        painter.galley(pos, galley.clone(), color);
+        ui_text::paint_emoji(&painter, pos, &galley, font.size, color);
+        if let Some(badge) = badge {
+            let origin =
+                open_rect.right_center() - egui::vec2(badge.size().x + 3.0, badge.size().y / 2.0);
+            ui.painter().galley(origin, badge, chrome::SECONDARY);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TabDrag {
+    id: egui::Id,
+    source: usize,
+    grab: egui::Vec2,
+}
+
+#[derive(Clone, Copy)]
+struct DragPreview {
+    source: usize,
+    target: usize,
+    rect: egui::Rect,
+    dropped: bool,
+}
+
+impl Tabs {
+    fn drag_preview(
+        &mut self,
+        ui: &egui::Ui,
+        viewport: egui::Rect,
+        size: egui::Vec2,
+    ) -> Option<DragPreview> {
+        let ctx = ui.ctx();
+        // Read the pressed tab before projecting the row, so even the first
+        // drag frame can open a gap without shifting the original grab point.
+        if let Some(id) = ctx.drag_started_id()
+            && let Some(response) = ctx.read_response(id)
+            && response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(source) = self
+                .entries
+                .iter()
+                .position(|t| ui.make_persistent_id(("document-tab", &t.target)) == id)
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            self.drag = Some(TabDrag {
+                id,
+                source,
+                grab: origin - response.rect.min,
+            });
+        }
+        let drag = self.drag?;
+        // Consume Escape before an active shell or image viewer can handle it.
+        if ui.input_mut(|i| !i.focused || i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.drag = None;
+            return None;
+        }
+        let dropped = ctx.drag_stopped_id() == Some(drag.id)
+            && ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
+        if !dropped && ctx.dragged_id() != Some(drag.id) {
+            self.drag = None;
+            return None;
+        }
+        let pos = ui.input(|i| i.pointer.interact_pos())?;
+        let rect = egui::Rect::from_min_size(pos - drag.grab, size);
+        let inside = viewport.contains(pos);
+        if dropped && !inside {
+            return None;
+        }
+        // Fixed slot coordinates prevent feedback from the tabs that move aside.
+        let start = ui.cursor().left();
+        let target = if inside {
+            (((rect.left() - start) / size.x).round() as usize).min(self.entries.len() - 1)
+        } else {
+            drag.source
+        };
+        if !dropped {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            if inside {
+                let end = start + self.entries.len() as f32 * size.x;
+                scroll_dragged_tab(ui, viewport, pos, start, end);
+            }
+        }
+        Some(DragPreview {
+            source: drag.source,
+            target,
+            rect,
+            dropped,
+        })
+    }
+}
+
+impl DragPreview {
+    fn paint_gap(self, ui: &egui::Ui, rect: egui::Rect) {
+        let gap = rect.shrink(1.0);
+        ui.painter()
+            .rect_filled(gap, 2, egui::Color32::from_gray(18));
+        ui.painter().rect_stroke(
+            gap,
+            2,
+            egui::Stroke::new(1.0, chrome::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        let edge = if self.target > self.source {
+            gap.right()
+        } else {
+            gap.left()
+        };
+        ui.painter()
+            .vline(edge, gap.y_range(), egui::Stroke::new(2.0, chrome::WORKING));
+    }
+
+    fn foreground(self, ui: &mut egui::Ui) -> egui::Ui {
+        let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("tab-drag-preview"));
+        let mut floating = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(self.rect));
+        floating.set_clip_rect(ui.ctx().content_rect());
+        let painter = floating.painter();
+        painter.rect_filled(
+            self.rect.translate(egui::vec2(0.0, 3.0)).expand(2.0),
+            4,
+            egui::Color32::from_black_alpha(100),
+        );
+        painter.rect_filled(self.rect, 2, TAB_PRESSED);
+        painter.rect_stroke(
+            self.rect,
+            2,
+            egui::Stroke::new(1.0, egui::Color32::from_gray(76)),
+            egui::StrokeKind::Inside,
+        );
+        painter.hline(
+            self.rect.x_range(),
+            self.rect.top() + 1.0,
+            egui::Stroke::new(1.5, chrome::WORKING),
+        );
+        floating
+    }
+}
+
+fn scroll_dragged_tab(ui: &egui::Ui, viewport: egui::Rect, pos: egui::Pos2, start: f32, end: f32) {
+    let edge = (viewport.width() / 4.0).min(24.0);
+    let direction = if pos.x < viewport.left() + edge && start < viewport.left() - 0.5 {
+        1.0
+    } else if pos.x > viewport.right() - edge && end > viewport.right() + 0.5 {
+        -1.0
+    } else {
+        return;
+    };
+    let step = ui.input(|i| i.stable_dt.min(0.05)) * 620.0;
+    ui.scroll_with_delta_animation(
+        egui::vec2(direction * step, 0.0),
+        egui::style::ScrollAnimation::none(),
+    );
+    ui.ctx().request_repaint();
+}
+
+// Show the press immediately, but wait for a click before switching documents.
+// The same press may turn into a reorder without ever activating the tab.
+fn tab_pressed(response: &egui::Response) -> bool {
+    response.is_pointer_button_down_on() && response.ctx.input(|i| i.pointer.primary_down())
+}
+
+fn paint_tab(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    active: bool,
+    pressed: bool,
+    hovered: bool,
+    divider: egui::Stroke,
+) {
+    if pressed || active {
         ui.painter().rect_filled(
             rect.expand2(egui::vec2(0.0, divider.width / 2.0)),
             0,
-            chrome::DOCUMENT_BG,
+            if pressed { TAB_PRESSED } else { TAB_ACTIVE },
         );
-        ui.painter().hline(
-            rect.x_range(),
-            rect.top() + 1.0,
-            egui::Stroke::new(1.0, chrome::WORKING),
-        );
+        // Only the tab whose contents are visible owns the top line.
+        if active {
+            ui.painter().hline(
+                rect.x_range(),
+                rect.top() + 1.0,
+                egui::Stroke::new(2.0, chrome::WORKING),
+            );
+        }
     } else if hovered {
         ui.painter().rect_filled(rect, 0, chrome::HOVER);
     }
     ui.painter()
         .vline(rect.right() - divider.width / 2.0, rect.y_range(), divider);
-    hovered
 }
 
 // Keep the terminal reachable even when the file strip overflows.
@@ -595,13 +959,15 @@ fn session_tab(
             format!("{title} · {name}"),
         )
     });
-    let hovered = paint_tab(ui, rect, active, divider);
+    let hovered = ui.rect_contains_pointer(rect);
+    let pressed = tab_pressed(&response);
+    paint_tab(ui, rect, active, pressed, hovered, divider);
     let mut icon = tab_icon(rect);
     if rect.width() <= TAB_HEIGHT {
         icon.set_center(rect.center());
     } else {
         let font = super::navigation_font(ui);
-        let color = if active {
+        let color = if active || pressed {
             chrome::TEXT
         } else {
             chrome::SECONDARY

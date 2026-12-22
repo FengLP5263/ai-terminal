@@ -61,11 +61,61 @@ pub(super) fn request(
         }
         headers.push_str(&format!("Authorization: Bearer {value}\r\n"));
     }
+    let bytes = body.map(|v| v.to_string().into_bytes());
+    let (output, _) = exchange(
+        guard,
+        host,
+        path,
+        &headers,
+        bytes.as_deref(),
+        1024 * 1024,
+        false,
+    )?;
+    serde_json::from_slice(&output).map_err(|_| Error::Network)
+}
+
+pub(super) fn download(guard: &Guard, host: &str, path: &str) -> Result<Vec<u8>> {
+    exchange(
+        guard,
+        host,
+        path,
+        "",
+        None,
+        super::media::MAX_IMAGE + 16,
+        false,
+    )
+    .map(|(bytes, _)| bytes)
+}
+
+pub(super) fn upload(guard: &Guard, host: &str, path: &str, body: &[u8]) -> Result<String> {
+    exchange(
+        guard,
+        host,
+        path,
+        "Content-Type: application/octet-stream\r\n",
+        Some(body),
+        65536,
+        true,
+    )?
+    .1
+    .ok_or(Error::Media)
+}
+
+fn exchange(
+    guard: &Guard,
+    host: &str,
+    path: &str,
+    headers: &str,
+    body: Option<&[u8]>,
+    limit: usize,
+    upload: bool,
+) -> Result<(Vec<u8>, Option<String>)> {
+    guard.check()?;
     let verb = wide(if body.is_some() { "POST" } else { "GET" });
-    let bytes = body.map(|v| v.to_string().into_bytes()).unwrap_or_default();
-    let len = bytes.len() as u32;
+    let bytes = body.unwrap_or_default();
+    let len = u32::try_from(bytes.len()).map_err(|_| Error::Network)?;
     let agent = wide(concat!("AI-Terminal/", env!("CARGO_PKG_VERSION")));
-    let (host, path, headers) = (wide(host), wide(path), wide(&headers));
+    let (host, path, headers) = (wide(host), wide(path), wide(headers));
     let mut status = 0_u32;
     let mut size = std::mem::size_of::<u32>() as u32;
     let started = Instant::now();
@@ -101,7 +151,11 @@ pub(super) fn request(
         guard.check()?;
         check(WinHttpSendRequest(
             req.0,
-            headers.as_ptr(),
+            if headers.len() == 1 {
+                ptr::null()
+            } else {
+                headers.as_ptr()
+            },
             (headers.len() - 1) as u32,
             if len == 0 {
                 ptr::null()
@@ -124,6 +178,26 @@ pub(super) fn request(
         if status != 200 {
             return Err(Error::Network);
         }
+        let param = if upload {
+            let name = wide("x-encrypted-param");
+            let mut value = [0u16; 8192];
+            let mut len = std::mem::size_of_val(&value) as u32;
+            check(WinHttpQueryHeaders(
+                req.0,
+                WINHTTP_QUERY_CUSTOM,
+                name.as_ptr(),
+                value.as_mut_ptr().cast(),
+                &mut len,
+                ptr::null_mut(),
+            ))?;
+            let value = String::from_utf16(&value[..len as usize / 2]).map_err(|_| Error::Media)?;
+            if value.is_empty() || !value.bytes().all(|c| c.is_ascii_graphic()) {
+                return Err(Error::Media);
+            }
+            Some(value)
+        } else {
+            None
+        };
         let mut output = Vec::new();
         let mut buffer = [0u8; 16384];
         loop {
@@ -138,13 +212,12 @@ pub(super) fn request(
             if count == 0 {
                 break;
             }
-            if output.len() + count as usize > 1024 * 1024
-                || started.elapsed() > Duration::from_secs(55)
+            if output.len() + count as usize > limit || started.elapsed() > Duration::from_secs(55)
             {
                 return Err(Error::Network);
             }
             output.extend_from_slice(&buffer[..count as usize]);
         }
-        serde_json::from_slice(&output).map_err(|_| Error::Network)
+        Ok((output, param))
     }
 }

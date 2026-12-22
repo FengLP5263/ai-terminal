@@ -131,6 +131,16 @@ pub(crate) fn show_body(
     review(ui, result, Some(picker));
 }
 
+pub(crate) fn loading(ui: &mut egui::Ui) {
+    let locale = i18n::locale(ui.ctx());
+    chrome::document_placeholder(
+        ui,
+        locale.text("正在读取文件差异…", "Reading file diff…"),
+        chrome::SECONDARY,
+        None,
+    );
+}
+
 fn review(
     ui: &mut egui::Ui,
     result: &PatchResult,
@@ -215,33 +225,36 @@ fn review(
     if let Some(preferred) = preferred {
         ui.data_mut(|data| data.insert_temp(layout_id, preferred));
     }
-    if result.loading && result.data.is_none() && result.error.is_none() {
-        chrome::document_notice(ui, locale.text("正在读取文件差异…", "Reading file diff…"));
-    }
     if let Some(error) = &result.error {
-        chrome::document_details(ui, |ui| {
-            ui.colored_label(
-                chrome::WAITING,
-                if matches!(error, crate::git::GitError::InvalidUtf8) {
-                    locale.text(
-                        "文件内容不是有效 UTF-8，无法准确显示。",
-                        "File content is not valid UTF-8 and cannot be displayed accurately.",
-                    )
-                } else {
-                    locale.text("无法读取文件差异", "Could not read file diff")
-                },
+        let message = if matches!(error, crate::git::GitError::InvalidUtf8) {
+            locale.text(
+                "文件内容不是有效 UTF-8，无法准确显示。",
+                "File content is not valid UTF-8 and cannot be displayed accurately.",
             )
-        })
-        .on_hover_text(format!("{error:?}"));
+        } else {
+            locale.text("无法读取文件差异", "Could not read file diff")
+        };
+        if !text_diff {
+            chrome::document_placeholder(ui, message, chrome::WAITING, None)
+                .on_hover_text(format!("{error:?}"));
+            return;
+        }
+        chrome::document_details(ui, |ui| ui.colored_label(chrome::WAITING, message))
+            .on_hover_text(format!("{error:?}"));
+    } else if result.loading && result.data.is_none() {
+        loading(ui);
+        return;
     }
     if let Some(patch) = &result.data {
         if patch.binary {
-            chrome::document_notice(
+            chrome::document_placeholder(
                 ui,
                 locale.text(
                     "二进制文件已更改，无法显示文本差异。",
                     "Binary file changed; text diff is unavailable.",
                 ),
+                chrome::SECONDARY,
+                None,
             );
             return;
         }
@@ -252,7 +265,12 @@ fn review(
             ));
         }
         if patch.presentation.rows.is_empty() {
-            chrome::document_notice(ui, locale.text("文件内容为空。", "File is empty."));
+            chrome::document_placeholder(
+                ui,
+                locale.text("文件内容为空。", "File is empty."),
+                chrome::SECONDARY,
+                None,
+            );
             return;
         }
         let state_id = ui.make_persistent_id("git-diff-text-selection");

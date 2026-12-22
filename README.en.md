@@ -77,7 +77,7 @@ Click the folder button in the terminal header to browse the current project in 
 
 Click the magnifying glass at the top of the Files tab to search for files and folders by name or path. Search builds its index in the background and reuses it as you type.
 
-Open a supported text file to edit its source in the current tab with line numbers, Qoder Dark syntax colors, indentation guides and color emoji. A dot marks unsaved changes. Press Ctrl+S to save. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Select the pinned session tab on the left to return to your running terminal with files and drafts intact. The tab bar disappears when you close the last document. See [project files](docs/files.en.md) for encoding support and read limits.
+Open a supported text file to edit its source in the current tab with line numbers, Qoder Dark syntax colors, indentation guides and color emoji. A dot marks unsaved changes. Press Ctrl+S to save. Open files and Git diffs in the same session's tab bar and switch between them with reading positions preserved. Select the pinned session tab on the left to return to your running terminal with files and drafts intact. The tab bar hides when only the main session remains. Select the terminal icon with a plus sign to the left of the zoom percentage to open PowerShell, CMD or Git Bash in the session directory and run commands independently. Drag file, Git diff and terminal tabs into any order. See [project files](docs/files.en.md) for encoding support and read limits.
 
 Read PDFs in a tab with continuous scrolling, page navigation and zoom. Zoom images and switch Markdown between rendered content and source. Text above 2 MiB remains readable through pages. Word and similar Office documents are not previewed, and remote images are not downloaded automatically.
 
@@ -143,9 +143,9 @@ ZCode was tested with the community distribution [zcode-app-cli](https://github.
 
 ## Connect personal WeChat to an agent
 
-1. Right-click a running session in the sidebar and choose **WeChat…**. For Codex, run `/status` first and paste the current session ID. Claude Code, Qoder CN, Qoder, Kimi Code, ZCode and TRAE use the selected terminal once its status channel is connected.
+1. Right-click a running session in the sidebar and choose **WeChat / Feishu…** → **WeChat**. For Codex, run `/status` first and paste the current session ID. Claude Code, Qoder CN, Qoder, Kimi Code, ZCode and TRAE use the selected terminal once its status channel is connected.
 2. Choose **Get WeChat QR code**, scan with a personal account that supports [Tencent iLink](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) and confirm on your phone. If a code appears, enter it on the computer. Check the project, session and scanning account. Select **Allow connection** only if you just scanned it yourself.
-3. Send text in the private ClawBot chat. Switching tabs keeps the target. Closing the dialog leaves the link active. Select **WeChat** in the header to disconnect. Connect one session at a time and scan again after restarting.
+3. Send text or an image in the private ClawBot chat. Switching tabs keeps the target. Closing the dialog leaves the link active. Select **WeChat** in the header to disconnect. Connect one session at a time and scan again after restarting.
 
 **Codex** requires a local shared [App Server](https://developers.openai.com/codex/app-server/) session. Standalone mode (`--no-daemon`) is unsupported. Check the ID if sessions share a directory.
 
@@ -155,7 +155,19 @@ ZCode was tested with the community distribution [zcode-app-cli](https://github.
 
 **Kimi Code** binds to the running instance. Disconnect before switching chats. The current native completion notification carries no answer. After completion, AI Terminal matches the question and final answer in up to 512 trailing terminal rows. Check the desktop if there was intervening input, the turn has scrolled out of range, the answer exceeds 16 KiB or the layout is unrecognized.
 
-Only new private text from the scanning account is accepted. Groups and attachments are ignored. Retry later if busy. Tasks use existing permissions and may change the project, incur model costs or return project information. Approvals stay on the desktop. Disconnecting does not undo submitted tasks. AI Terminal does not write WeChat credentials or messages to disk. WeChat and each agent retain their own histories under their respective settings.
+Only new private text and images from the scanning account are accepted. Groups and other attachments are ignored. Retry later if busy. Tasks use existing permissions and may change the project, incur model costs or return project information. Approvals stay on the desktop. Disconnecting does not undo submitted tasks. AI Terminal does not write WeChat credentials or messages to disk. WeChat and each agent retain their own histories under their respective settings.
+
+## Connect a Feishu bot to an agent
+
+1. Install and configure the [official lark-cli](https://github.com/larksuite/cli) on Windows with event consume support. Enable the bot in the default profile’s custom app. Subscribe to im.message.receive_v1 over a persistent connection. Grant permissions to read direct messages, send as the bot and access image resources. Publish the app and check its audience. Use a dedicated test bot to avoid competing with another event consumer.
+2. Right-click the running session and choose **WeChat / Feishu…** → **Feishu**. Codex still requires a session ID. Select **Connect Feishu bot**, send the code privately to the bot within three minutes and confirm on the computer. Pairing codes are never submitted as tasks.
+3. Send tasks from the same account in the original private chat. Disconnect before switching channels or sessions. Only tasks from that chat receive replies there. Reconnect after restarting. Approvals remain on the computer. AI Terminal does not read or store Feishu app secrets.
+
+### Images on both channels
+
+- Send one PNG, JPEG, WebP or GIF. WeChat also accepts one caption in the same message. Both input and converted PNG must fit in 8 MiB. Inputs are limited to 24 megapixels and resized to a maximum edge of 2048 pixels. Only the first frame is used. Sending an image alone starts a task.
+- Codex receives a native image input. Other agents receive a temporary PNG path. Viewing depends on the CLI, model and file permissions. The temporary file is removed after processing or disconnecting. Agents may retain images or paths.
+- Use Markdown images in final answers, such as `![Result](docs/images/rendering-0.4.9/after.png)`. Up to four local images from the project or the current Codex session’s image output folder can be sent. Ordinary links, URLs, hidden directories, outside paths and symlinks are excluded. Confirm that the bot may receive this content before pairing.
 
 ## Platform support
 

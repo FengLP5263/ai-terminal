@@ -1,4 +1,4 @@
-//! Opt-in, in-memory link between one personal WeChat owner and one live Agent session.
+//! Opt-in, in-memory link between one paired IM account and one live Agent session.
 use super::{Agent, Session, chrome, tr};
 use ai_terminal::dialogs;
 use std::{
@@ -12,12 +12,31 @@ use std::{
 
 #[path = "wechat/codex.rs"]
 mod codex;
+#[path = "wechat/feishu.rs"]
+mod feishu;
 #[path = "wechat/https.rs"]
 mod https;
 #[path = "wechat/ilink.rs"]
 mod ilink;
 #[path = "wechat/live.rs"]
 mod live;
+#[path = "wechat/media.rs"]
+mod media;
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Channel {
+    #[default]
+    Wechat,
+    Feishu,
+}
+impl Channel {
+    fn label(self, ctx: &egui::Context) -> &'static str {
+        match self {
+            Self::Wechat => tr(ctx, "微信", "WeChat"),
+            Self::Feishu => tr(ctx, "飞书", "Feishu"),
+        }
+    }
+}
 
 use ai_terminal::{
     bridge::Bridge,
@@ -26,20 +45,40 @@ use ai_terminal::{
 
 enum Target {
     Codex(codex::Target),
-    Composer,
+    Composer(std::path::PathBuf),
 }
 impl Target {
     fn validate(&self, guard: &Guard) -> Result<()> {
         match self {
             Self::Codex(target) => codex::validate(target, guard),
-            Self::Composer => guard.check(),
+            Self::Composer(_) => guard.check(),
         }
     }
 
-    fn ask(&self, worker: &Worker, text: &str) -> Result<String> {
+    fn ask(&self, worker: &Worker, text: &str, bytes: Option<&[u8]>) -> Result<media::Reply> {
+        worker.guard.check()?;
+        let file = bytes.map(media::incoming).transpose()?;
+        let path = file.as_ref().map(|file| file.path());
+        worker.guard.check()?;
         match self {
-            Self::Codex(target) => codex::ask(target, text, &worker.guard),
-            Self::Composer => live::ask(worker, text),
+            Self::Codex(target) => codex::ask(target, text, path, &worker.guard),
+            Self::Composer(directory) => {
+                let prompt;
+                let question = if let Some(path) = path {
+                    let name = path.to_str().ok_or(Error::Media)?;
+                    let caption = if text.is_empty() {
+                        "请查看这张图片。"
+                    } else {
+                        text
+                    };
+                    prompt = format!("{caption} 图片文件：\"{name}\"");
+                    &prompt
+                } else {
+                    text
+                };
+                let answer = live::ask(worker, question)?;
+                media::Reply::collect(answer, directory, Vec::new(), None, &worker.guard)
+            }
         }
     }
 }
@@ -62,12 +101,31 @@ enum Error {
     PasteMismatch,
     InvalidInput,
     Unconfirmed,
+    Media,
+    FeishuCli,
+    PairTimeout,
+    Feishu,
 }
 type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
     fn label(self, ctx: &egui::Context) -> &'static str {
         match self {
+            Self::FeishuCli => tr(
+                ctx,
+                "未找到 lark-cli。请安装并配置飞书官方 CLI 后重试。",
+                "Install and configure the official lark-cli, then retry.",
+            ),
+            Self::PairTimeout => tr(
+                ctx,
+                "配对码已过期，请重新连接。",
+                "Pairing code expired. Connect again.",
+            ),
+            Self::Feishu => tr(
+                ctx,
+                "飞书连接失败。请检查 lark-cli、机器人权限和消息事件订阅。",
+                "Check lark-cli, bot permissions and the Feishu message subscription.",
+            ),
             Self::Codex => tr(
                 ctx,
                 "无法连接本机 Codex 共享服务。请确认会话 ID 正确，且未使用 --no-daemon。",
@@ -128,6 +186,7 @@ enum Stage {
     Checking,
     Qr(qrcode::QrCode),
     Scanned,
+    Pair(String),
     Pin(bool),
     Confirm(String),
     Online,
@@ -169,6 +228,7 @@ impl Drop for Connection {
 #[derive(Default)]
 pub(super) struct Chat {
     pub open: bool,
+    channel: Channel,
     local_id: String,
     generation: String,
     invocation: Option<String>,
@@ -261,17 +321,13 @@ impl Chat {
         matches!(self.stage, Stage::Online | Stage::Working)
     }
     pub fn status_button(&mut self, ui: &mut egui::Ui) {
-        let text = tr(ui.ctx(), "微信", "WeChat");
+        let text = self.channel.label(ui.ctx());
         if ui
             .add_sized(
                 [64., chrome::CONTROL],
                 egui::Button::new(egui::RichText::new(text).color(chrome::COMPLETED)).frame(false),
             )
-            .on_hover_text(tr(
-                ui.ctx(),
-                "查看或断开微信对话",
-                "Manage WeChat connection",
-            ))
+            .on_hover_text(tr(ui.ctx(), "查看或断开对话连接", "Manage chat connection"))
             .clicked()
         {
             self.open = true;
@@ -291,7 +347,7 @@ impl Chat {
         } else if live::connected(session) {
             self.conversation = session.status.session_id.clone();
             self.thread = self.agent.label().to_owned();
-            Target::Composer
+            Target::Composer(session.spec.directory.clone())
         } else {
             return;
         };
@@ -310,10 +366,22 @@ impl Chat {
             updates,
             input,
         });
+        let channel = self.channel;
         if std::thread::Builder::new()
-            .name("wechat-agent".into())
+            .name("im-agent".into())
             .spawn(move || {
-                if let Err(e) = ilink::run(&worker, &target) {
+                let run = match channel {
+                    Channel::Wechat => ilink::run(&worker, &target),
+                    Channel::Feishu => feishu::run(&worker, &target).map_err(|e| match e {
+                        Error::Codex
+                        | Error::Target
+                        | Error::Stopped
+                        | Error::FeishuCli
+                        | Error::PairTimeout => e,
+                        _ => Error::Feishu,
+                    }),
+                };
+                if let Err(e) = run {
                     let _ = worker.update(Stage::Failed(e));
                 }
             })
@@ -337,7 +405,7 @@ impl Chat {
         let width = dialogs::content_width(ctx);
         dialogs::window(
             egui::Id::new("wechat-dialog"),
-            tr(ctx, "微信对话", "WeChat conversation"),
+            tr(ctx, "远程对话", "Remote chat"),
             &mut open,
             width,
         )
@@ -371,6 +439,21 @@ impl Chat {
         ui.add_space(6.);
         match &self.stage {
             Stage::Setup | Stage::Failed(_) => {
+                ui.horizontal(|ui| {
+                    for channel in [Channel::Wechat, Channel::Feishu] {
+                        if ui
+                            .selectable_value(&mut self.channel, channel, channel.label(ctx))
+                            .changed()
+                        {
+                            self.stage = Stage::Setup;
+                            self.pin.clear();
+                        }
+                    }
+                });
+                ui.add_space(6.);
+                if self.channel == Channel::Feishu {
+                    ui.label(tr(ctx,"用 lark-cli 连接已订阅「接收消息」的机器人。","Use a configured lark-cli bot subscribed to Receive message over a persistent connection."));
+                }
                 let valid = if self.agent == Agent::Codex {
                     ui.label(tr(
                         ctx,
@@ -385,8 +468,8 @@ impl Chat {
                     );
                     ui.weak(tr(
                         ctx,
-                        "连接固定到这个 ID。退出应用后需重新扫码。",
-                        "The link stays with this ID. Scan again after restarting the app.",
+                        "连接固定到这个 ID。退出应用后需重新连接。",
+                        "The link stays with this ID. Reconnect after restarting the app.",
                     ));
                     uuid::Uuid::parse_str(self.thread.trim()).is_ok()
                 } else {
@@ -399,9 +482,9 @@ impl Chat {
                             "Leave the prompt empty and scroll to the bottom.",
                         ));
                         ui.weak(if self.agent == Agent::Kimi {
-                            tr(ctx,"只回传微信提问的答复。切换对话前请先断开。","Only WeChat questions receive replies. Disconnect before switching chats.")
+                            tr(ctx,"只回传远程提问的答复。切换对话前请先断开。","Only remote questions receive replies. Disconnect before switching chats.")
                         } else {
-                            tr(ctx,"只回传微信提问的答复。切换对话后需重新连接。","Only WeChat questions receive replies. Reconnect after switching chats.")
+                            tr(ctx,"只回传远程提问的答复。切换对话后需重新连接。","Only remote questions receive replies. Reconnect after switching chats.")
                         });
                     } else {
                         ui.label(tr(ctx, "等待会话状态连接。请先在电脑上完成登录和启动设置。", "Waiting for session status. Finish sign-in and setup on this computer."));
@@ -414,7 +497,10 @@ impl Chat {
                 ui.add_space(6.);
                 if primary(
                     ui,
-                    tr(ctx, "获取微信二维码", "Get WeChat QR code"),
+                    match self.channel {
+                        Channel::Wechat => tr(ctx, "获取微信二维码", "Get WeChat QR code"),
+                        Channel::Feishu => tr(ctx, "连接飞书机器人", "Connect Feishu bot"),
+                    },
                     width,
                     valid,
                 ) {
@@ -436,6 +522,15 @@ impl Chat {
                         "用个人微信扫码，在手机上确认连接",
                         "Scan with WeChat and confirm on your phone",
                     ));
+                });
+            }
+            Stage::Pair(code) => {
+                ui.label(tr(ctx,"请在 3 分钟内将配对码私聊发给飞书机器人。","Send this code privately to the Feishu bot within three minutes. Keep it private."));
+                ui.horizontal(|ui| {
+                    ui.monospace(code);
+                    if ui.button(tr(ctx, "复制", "Copy")).clicked() {
+                        ctx.copy_text(code.clone());
+                    }
                 });
             }
             Stage::Scanned => {
@@ -469,15 +564,17 @@ impl Chat {
                 }
             }
             Stage::Confirm(owner) => {
-                ui.label(format!(
-                    "{}  ·  …{owner}",
-                    tr(ctx, "微信账号", "WeChat account")
-                ));
+                ui.label(format!("{}  ·  …{owner}", self.channel.label(ctx)));
                 ui.monospace(&self.thread);
                 ui.label(tr(
                     ctx,
-                    "确认是你本人刚刚扫码。此账号可给该会话发任务并接收回复。智能体沿用原有权限，授权请求仍需在电脑上处理。",
-                    "Confirm you scanned this code. This account can send tasks and receive replies. The agent retains its current permissions. Handle approvals on this computer.",
+                    "请核对配对账号。它可以发起任务并接收回复。授权仍需在电脑上处理。",
+                    "Confirm you initiated pairing. This account can send tasks and receive replies. The agent retains its current permissions. Handle approvals on this computer.",
+                ));
+                ui.weak(tr(
+                    ctx,
+                    "允许收发图片，包括答复中引用的项目内图片。",
+                    "Allows images, including project images referenced by replies.",
                 ));
                 ui.add_space(6.);
                 if primary(ui, tr(ctx, "允许连接", "Allow connection"), width, true) {
@@ -488,16 +585,19 @@ impl Chat {
                 ui.colored_label(
                     chrome::COMPLETED,
                     if matches!(self.stage, Stage::Working) {
-                        tr(ctx, "正在处理微信消息", "Processing a WeChat message")
+                        tr(ctx, "正在处理消息", "Processing a message")
                     } else {
-                        tr(ctx, "微信已连接", "WeChat connected")
+                        match self.channel {
+                            Channel::Wechat => tr(ctx, "微信已连接", "WeChat connected"),
+                            Channel::Feishu => tr(ctx, "飞书已连接", "Feishu connected"),
+                        }
                     },
                 );
                 ui.monospace(&self.thread);
                 ui.label(tr(
                     ctx,
-                    "在微信 ClawBot 私聊中发文字。关闭窗口仍保持连接。",
-                    "Send text in your private ClawBot chat. Closing this dialog keeps the connection active.",
+                    "在机器人私聊中发送文字或图片。关闭窗口仍保持连接。",
+                    "Send text or an image in the private bot chat. Closing this dialog keeps the connection active.",
                 ));
                 ui.add_space(6.);
                 if ui

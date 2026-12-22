@@ -296,7 +296,11 @@ if ($env:TEST_AGENT -ne 'Kimi') {
         };
         let exchange = std::thread::spawn(move || {
             let expected = "offline-ok 你好".repeat(if agent == Agent::Kimi { 1 } else { 800 });
-            ilink::exercise_reply(&expected, |text| Target::Composer.ask(&worker, text))
+            ilink::exercise_reply(&expected, |text| {
+                Target::Composer(".".into())
+                    .ask(&worker, text, None)
+                    .map(|r| r.text)
+            })
         });
         let start = Instant::now();
         let mut confirmed = false;

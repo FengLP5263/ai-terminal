@@ -17,7 +17,7 @@ pub(crate) use breadcrumbs::PathPicker;
 mod edit;
 mod tabs;
 pub use edit::ExitSaveStatus;
-pub use tabs::{DocumentTabs, SessionTab};
+pub use tabs::{DocumentTabs, SessionTab, TerminalAction};
 
 const PANEL_SNAP_DISTANCE: f32 = 24.0;
 const SEARCH_BUTTON_ID: &str = "project-file-search-toggle";
@@ -818,7 +818,7 @@ pub fn panel(
             egui::Frame::new()
                 .fill(Color32::from_gray(22))
                 .inner_margin(egui::Margin::symmetric(
-                    if width < 110.0 { 4 } else { 12 },
+                    ((width - 100.0) / 2.0).clamp(4.0, 12.0) as i8,
                     12,
                 )),
         )
@@ -833,32 +833,28 @@ pub fn panel(
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.spacing_mut().button_padding.x = 4.0;
                 ui.horizontal(|ui| {
-                    // Drop secondary actions one at a time before they overlap the tabs.
-                    let slots = ((ui.available_width() + 4.0) / (chrome::CONTROL + 4.0)) as usize;
-                    if slots < 3 {
-                        let size =
-                            egui::vec2(ui.available_width().min(chrome::CONTROL), chrome::CONTROL);
-                        ui.add_space((ui.available_width() - size.x).max(0.0));
-                        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                        if chrome::icon_at(
-                            ui,
-                            rect,
-                            egui::Id::new("project-panel-close"),
-                            chrome::ActionIcon::Close,
-                            locale.text("收起面板", "Close panel"),
-                        )
-                        .clicked()
-                        {
-                            *git_open = false;
-                            *files_open = false;
-                        }
-                        return;
-                    }
-                    let controls = (slots - 2).min(4);
-                    let available =
-                        ui.available_width() - controls as f32 * (chrome::CONTROL + 4.0) - 4.0;
+                    // Preserve the left-hand navigation as the divider moves right.
+                    // Budget for both views so switching to Git never shifts the tabs.
+                    let gap = ui.spacing().item_spacing.x;
+                    let width = ui.available_width();
+                    let slots = ((width + gap) / (chrome::CONTROL + gap)) as usize;
+                    let controls = slots.saturating_sub(2).min(4);
+                    let available = width - controls as f32 * (chrome::CONTROL + gap) - gap;
                     let font = font(ui);
                     let files_label = locale.text("文件", "Files");
+                    let git_icon = "\u{ec6f}";
+                    if slots < 2 {
+                        ui.spacing_mut().button_padding.x = 0.0;
+                        if available < 2.0 * (font.size + 4.0) {
+                            let (glyph, label) = if *files_open {
+                                (PROJECT_FILES_ICON, files_label)
+                            } else {
+                                (git_icon, "Git")
+                            };
+                            tab(ui, glyph, label, true, width.min(chrome::CONTROL), false);
+                            return;
+                        }
+                    }
                     let file_width = font.size
                         + ui.painter()
                             .layout_no_wrap(files_label.into(), font.clone(), chrome::TEXT)
@@ -888,7 +884,7 @@ pub fn panel(
                     }
                     if tab(
                         ui,
-                        "\u{ec6f}",
+                        git_icon,
                         "Git",
                         *git_open,
                         if show_labels { git_width } else { icon_width },
@@ -899,19 +895,26 @@ pub fn panel(
                         *git_open = true;
                         *files_open = false;
                     }
+                    if controls == 0 {
+                        return;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if toolbar_icon(
-                            ui,
-                            "project-panel-close",
-                            "\u{ea76}",
-                            locale.text("收起面板", "Close panel"),
-                        )
-                        .clicked()
+                        // Actions disappear from the right edge first.
+                        let file_actions = if *files_open { 2 } else { 0 };
+                        if controls >= file_actions + 2
+                            && toolbar_icon(
+                                ui,
+                                "project-panel-close",
+                                "\u{ea76}",
+                                locale.text("收起面板", "Close panel"),
+                            )
+                            .clicked()
                         {
                             *git_open = false;
                             *files_open = false;
+                            return;
                         }
-                        if controls >= 2
+                        if controls > file_actions
                             && toolbar_icon(
                                 ui,
                                 "project-panel-refresh",
@@ -926,42 +929,40 @@ pub fn panel(
                                 result.git.refresh = true;
                             }
                         }
-                        if *files_open && controls >= 3 {
-                            let collapse = toolbar_icon(
+                        if !*files_open {
+                            return;
+                        }
+                        if controls >= 2
+                            && toolbar_icon(
                                 ui,
                                 "project-file-collapse-all",
                                 "\u{eaf5}",
                                 locale.text("全部收起", "Collapse all folders"),
-                            );
-                            if collapse.clicked() {
-                                view.collapse_all(client);
-                            }
-                            if controls >= 4 && client.root.is_some() && !ui.is_sizing_pass() {
-                                let search = collapse.rect.translate(egui::vec2(
-                                    -chrome::CONTROL - ui.spacing().item_spacing.x,
-                                    0.0,
-                                ));
-                                let label = if view.search_open {
-                                    locale.text("收起搜索", "Hide file search")
+                            )
+                            .clicked()
+                        {
+                            view.collapse_all(client);
+                        }
+                        if client.root.is_some() && !ui.is_sizing_pass() {
+                            let label = if view.search_open {
+                                locale.text("收起搜索", "Hide file search")
+                            } else {
+                                locale.text("搜索文件和文件夹", "Search files and folders")
+                            };
+                            if chrome::icon_button(
+                                ui,
+                                egui::Id::new(SEARCH_BUTTON_ID),
+                                chrome::ActionIcon::Search,
+                                label,
+                            )
+                            .clicked()
+                            {
+                                if view.search_open {
+                                    view.hide_search(ui.ctx(), client);
                                 } else {
-                                    locale.text("搜索文件和文件夹", "Search files and folders")
-                                };
-                                if chrome::icon_at(
-                                    ui,
-                                    search,
-                                    egui::Id::new(SEARCH_BUTTON_ID),
-                                    chrome::ActionIcon::Search,
-                                    label,
-                                )
-                                .clicked()
-                                {
-                                    if view.search_open {
-                                        view.hide_search(ui.ctx(), client);
-                                    } else {
-                                        view.search_open = true;
-                                        view.search_focus_pending = true;
-                                        client.prepare_search();
-                                    }
+                                    view.search_open = true;
+                                    view.search_focus_pending = true;
+                                    client.prepare_search();
                                 }
                             }
                         }
@@ -1006,13 +1007,18 @@ fn panel_divider(ui: &mut egui::Ui, x: f32, id: egui::Id, visible: bool) {
 
 impl FileView {
     pub fn release_document(&mut self, ctx: &egui::Context) {
+        self.tabs.clear();
+        self.release_project(ctx);
+    }
+
+    pub fn release_project(&mut self, ctx: &egui::Context) {
         // A new session has fresh directory/search caches even for the same project.
         self.root = None;
         self.tree = Default::default();
         self.reveal_pending = None;
         self.reset_search(ctx);
         self.preview.clear(ctx);
-        self.tabs.clear();
+        self.tabs.keep_terminals();
         self.path_menu = Default::default();
         self.editors.release_clean(ctx);
     }
@@ -1093,6 +1099,41 @@ impl FileView {
         tabs.update(&mut readers);
     }
 
+    pub fn active_terminal(&self) -> Option<u64> {
+        self.tabs.active_terminal()
+    }
+
+    pub fn terminal_label(&self, id: u64) -> Option<std::borrow::Cow<'_, str>> {
+        self.tabs.terminal_label(id)
+    }
+
+    pub fn take_terminal_action(&mut self) -> Option<TerminalAction> {
+        self.tabs.take_terminal_action()
+    }
+
+    pub fn open_terminal(
+        &mut self,
+        ctx: &egui::Context,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+        id: u64,
+        shell: crate::model::Agent,
+        directory: PathBuf,
+    ) {
+        let (tabs, mut readers) = self.tab_readers(client, git);
+        tabs.open_terminal(ctx, &mut readers, id, shell, directory);
+    }
+
+    pub fn remove_terminal(
+        &mut self,
+        id: u64,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+    ) {
+        self.tabs.remove_terminal(id);
+        self.update_documents(client, git);
+    }
+
     pub fn has_documents(&self) -> bool {
         self.tabs.has_tabs()
     }
@@ -1112,8 +1153,8 @@ impl FileView {
         self.workspace(ui, client, git, None)
     }
 
-    /// Draw the tab strip even when the terminal is selected. The caller
-    /// owns the live terminal and draws it in the remaining space.
+    /// Keep the session pinned while there are additional tabs. With only
+    /// the main session, leave the entire area for its terminal.
     pub fn workspace(
         &mut self,
         ui: &mut egui::Ui,
@@ -1300,8 +1341,8 @@ impl FileView {
                 tabs.close_current(&ctx, &mut readers, true);
             }
         } else {
-            let locale = i18n::locale(&ctx);
-            chrome::document_notice(ui, locale.text("正在读取文件差异…", "Reading file diff…"));
+            document_surface(ui);
+            crate::git_ui::diff::loading(ui);
         }
         if let Some(action) = action {
             tabs.apply(&ctx, &mut readers, action);
@@ -1349,6 +1390,7 @@ fn file_placeholder(
                 chrome::WAITING,
                 Some(locale.text("重新加载", "Reload")),
             )
+            .clicked()
         {
             client.reload_file();
         }
@@ -1457,9 +1499,20 @@ fn document_close(
     if response.hovered() {
         ui.painter().rect_filled(hit.shrink(3.0), 3, chrome::HOVER);
     }
-    if dirty && !response.hovered() {
+    paint_close_indicator(ui, hit, dirty, show_close, response.hovered());
+    response.clicked()
+}
+
+fn paint_close_indicator(
+    ui: &egui::Ui,
+    hit: egui::Rect,
+    dirty: bool,
+    show_close: bool,
+    hovered: bool,
+) {
+    if dirty && !hovered {
         ui.painter().circle_filled(hit.center(), 3.4, chrome::TEXT);
-    } else if show_close || response.hovered() {
+    } else if show_close || hovered {
         chrome::paint_action(
             ui.painter(),
             egui::Rect::from_center_size(hit.center(), egui::Vec2::splat(13.0)),
@@ -1467,7 +1520,6 @@ fn document_close(
             chrome::SECONDARY,
         );
     }
-    response.clicked()
 }
 
 fn browser_result(ui: &mut egui::Ui, client: &mut FileClient) {

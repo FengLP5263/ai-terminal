@@ -1681,6 +1681,60 @@ fn selecting_a_folder_match_reveals_its_contents_in_the_tree() {
 }
 
 #[test]
+fn narrow_project_panel_keeps_navigation_before_right_hand_actions() {
+    let mut f = Fixture::new();
+    let width = 1000.;
+    let resize = |f: &mut Fixture, size: f32| {
+        f.ctx
+            .data_mut(|data| data.insert_persisted(egui::Id::new("project-panel-divider"), size));
+        f.frame(vec![], width);
+        f.frame(vec![], width)
+    };
+    let actions = |f: &Fixture| {
+        [
+            "project-file-search-toggle",
+            "project-file-collapse-all",
+            "project-panel-refresh",
+            "project-panel-close",
+        ]
+        .map(|name| f.ctx.read_response(egui::Id::new(name)).is_some())
+    };
+    for (size, count) in [
+        (240., 4),
+        (210., 3),
+        (170., 2),
+        (130., 1),
+        (112., 0),
+        (70., 0),
+    ] {
+        let out = resize(&mut f, size);
+        let files = text_rect(&out, "\u{ea83}").unwrap();
+        let git = text_rect(&out, "\u{ec6f}").unwrap();
+        assert!(
+            files.left() >= f.document_right && files.right() < git.left() && git.right() <= width
+        );
+        assert_eq!(
+            actions(&f),
+            std::array::from_fn(|i| i < count),
+            "panel width {size}"
+        );
+    }
+    let out = resize(&mut f, 112.);
+    f.click(text_rect(&out, "\u{ec6f}").unwrap().center(), width);
+    assert!(f.git_open && !f.files_open);
+    assert_eq!(actions(&f), [false; 4]);
+    let out = resize(&mut f, 30.);
+    assert!(text_rect(&out, "\u{ec6f}").is_some());
+    assert_eq!(actions(&f), [false; 4]);
+    let out = resize(&mut f, 130.);
+    assert_eq!(actions(&f), [false, false, true, false]);
+    f.click(text_rect(&out, "\u{ea83}").unwrap().center(), width);
+    assert!(f.files_open && !f.git_open);
+    resize(&mut f, 340.);
+    assert_eq!(actions(&f), [true; 4]);
+}
+
+#[test]
 fn panel_tabs_are_exclusive_and_the_files_entry_exists_outside_git() {
     let mut f = Fixture::new();
     f.frame(vec![], 1000.0);
@@ -2987,10 +3041,11 @@ fn named_project_entry_uses_the_tree_root_and_opens_when_its_text_is_clicked() {
     let project = Path::new("C:/Workspace/项目文件 ❤️ long project name");
     let directory = project.join("src");
     let status = ai_terminal::status::Status::default();
-    for (width, zoom) in [(320.0, 1.0), (540.0, 1.33), (1100.0, 2.0)] {
+    for (width, zoom) in [(180.0, 0.94), (320.0, 1.0), (540.0, 1.33), (1100.0, 2.0)] {
         ctx.set_zoom_factor(zoom);
         let mut git_open = true;
         let mut files_open = false;
+        let add_rect = std::cell::Cell::new(Rect::NOTHING);
         let mut frame = |events| {
             ctx.run_ui(
                 egui::RawInput {
@@ -2999,7 +3054,7 @@ fn named_project_entry_uses_the_tree_root_and_opens_when_its_text_is_clicked() {
                     ..Default::default()
                 },
                 |ui| {
-                    ai_terminal::git_ui::header_with_files(
+                    ai_terminal::git_ui::session_header(
                         ui,
                         ai_terminal::git_ui::Header {
                             name: "Shell",
@@ -3011,6 +3066,14 @@ fn named_project_entry_uses_the_tree_root_and_opens_when_its_text_is_clicked() {
                         &mut git_open,
                         &mut files_open,
                         Some(project),
+                        "fixture",
+                    );
+                    // Capture the current pass. The previous one can have a different zoom.
+                    add_rect.set(
+                        ui.ctx()
+                            .read_response(egui::Id::new(("new-terminal-tab", "fixture")))
+                            .unwrap()
+                            .rect,
                     );
                     ui.label("TERMINAL");
                 },
@@ -3020,7 +3083,14 @@ fn named_project_entry_uses_the_tree_root_and_opens_when_its_text_is_clicked() {
         let output = frame(vec![]);
         let label = text_rect(&output, project.file_name().unwrap().to_str().unwrap()).unwrap();
         let scale = text_rect(&output, &format!("{:.0}%", zoom * 100.0)).unwrap();
-        assert!(label.right() <= scale.left() && label.top() < 40.0);
+        let add = add_rect.get();
+        assert_eq!(add.size(), egui::Vec2::splat(ai_terminal::chrome::CONTROL));
+        assert!(
+            label.right() <= add.left() && add.right() <= scale.left(),
+            "width {width} project {label:?} button {add:?} scale {scale:?}"
+        );
+        assert!((scale.center().y - add.center().y).abs() < 2.0);
+        assert!(label.top() < 40.0);
         if width > 540.0 {
             let state = text_rect(
                 &output,
@@ -3028,8 +3098,8 @@ fn named_project_entry_uses_the_tree_root_and_opens_when_its_text_is_clicked() {
             )
             .unwrap();
             assert!(
-                label.right() <= state.left() && state.right() <= scale.left(),
-                "Expected folder, status, zoom order"
+                label.right() <= state.left() && state.right() <= add.left(),
+                "Expected folder, status, new terminal, zoom order"
             );
         }
         assert!(text_rect(&output, "TERMINAL").unwrap().top() < 50.0);
@@ -4379,5 +4449,307 @@ fn html_preview_buttons_keep_their_bounds_at_hover_edges() {
                 }
             }
         }
+    }
+}
+
+impl Fixture {
+    fn drag_tab(&mut self, start: Pos2, end: Pos2, width: f32, escape: bool) -> egui::FullOutput {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(start), button(start, true)], width);
+        self.frame(vec![Event::PointerMoved(start.lerp(end, 0.4))], width);
+        self.frame(vec![Event::PointerMoved(end)], width);
+        if escape {
+            self.frame(
+                vec![Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                width,
+            );
+        }
+        self.frame(vec![button(end, false)], width);
+        self.frame(vec![], width)
+    }
+}
+
+#[test]
+fn tabs_highlight_on_mouse_down_before_movement_or_activation() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    f.session = Some("Workspace");
+    let width = 960.;
+    let path = Path::new("package.json");
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    f.editor(path, width);
+    f.view.open_terminal(
+        &f.ctx,
+        &mut f.client,
+        None,
+        71,
+        Agent::Cmd,
+        f.root.path().to_owned(),
+    );
+    let background = |out: &egui::FullOutput, pos: Pos2| {
+        out.shapes.iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.contains(pos) && r.rect.width() < 200. && r.rect.height() >= 35. =>
+            {
+                Some(r.fill)
+            }
+            _ => None,
+        })
+    };
+    let active_lines = |out: &egui::FullOutput| {
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == ai_terminal::chrome::WORKING
+                        && points[0].y == points[1].y
+                        && points[0].y < 5.0 =>
+                {
+                    Some(*points)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let out = f.frame(vec![], width);
+    let cmd = text_rect(&out, "CMD").unwrap().center();
+    let active = background(&out, cmd).unwrap();
+    for (label, current) in [
+        ("CMD", Some(71)),
+        ("package.json", Some(71)),
+        ("Workspace", None),
+        ("CMD", None),
+    ] {
+        let out = f.frame(vec![], width);
+        let pos = text_rect(&out, label).unwrap().center();
+        let hover = f.frame(vec![Event::PointerMoved(pos)], width);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        let down = f.frame(vec![button(true)], width);
+        assert_eq!(active_lines(&down).len(), 1);
+        assert_eq!(active_lines(&down), active_lines(&hover));
+        let pressed = background(&down, pos).unwrap();
+        assert_ne!(Some(pressed), background(&hover, pos), "{label}");
+        assert_ne!(pressed, active);
+        assert!(pressed.b() > active.b() && pressed.b() > pressed.r());
+        let held = f.frame(vec![], width);
+        assert_eq!(background(&held, pos), Some(pressed));
+        assert_eq!(f.view.active_terminal(), current);
+        f.frame(vec![button(false)], width);
+        let selected = f.frame(vec![], width);
+        assert_eq!(background(&selected, pos), Some(active), "{label}");
+    }
+    assert_eq!(f.view.active_terminal(), Some(71));
+}
+
+#[test]
+fn shell_tabs_share_the_strip_and_drag_keeps_selection_and_drafts() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    f.session = Some("Workspace");
+    let width = 960.;
+    let session = egui::Id::new("project-session-tab");
+    let solo = f.frame(vec![], width);
+    assert!(f.ctx.read_response(session).is_none());
+    assert!(text_rect(&solo, "TERMINAL").unwrap().top() < 4.);
+    let draft = Path::new("first.txt");
+    std::fs::write(f.root.path().join(draft), "").unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, draft);
+    let editor = f.editor(draft, width);
+    let pinned = f.ctx.read_response(session).unwrap().rect;
+    assert!(
+        f.ctx
+            .read_response(egui::Id::new(("new-terminal-tab", "fixture")))
+            .is_none()
+    );
+    f.click(editor.rect.left_top() + egui::vec2(6., 6.), width);
+    f.frame(vec![Event::Text("preserved".into())], width);
+    let directory = f.root.path().to_owned();
+    f.view.open_terminal(
+        &f.ctx,
+        &mut f.client,
+        None,
+        71,
+        Agent::Cmd,
+        directory.clone(),
+    );
+    f.view
+        .open_document(&f.ctx, &mut f.client, None, Path::new("package.json"));
+    f.editor(Path::new("package.json"), width);
+    f.view
+        .open_terminal(&f.ctx, &mut f.client, None, 72, Agent::Cmd, directory);
+    assert!(f.client.file.is_none() && !f.view.document_active());
+    let output = f.frame(vec![], width);
+    let center = |out: &egui::FullOutput, name: &str| text_rect(out, name).unwrap().center();
+    let first = center(&output, "first.txt");
+    let last = center(&output, "CMD 2");
+    // Grab the name away from the center, then hold between slots. Both
+    // the filename and the unsaved dot must follow the pointer into the foreground.
+    let press = first - egui::vec2(13., 5.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: PointerButton::Primary,
+        modifiers: Modifiers::NONE,
+    };
+    let cmd = center(&output, "CMD");
+    let pitch = pinned.width();
+    let delta = egui::vec2(2.75 * pitch, 10.);
+    let pointer = press + delta;
+    let dot = |out: &egui::FullOutput| {
+        out.shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Circle(c) if (c.radius - 3.4).abs() < 0.01 => Some(c.center),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let initial_dot = dot(&output);
+    f.frame(vec![Event::PointerMoved(press), button(press, true)], width);
+    let lifted = f.frame(
+        vec![Event::PointerMoved(press + egui::vec2(30., 3.))],
+        width,
+    );
+    assert!((center(&lifted, "first.txt") - first - egui::vec2(30., 3.)).length() < 1.);
+    let mut held = f.frame(vec![Event::PointerMoved(pointer)], width);
+    for _ in 0..4 {
+        assert!((center(&held, "first.txt") - first - delta).length() < 1.);
+        assert!((dot(&held) - initial_dot - delta).length() < 1.);
+        assert!((center(&held, "CMD").x - cmd.x + pitch).abs() < 1.);
+        assert!((center(&held, "CMD 2").x - last.x + pitch).abs() < 1.);
+        assert_eq!(
+            held.shapes
+                .iter()
+                .filter(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.job.text == "first.txt"))
+                .count(),
+            1
+        );
+        assert_eq!(f.view.active_terminal(), Some(72));
+        held = f.frame(vec![], width);
+    }
+    let outside = pointer + egui::vec2(0., 80.);
+    let away = f.frame(vec![Event::PointerMoved(outside)], width);
+    assert!((center(&away, "first.txt") - first - (outside - press)).length() < 1.);
+    assert_eq!(center(&away, "CMD"), cmd);
+    f.frame(vec![Event::PointerMoved(pointer)], width);
+    f.frame(vec![button(pointer, false)], width);
+    let output = f.frame(vec![], width);
+    assert!(center(&output, "first.txt").x > center(&output, "CMD 2").x);
+    assert_eq!(f.view.active_terminal(), Some(72));
+    let output = f.drag_tab(center(&output, "CMD 2"), first, width, false);
+    assert!(center(&output, "CMD 2").x < center(&output, "CMD").x);
+    assert_eq!(f.view.active_terminal(), Some(72));
+    let output = f.drag_tab(first, last, width, true);
+    assert!(center(&output, "CMD 2").x < center(&output, "CMD").x);
+    let output = f.drag_tab(first, last + egui::vec2(0., 95.), width, false);
+    assert!(center(&output, "CMD 2").x < center(&output, "CMD").x);
+    assert_eq!(
+        f.ctx
+            .read_response(egui::Id::new("project-session-tab"))
+            .unwrap()
+            .rect,
+        pinned
+    );
+    f.click(center(&output, "first.txt"), width);
+    f.editor(draft, width);
+    let output = f.frame(vec![], width);
+    assert!(text_rect(&output, "preserved").is_some());
+    let output = f.drag_tab(
+        center(&output, "package.json"),
+        center(&output, "first.txt"),
+        width,
+        false,
+    );
+    assert!(center(&output, "package.json").x > center(&output, "first.txt").x);
+    assert_eq!(f.client.file.as_ref().unwrap().path, draft);
+    assert!(f.view.has_unsaved_edits());
+    f.view.remove_terminal(71, &mut f.client, None);
+    assert!(f.view.terminal_label(71).is_none());
+    assert_eq!(f.view.terminal_label(72).as_deref(), Some("CMD 2"));
+    assert_eq!(f.client.file.as_ref().unwrap().path, draft);
+    let output = f.frame(vec![], width);
+    f.click(center(&output, "CMD 2"), width);
+    assert_eq!(f.view.active_terminal(), Some(72));
+    assert!(f.view.close_document(&f.ctx, &mut f.client, None, false));
+    assert_eq!(f.view.active_terminal(), Some(72));
+    f.view.release_project(&f.ctx);
+    assert_eq!(f.view.active_terminal(), Some(72));
+    f.view.remove_terminal(72, &mut f.client, None);
+    assert!(f.view.active_terminal().is_none() && !f.view.document_active());
+}
+
+#[test]
+fn dragging_at_either_edge_scrolls_past_the_visible_tabs() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    f.session = Some("Workspace");
+    let width = 500.;
+    for id in 1..=7 {
+        f.view.open_terminal(
+            &f.ctx,
+            &mut f.client,
+            None,
+            id,
+            Agent::Cmd,
+            f.root.path().to_owned(),
+        );
+    }
+    // Let the initial reveal scroll the active tab into the viewport.
+    for _ in 0..4 {
+        f.frame(vec![], width);
+    }
+    let mut output = f.frame(vec![], width);
+    let pinned = f
+        .ctx
+        .read_response(egui::Id::new("project-session-tab"))
+        .unwrap()
+        .rect;
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: PointerButton::Primary,
+        modifiers: Modifiers::NONE,
+    };
+    for left in [true, false] {
+        let start = text_rect(&output, "CMD 7").unwrap().center();
+        assert!(start.x > pinned.right() && start.x < width);
+        let x = if left {
+            pinned.right() + 4.
+        } else {
+            width - 10.
+        };
+        let end = egui::pos2(x, start.y);
+        f.frame(vec![Event::PointerMoved(start), button(start, true)], width);
+        f.frame(vec![Event::PointerMoved(start.lerp(end, 0.5))], width);
+        f.frame(vec![Event::PointerMoved(end)], width);
+        for _ in 0..85 {
+            f.frame(vec![], width);
+        }
+        f.frame(vec![button(end, false)], width);
+        output = f.frame(vec![], width);
+        let moved = text_rect(&output, "CMD 7").unwrap().center();
+        let neighbor = text_rect(&output, if left { "CMD" } else { "CMD 6" })
+            .unwrap()
+            .center();
+        assert!(moved.x > pinned.right() && moved.x < width, "{moved:?}");
+        assert_eq!(moved.x < neighbor.x, left, "{moved:?} {neighbor:?}");
+        assert_eq!(f.view.active_terminal(), Some(7));
     }
 }

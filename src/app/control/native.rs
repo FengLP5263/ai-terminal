@@ -760,7 +760,7 @@ impl App {
                         "Save or discard the open file edit before quitting",
                     ));
                 }
-                if !force && self.sessions.iter().any(|s| s.backend.is_some()) {
+                if !force && self.sessions.iter().any(|s| s.has_live_terminals()) {
                     return Err(ApiError::new(
                         "session_running",
                         "Quitting stops this manager's owned terminals; use --force",
