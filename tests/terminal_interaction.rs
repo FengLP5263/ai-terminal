@@ -64,11 +64,17 @@ fn frame_with_selection(
         ..Default::default()
     };
     ctx.run_ui(input, |ui| {
+        let mut link = None;
         let view = TerminalView::new(ui, backend)
+            .capture_path_link(&mut link)
             .set_focus(true)
             .set_drag_selection(drag_selection)
             .set_size(egui::vec2(780.0, 460.0));
         let rect = ui.add(view).rect;
+        if let Some(path) = link {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(egui::Id::new("clicked-path"), path));
+        }
         ui.ctx()
             .data_mut(|data| data.insert_temp(egui::Id::new("terminal-test-rect"), rect));
         if discard && ui.ctx().current_pass_index() == 0 {
@@ -899,6 +905,46 @@ fn coding_cli_left_drag_selects_and_copies_without_sending_mouse_or_interrupt() 
         );
         // A sentinel reaches the raw console first only if dragging/copying did
         // not leak a mouse report or Ctrl+C into the running application.
+        backend.process_command(egui_term::BackendCommand::Write(b"z".to_vec()));
+        wait_text(&mut backend, "REPORT_0_7A");
+    }
+}
+
+#[test]
+fn terminal_links_open_only_on_click_and_keep_tui_drag_selection_local() {
+    for (row, expected) in [
+        (1.5, "output/im-menu/preview/Start-Preview.cmd"),
+        (2.5, "docs/中文 指南.md"),
+    ] {
+        let ctx = egui::Context::default();
+        let mut backend = mouse_terminal(&ctx, "links");
+        frame_with_selection(&ctx, &mut backend, vec![], false, true, true);
+        wait_text(&mut backend, "LINKS_READY");
+        frame_with_selection(&ctx, &mut backend, vec![], false, true, true);
+        let rect: egui::Rect =
+            ctx.data(|data| data.get_temp(egui::Id::new("terminal-test-rect")).unwrap());
+        let size = backend.last_content().terminal_size;
+        let pos = rect.min + egui::vec2(8.5 * size.cell_width, row * size.cell_height);
+        let end = pos + egui::vec2(6. * size.cell_width, 0.);
+        let clicked = || ctx.data(|data| data.get_temp::<String>(egui::Id::new("clicked-path")));
+        let mut send = |e| frame_with_selection(&ctx, &mut backend, vec![e], false, true, true);
+        assert_eq!(
+            send(Event::PointerMoved(pos)).platform_output.cursor_icon,
+            egui::CursorIcon::PointingHand
+        );
+        send(pointer_button(pos, true, Modifiers::NONE));
+        send(Event::PointerMoved(end));
+        send(pointer_button(end, false, Modifiers::NONE));
+        assert_eq!(clicked(), None);
+        assert!(!backend.selectable_content().is_empty());
+        for e in [
+            Event::PointerMoved(pos),
+            pointer_button(pos, true, Modifiers::NONE),
+            pointer_button(pos, false, Modifiers::NONE),
+        ] {
+            frame_with_selection(&ctx, &mut backend, vec![e], false, true, true);
+        }
+        assert_eq!(clicked().as_deref(), Some(expected));
         backend.process_command(egui_term::BackendCommand::Write(b"z".to_vec()));
         wait_text(&mut backend, "REPORT_0_7A");
     }

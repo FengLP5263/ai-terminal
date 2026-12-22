@@ -2,6 +2,16 @@
 
 [简体中文](SKILL.md) | English
 
+When a release changes a core workflow, entry point or platform requirement, review both READMEs. Check the quick start, screenshots and navigation links against the shipped UI. Mark any development-only behavior separately.
+
+## Interaction layout
+
+Prefer `chrome::tab_button` for tabs and filters in a row. For custom controls, allocate the hit area first and paint feedback inside it. Reserve the same border, padding, font size and icon slots across states. Reserve space for the widest displayed count. Borders or close buttons appearing on hover must keep adjacent content in place. Test intentional reflow from dragging or changing content separately.
+
+Add [interaction layout tests](../ai-terminal-testing/SKILL.en.md#interaction-layout-tests) for new or changed controls.
+
+## Development workflow
+
 When user-visible behavior changes, update the sample and coverage mapping in `tests/fixtures/preview/`. Run `.\scripts\windows\project.ps1 preview` to build and open an isolated Windows acceptance project. Git Bash can delegate the launch. POSIX accepts `-GenerateOnly` for data generation.
 
 Read root [AGENTS.en.md](../../../AGENTS.en.md) and the architecture records. Windows x64 requires Rust stable MSVC and C++ Build Tools/SDK; governance and packaging need Python 3.11+. Prefer PATH; the ignored `.tools/env.ps1` is optional. Do not record personal tool paths in tracked files.

@@ -145,7 +145,8 @@ fn linked(metadata: &fs::Metadata) -> bool {
 fn relative(path: &Path) -> bool {
     path.components().all(|c| matches!(c, Component::Normal(_)))
 }
-pub(crate) fn resolve(root: &Path, path: &Path) -> Result<PathBuf, FileError> {
+/// Check a project-relative path on a worker thread, rejecting reparse points.
+pub fn resolve(root: &Path, path: &Path) -> Result<PathBuf, FileError> {
     if !relative(path) {
         return Err(FileError::OutsideProject);
     }

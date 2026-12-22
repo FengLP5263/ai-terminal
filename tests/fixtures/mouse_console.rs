@@ -55,7 +55,10 @@ fn main() {
         },
         if sgr { "\x1b[?1006h" } else { "" }
     );
-    if mode != "pager" && mode != "composer" {
+    if mode == "links" {
+        print!("\r\nOpen (\x1b[4;94moutput/im-menu/preview/Start-Preview.cmd\x1b[0m)\r\n");
+        print!("File (\x1b[4mdocs/中文 指南.md\x1b[0m)\r\nLINKS_READY\r\n");
+    } else if mode != "pager" && mode != "composer" {
         print!("\r\nSELECT_ME local selection fixture\r\n");
     }
     std::io::stdout().flush().unwrap();

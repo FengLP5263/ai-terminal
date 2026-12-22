@@ -9,6 +9,14 @@ description: 验证 ai-terminal 的离线 Rust 回归、治理脚本、Windows �
 
 简体中文 | [English](SKILL.en.md)
 
+## 交互布局回归
+
+- 用正式控件和主题在同一个 egui 上下文中预热并记录基准。依次移入每个控件、停留一帧、按下、松开、移出，再反向切换。覆盖中英文、100% 和至少一档非整数缩放，允许换行的布局加测临界宽度。
+- 固定内容和可用宽度，逐帧比较点击区域、图标、文字和相邻控件的矩形。验证悬停有反馈、按下不误切换、松开只触发目标。动态计数覆盖位数变化。切换内容导致弹窗重新居中时，按容器相对坐标核对，另测同一选项内悬停时的绝对位置。
+- 现有用例包括 `tab_button_keeps_hit_targets_in_place_across_states`、`channel_labels_stay_put_on_hover_press_and_selection`、`git_view_tabs_stay_put_during_hover_click_and_refresh` 和 `hovering_filters_keeps_every_label_in_place`。执行 `scripts/windows/project.ps1 ci` 并用原生连续截图复核。
+
+## 其他验收项目
+
 侧栏悬停表情：`cargo test --offline --locked --test ui_text --test sidebar_interaction` 核对原始多行内容、完整字素簇、原生彩色纹理及窄宽度换行。构建／运行 sidebar_tooltip_probe 的命令见 scripts/README.md；目视检查展开／收起侧栏在 100%／114%／200% 的六张侧栏及两张顶部提示原生 PNG 及正常退出。名称、长路径、组名和状态均为固定样例；不创建 PTY、不启动 Agent／模型、不读用户配置或注入系统输入。合成悬停不能代替真实 Agent 任务验收。
 
 终端链接回归 `cargo test --offline --locked -p egui_term --lib opening_link_releases_grid` 使用有十秒截止时间的独立测试进程、无 profile PowerShell 和固定 example.invalid 文本；检查无悬停时不启动、已识别目标准确、启动器回调期间两把 FairMutex 锁均已释放、后续滚动／同步可用。注入启动器，不打开浏览器、不发送模型请求；旧重复加锁路径必须超时失败，原生 smoke 与截图另行核对。

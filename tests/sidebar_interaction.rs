@@ -1188,6 +1188,58 @@ fn held_card_scrolls_long_lists_at_the_edge_and_stops_after_cancel() {
 }
 
 #[test]
+fn remote_chat_submenu_targets_the_clicked_agent_and_channel() {
+    use ai_terminal::i18n::{self, Language};
+    use sidebar::RemoteChannel;
+    for (collapsed, language, title) in [
+        (false, Language::ZhCn, "远程对话"),
+        (true, Language::En, "Remote chat"),
+    ] {
+        for (id, choice) in [
+            ("b", Some(RemoteChannel::Wechat)),
+            ("b", Some(RemoteChannel::Feishu)),
+            ("a", None),
+            ("c", None),
+        ] {
+            let mut h = Harness::new();
+            h.activity = Activity::Exited;
+            i18n::apply(&h.ctx, language);
+            h.frame(vec![], collapsed);
+            let pos = h.row(id).center();
+            for pressed in [true, false] {
+                h.frame(
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Secondary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                    collapsed,
+                );
+            }
+            h.frame(vec![], collapsed);
+            let menu = text_rect(h.output.as_ref().unwrap(), title);
+            let Some(channel) = choice else {
+                assert!(menu.is_none());
+                continue;
+            };
+            let actions = h.click(menu.unwrap().center(), collapsed);
+            assert!(actions.remote_chat.is_none());
+            h.frame(vec![], collapsed);
+            let item = text_rect(h.output.as_ref().unwrap(), channel.label(&h.ctx)).unwrap();
+            let actions = h.click(item.center(), collapsed);
+            assert_eq!(actions.remote_chat, Some((id.to_owned(), channel)));
+            assert!(
+                actions.select.is_none() && actions.close.is_none() && actions.rename.is_none()
+            );
+        }
+    }
+}
+
+#[test]
 fn session_context_menu_groups_without_selecting_or_closing_a_terminal() {
     use sidebar::GroupAction;
     for collapsed in [false, true] {

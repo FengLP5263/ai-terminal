@@ -101,6 +101,38 @@
         640,
         640
       ]
+    },
+    {
+      "name": "wechat.svg",
+      "source": "https://raw.githubusercontent.com/arco-design/arco-design/f8cc4be8ad838902f14df4ca53892dcaf0343068/icon/_svgs/logo/outline/wechat.svg",
+      "sha256": "5f33560cd509ad7e51a64057346681cdb1500c89029a3d63cc7266bdc5949979",
+      "bytes": 3161,
+      "repository": "https://github.com/arco-design/arco-design",
+      "revision": "f8cc4be8ad838902f14df4ca53892dcaf0343068",
+      "license": "MIT",
+      "license_file": "LICENSE-arco-design",
+      "retrieved": "2026-12-22",
+      "dimensions": [
+        48,
+        48
+      ],
+      "transform": "Unmodified SVG. Render currentColor in WeChat green (#07C160)."
+    },
+    {
+      "name": "feishu.svg",
+      "source": "https://raw.githubusercontent.com/arco-design/arco-design/f8cc4be8ad838902f14df4ca53892dcaf0343068/icon/_svgs/logo/color/lark-color.svg",
+      "sha256": "d82c032967f239255e8adc510c552f257bec3a3d48a2d556d64b1399f14097d2",
+      "bytes": 3594,
+      "repository": "https://github.com/arco-design/arco-design",
+      "revision": "f8cc4be8ad838902f14df4ca53892dcaf0343068",
+      "license": "MIT",
+      "license_file": "LICENSE-arco-design",
+      "retrieved": "2026-12-22",
+      "dimensions": [
+        32,
+        32
+      ],
+      "transform": "Unmodified Lark (Feishu) color SVG."
     }
   ],
   "scope": "Per-file provenance and license declarations; product names and marks remain with their respective owners."

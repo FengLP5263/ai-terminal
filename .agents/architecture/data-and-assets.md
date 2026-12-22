@@ -2,6 +2,8 @@
 
 简体中文 | [English](data-and-assets.en.md)
 
+中英文 README 的工作区、Git 差异与 Markdown 截图由 Release 构建的 `examples/readme_capture.rs` 调用会话顶栏和工作区控件生成。文档视图的 PowerShell 标签为展示样例，仅启动不加载用户配置的样例终端。保留原生 PNG 字节，在 `assets/readme/SOURCE.json` 中逐图更新记录。应用版本标识构建基线，开发版截图可能包含该次发行后的变化。
+
 0.26.0 采用 Qoder IDE 1.106.3 内置的 AIcoding Seti 文件主题。assets/file-icons/SOURCE.json 记录标注 MIT 的扩展清单、上游 WOFF／主题／许可、从 WOFF 解包的运行时字体，以及从同一安装包内置扩展提取的文件名关联。appearance 注册独立图标字体，egui 按主题的 150% 字形尺寸和当前显示密度绘制。ZIP 保留扩展清单与原始许可声明，旧文件图标制品可继续校验。
 
 未发布：预览恢复记录仅保存在会话内存中。保留路径、有限分页游标、视图控件以及音视频进度和音量。隐藏预览释放正文、解码器和纹理，退出时丢弃恢复记录，无会话文件格式改动。
@@ -40,7 +42,7 @@ runtime/ 保存会话级 hook 配置；桥 token 只在进程环境和短消息�
 - assets/fonts/Hack-*.ttf：官方 v3.003，可选 0.4.8 字体；来源、大小和 SHA-256 在 SOURCE.json，原许可证 LICENSE.md。
 - assets/fonts/JetBrainsMono-*.ttf：官方 v2.304 的四种原始静态字形，默认英文字体；SOURCE.json 固定提交、归档和逐文件 SHA-256，原始 SIL OFL 1.1 在 LICENSE-JetBrainsMono.txt。
 - assets/branding：项目原创 B「会话叠窗」图标，SVG 与用户选定源字节相同，PNG／ICO 为固定导出；SOURCE.json 记录大小和 SHA-256，治理检查逐项核对。
-- assets/icons：OpenAI／Claude／Qoder 来自 Lobe Icons（MIT）；Kimi Code／ZCode 使用各自官方仓库的产品图标，TRAE 使用官方 CLI 文档站的图标。SOURCE.json 逐文件记录来源、许可声明、原始尺寸、变换、大小与 SHA-256，不跨来源套用许可证。
+- assets/icons：OpenAI／Claude／Qoder 来自 Lobe Icons（MIT）；Kimi Code／ZCode 使用各自官方仓库的产品图标，TRAE 使用官方 CLI 文档站的图标。远程对话的微信和飞书图标使用 Arco Design（MIT）的 SVG，随应用嵌入并按需渲染。SOURCE.json 逐文件记录来源、许可声明、原始尺寸、变换、大小与 SHA-256，不跨来源套用许可证。
 - Windows 中文／UI／emoji 字体读取系统字体。Markdown 正文优先使用 Segoe UI 和 Microsoft YaHei UI（msyh.ttc），标题和强调分别使用 seguisb.ttf 和 segoeuib.ttf，中文粗体使用 msyhbd.ttc。源码、差异与代码块的中文优先使用新宋体（simsun.ttc）。这些字体集合取索引 1，缺失时沿用原有回退字体。系统字体不复制到 Git 或交付包。
 - vendor/egui_term：MIT，上游固定 revision 和本地补丁记录在 UPSTREAM.md。
 - 其他 Cargo 依赖：见 Cargo.lock 和 THIRD_PARTY_NOTICES.md；打包生成依赖清单并收集本机可获得的许可证。

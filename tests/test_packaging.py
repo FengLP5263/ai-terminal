@@ -59,13 +59,16 @@ class ArchiveVerification(unittest.TestCase):
             source=packaging.ROOT/'assets/icons'
             self.assertEqual((source/'SOURCE.json').read_bytes(),(bundled/'SOURCE.json').read_bytes())
             records=json.loads((bundled/'SOURCE.json').read_text(encoding='utf-8'))['files']
-            self.assertEqual(len(records),6)
+            self.assertCountEqual(
+                (record['name'] for record in records),
+                (path.name for path in source.iterdir() if path.suffix in {'.png', '.svg'}),
+            )
             for record in records:
+                self.assertTrue(record['source'].startswith('https://'))
                 license_file=record.get('license_file')
                 if license_file:
                     self.assertEqual((source/license_file).read_bytes(),(bundled/license_file).read_bytes())
                 else:
-                    self.assertTrue(record['source'].startswith('https://'))
                     self.assertIn('no standalone license',record['license'])
 
     def test_seti_icons_preserve_original_notices_and_reject_changed_font(self):

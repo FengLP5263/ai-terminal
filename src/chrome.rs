@@ -261,6 +261,32 @@ pub(crate) fn document_bar(ui: &mut egui::Ui, salt: &'static str, height: f32) -
     bar
 }
 
+/// Preserve the idle inset. egui computes margins from the theme's stroke and
+/// expansion *before* applying a button's own stroke override.
+pub fn tab_button(selected: bool, button: egui::Button<'_>) -> impl egui::Widget + '_ {
+    move |ui: &mut egui::Ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        let original = widgets.clone();
+        for state in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+            &mut widgets.open,
+        ] {
+            state.bg_stroke.width = original.inactive.bg_stroke.width;
+            state.expansion = 0.0;
+        }
+        let response = ui.add(
+            button
+                .selected(selected)
+                .frame_when_inactive(selected)
+                .stroke(Stroke::NONE),
+        );
+        ui.visuals_mut().widgets = original;
+        response
+    }
+}
+
 pub(crate) fn document_button(label: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(label.into())
         .small()
@@ -422,4 +448,56 @@ fn tint(color: crate::model::SessionColor, amount: f32) -> Color32 {
         .rgb()
         .map(|v| (18.0 + (v as f32 - 18.0) * amount).round() as u8);
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_button_keeps_hit_targets_in_place_across_states() {
+        let ctx = egui::Context::default();
+        crate::appearance::setup(&ctx);
+        for zoom in [1.0, 1.33] {
+            ctx.set_zoom_factor(zoom);
+            let frame = |selected, events| {
+                let mut areas = None;
+                let _ = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        crate::dialogs::body(ui);
+                        ui.visuals_mut().widgets.hovered.bg_stroke.width = 3.0;
+                        ui.horizontal(|ui| {
+                            areas = Some(["First", "Second"].map(|label| {
+                                let response =
+                                    ui.add(tab_button(label == selected, egui::Button::new(label)));
+                                (response.rect, response.interact_rect)
+                            }));
+                        });
+                    },
+                );
+                areas.unwrap()
+            };
+            frame("Second", vec![]);
+            let baseline = frame("Second", vec![]);
+            let pos = baseline[0].1.center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for (selected, event) in [
+                ("Second", egui::Event::PointerMoved(pos)),
+                ("Second", button(true)),
+                ("Second", button(false)),
+                ("First", egui::Event::PointerGone),
+            ] {
+                assert_eq!(frame(selected, vec![event]), baseline, "{zoom}×");
+            }
+        }
+    }
 }

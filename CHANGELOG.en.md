@@ -4,6 +4,23 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.34.0] - 2026-12-22
+
+### Added
+
+- Click an underlined project file path in the terminal to open it in the current session. Drag to select text as before.
+- Clicking a project `.cmd` or `.bat` path shows the full path and offers **View source** and **Run script**. The script starts only when you explicitly choose to run it.
+
+### Improvements and fixes
+
+- Right-click a session and choose **Remote chat** to open the WeChat or Feishu pairing screen directly from its icon. Existing connections stay with the paired session.
+- Fixed layout shifts when hovering over Git changes and history or switching between the WeChat and Feishu buttons. Files and Git tabs and session search filters also keep labels and click targets in place.
+- Updated both READMEs and workspace screenshots. A new guide covers pairing, image limits and troubleshooting for WeChat and Feishu.
+
+### Limitations
+
+- Terminal file links work for recognized paths inside the current project. Check the path and contents before running a script. Only run scripts you trust. WeChat images and Feishu messaging still need live account verification.
+
 ## [0.33.0] - 2026-12-22
 
 ### Added

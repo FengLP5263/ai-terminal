@@ -157,6 +157,8 @@ def create_text(project, cases):
         "errors/二进制.bin": b"\x00\xff\x10\x13preview",
         "errors/损坏图片.png": b"Not a PNG",
         "encoding/无效编码.txt": b"Broken UTF-8: \xff\xfe\xfb\n",
+        "terminal/links.ansi": b"Read (\x1b[4;94mREADME.md\x1b[0m)\r\nRun (\x1b[4;94mterminal/Start-Preview.cmd\x1b[0m)\r\n",
+        "terminal/Start-Preview.cmd": b'@echo off\r\necho PREVIEW_OK>"%~dp0link-ok.txt"\r\n',
         "terminal/彩色输出.ansi": (
             "\x1b[1;34mASCII · 中文 · 👩🏽‍💻 🇨🇳 ❤️\x1b[0m\r\n"
             "\x1b[38;2;96;218;182mTruecolor 前景\x1b[0m "

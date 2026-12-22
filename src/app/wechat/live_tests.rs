@@ -1,4 +1,4 @@
-use super::super::{Chat, Connection, Guard, Target, ilink};
+use super::super::{Channel, Chat, Connection, Guard, Target, ilink};
 use super::*;
 use ai_terminal::model::SessionSpec;
 use egui_term::{BackendSettings, TerminalBackend};
@@ -278,7 +278,7 @@ if ($env:TEST_AGENT -ne 'Kimi') {
             assert_eq!(session.backend.as_ref().unwrap().input_revision(), revision);
         }
         let mut chat = Chat::default();
-        chat.select(&session);
+        chat.select(&session, Channel::Wechat);
         let (tx, updates) = mpsc::sync_channel(8);
         let (input, rx) = mpsc::sync_channel(1);
         let guard = Guard::default();

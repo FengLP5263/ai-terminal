@@ -23,23 +23,9 @@ mod live;
 #[path = "wechat/media.rs"]
 mod media;
 
-#[derive(Default, Clone, Copy, PartialEq)]
-enum Channel {
-    #[default]
-    Wechat,
-    Feishu,
-}
-impl Channel {
-    fn label(self, ctx: &egui::Context) -> &'static str {
-        match self {
-            Self::Wechat => tr(ctx, "微信", "WeChat"),
-            Self::Feishu => tr(ctx, "飞书", "Feishu"),
-        }
-    }
-}
-
 use ai_terminal::{
     bridge::Bridge,
+    sidebar::RemoteChannel as Channel,
     status::{Activity, HookEvent},
 };
 
@@ -242,9 +228,10 @@ pub(super) struct Chat {
 }
 
 impl Chat {
-    pub fn select(&mut self, session: &Session) {
+    pub fn select(&mut self, session: &Session, channel: Channel) {
         if self.link.is_none() {
             *self = Self {
+                channel,
                 local_id: session.spec.id.clone(),
                 generation: session.generation.clone(),
                 invocation: session.invocation.clone(),
@@ -405,7 +392,7 @@ impl Chat {
         let width = dialogs::content_width(ctx);
         dialogs::window(
             egui::Id::new("wechat-dialog"),
-            tr(ctx, "远程对话", "Remote chat"),
+            Channel::menu_title(ctx),
             &mut open,
             width,
         )
@@ -440,11 +427,13 @@ impl Chat {
         match &self.stage {
             Stage::Setup | Stage::Failed(_) => {
                 ui.horizontal(|ui| {
-                    for channel in [Channel::Wechat, Channel::Feishu] {
-                        if ui
-                            .selectable_value(&mut self.channel, channel, channel.label(ctx))
-                            .changed()
-                        {
+                    for channel in Channel::ALL {
+                        let button = chrome::tab_button(
+                            self.channel == channel,
+                            egui::Button::new(channel.item(ctx)),
+                        );
+                        if ui.add(button).clicked() && self.channel != channel {
+                            self.channel = channel;
                             self.stage = Stage::Setup;
                             self.pin.clear();
                         }
@@ -672,20 +661,106 @@ fn paint_qr(ui: &mut egui::Ui, code: &qrcode::QrCode) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn session(id: &str) -> Session {
+        Session::new(ai_terminal::model::SessionSpec {
+            id: id.into(),
+            name: "same name".into(),
+            directory: "same-directory".into(),
+            agent: Agent::Codex,
+            agent_session_id: None,
+            color: None,
+        })
+    }
+
+    #[test]
+    fn channel_labels_stay_put_on_hover_press_and_selection() {
+        use ai_terminal::i18n::{self, Language};
+        use egui::{Event, Rect};
+        let session = session("codex");
+        for language in [Language::ZhCn, Language::En] {
+            let ctx = egui::Context::default();
+            ai_terminal::appearance::setup(&ctx);
+            i18n::apply(&ctx, language);
+            for zoom in [0.88, 1.0, 1.33, 2.0] {
+                ctx.set_zoom_factor(zoom);
+                let mut chat = Chat::default();
+                chat.select(&session, Channel::Feishu);
+                let mut frame = |events| {
+                    let out = ctx.run_ui(
+                        egui::RawInput {
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            ui.set_width(360.0);
+                            chat.content(ui, &ctx, &session, 360.0);
+                        },
+                    );
+                    let labels = Channel::ALL.map(|channel| {
+                        out.shapes
+                            .iter()
+                            .find_map(|s| match &s.shape {
+                                egui::Shape::Text(t)
+                                    if t.galley.job.text == channel.label(&ctx) =>
+                                {
+                                    Some(Rect::from_min_size(t.pos, t.galley.size()))
+                                }
+                                _ => None,
+                            })
+                            .unwrap()
+                    });
+                    let icons = Channel::ALL.map(|channel| {
+                        let (image, _) = channel.item(&ctx);
+                        let egui::ImageSource::Texture(texture) = image.source(&ctx) else {
+                            panic!("missing channel texture");
+                        };
+                        out.shapes
+                            .iter()
+                            .find(|s| s.shape.texture_id() == texture.id)
+                            .expect("channel icon")
+                            .shape
+                            .visual_bounding_rect()
+                    });
+                    ((labels, icons), chat.channel)
+                };
+                frame(vec![]);
+                let (layout, _) = frame(vec![]);
+                let (labels, _) = layout;
+                let mut selected = Channel::Feishu;
+                for (channel, label) in Channel::ALL.into_iter().zip(labels) {
+                    let pos = label.center();
+                    let button = |pressed| Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    for event in [
+                        Event::PointerMoved(pos),
+                        button(true),
+                        button(false),
+                        Event::PointerGone,
+                    ] {
+                        if matches!(event, Event::PointerButton { pressed: false, .. }) {
+                            selected = channel;
+                        }
+                        assert_eq!(
+                            frame(vec![event]),
+                            (layout, selected),
+                            "{language:?} {zoom}"
+                        );
+                        assert_eq!(frame(vec![]), (layout, selected), "{language:?} {zoom}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn selecting_another_session_does_not_retarget_an_existing_link() {
-        let session = |id: &str| {
-            Session::new(ai_terminal::model::SessionSpec {
-                id: id.into(),
-                name: "same name".into(),
-                directory: "same-directory".into(),
-                agent: Agent::Codex,
-                agent_session_id: None,
-                color: None,
-            })
-        };
         let mut chat = Chat::default();
-        chat.select(&session("first"));
+        chat.select(&session("first"), Channel::Feishu);
+        assert_eq!(chat.channel, Channel::Feishu);
         let guard = Guard::default();
         let (_, updates) = mpsc::sync_channel(1);
         let (input, _) = mpsc::sync_channel(1);
@@ -695,7 +770,8 @@ mod tests {
             input,
         });
         chat.stage = Stage::Online;
-        chat.select(&session("second"));
+        chat.select(&session("second"), Channel::Wechat);
+        assert_eq!(chat.channel, Channel::Feishu);
         assert_eq!(chat.local_id, "first");
         chat.tick(&mut [session("second")], &egui::Context::default(), None);
         assert!(!chat.online());

@@ -866,6 +866,91 @@ fn syntax_coloring_and_indentation_do_not_show_raw_git_headers_or_use_diff_text_
     assert!(out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::LineSegment{stroke,..} if stroke.color==egui::Color32::from_rgb(42,41,38))));
 }
 #[test]
+fn git_view_tabs_stay_put_during_hover_click_and_refresh() {
+    for (locale, changes, history) in [
+        (Language::ZhCn, "更改", "提交历史"),
+        (Language::En, "Changes", "History"),
+    ] {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        i18n::apply(&ctx, locale);
+        let mut git = ai_terminal::git::GitClient::new(ctx.clone());
+        for scale in [1.0, 1.33, 2.0] {
+            ctx.set_zoom_factor(scale);
+            let mut view = GitView::default();
+            let mut frame = |events, count| {
+                git.watching = count != 10;
+                git.loading = count == 9;
+                git.error = (count == 112).then_some(GitError::Missing);
+                git.snapshot = Some(std::sync::Arc::new(Snapshot {
+                    files: vec![],
+                    total_files: count,
+                    partial: count > 100,
+                    ..fixture()
+                }));
+                let out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(320.0, 500.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        view.contents_without_header(ui, Some(&git));
+                    },
+                );
+                let full_label = |label: &str| {
+                    out.shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(t) if t.galley.job.text == label => {
+                                assert!(!t.galley.elided, "{label} truncated at {scale}×");
+                                Some(Rect::from_min_size(t.pos, t.galley.size()))
+                            }
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                let left = full_label(&format!("{changes} ({count})"));
+                let right = full_label(history);
+                assert!(left.right() < right.left());
+                (
+                    left.min,
+                    right,
+                    text_rect(&out, "feat: local Git panel").is_some(),
+                )
+            };
+            frame(vec![Event::PointerGone], 0);
+            let (left, right, _) = frame(vec![], 0);
+            for (pos, show_history) in [(right.center(), true), (left + egui::vec2(8., 5.), false)]
+            {
+                for events in [
+                    vec![Event::PointerMoved(pos)],
+                    vec![],
+                    pointer(pos, true),
+                    pointer(pos, false),
+                    vec![Event::PointerGone],
+                ] {
+                    let (a, b, _) = frame(events, 0);
+                    assert_eq!((a, b), (left, right), "{history} at {scale}×");
+                }
+                for count in [0, 9, 10, 112, 10001, 0] {
+                    let (a, b, visible) = frame(vec![], count);
+                    assert_eq!(
+                        (a, b),
+                        (left, right),
+                        "{history} at {scale}×, {count} files"
+                    );
+                    assert_eq!(visible, show_history);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn real_controls_switch_history_expand_commit_request_more_and_refresh() {
     let ctx = egui::Context::default();
     appearance::setup(&ctx);

@@ -148,9 +148,7 @@ fn tab(
     }
     let response = ui.add_sized(
         [width, chrome::CONTROL],
-        egui::Button::selectable(selected, text)
-            .stroke(egui::Stroke::NONE)
-            .truncate(),
+        chrome::tab_button(selected, egui::Button::new(text).truncate()),
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
@@ -976,12 +974,6 @@ pub fn panel(
                 view.hide_search(ui.ctx(), client);
                 if !*git_open {
                     return;
-                }
-                if git.is_some_and(|g| g.snapshot.is_some() && !g.watching) {
-                    ui.weak(locale.text(
-                        "目录监控不可用，可手动刷新。",
-                        "Directory monitoring is unavailable; refresh manually.",
-                    ));
                 }
                 let actions = git_view.contents_without_header(ui, git);
                 result.git.refresh |= actions.refresh;

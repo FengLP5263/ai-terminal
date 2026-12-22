@@ -2,6 +2,8 @@
 
 [简体中文](data-and-assets.md) | English
 
+The workspace, Git diff and Markdown images in both READMEs come from the Release build of `examples/readme_capture.rs` using the session header and workspace controls. The PowerShell tab in document views is a display fixture. Only the no-profile sample terminal is launched. Keep the PNGs unmodified and update the per-image records in `assets/readme/SOURCE.json`. The app version identifies the build baseline. Development captures may show changes after that release.
+
 Version 0.26.0 uses the AIcoding Seti file theme bundled with Qoder IDE 1.106.3. assets/file-icons/SOURCE.json records the MIT-declared extension manifest, original WOFF, theme and notices, unpacked runtime font, and filename associations from extensions bundled in the same installer. appearance registers a dedicated icon font, and egui renders at the theme's 150% glyph size and current display density. ZIPs retain the extension manifest and original notices. Older file-icon archives remain verifiable.
 
 Unreleased: Preview bookmarks live only in session memory. They contain the path, bounded page cursors, viewer controls, and media position and volume. Hidden previews release content, decoders, and textures. Exiting drops the bookmarks without changing the saved session format.
@@ -34,7 +36,7 @@ Each of the six original companions uses a 192 × 192 RGBA PNG. Rendering uses e
 - `assets/fonts/Hack-*.ttf`: official v3.003, the optional 0.4.8 family; `SOURCE.json` records source, size, and SHA-256, with `LICENSE.md`.
 - `assets/fonts/JetBrainsMono-*.ttf`: four original static styles from official v2.304, the default Latin family. `SOURCE.json` pins the commit, archive and file SHA-256; `LICENSE-JetBrainsMono.txt` preserves SIL OFL 1.1.
 - `assets/branding`: original B “stacked sessions” icon; SVG matches the selected candidate, PNG/ICO are fixed exports with identities in `SOURCE.json`.
-- `assets/icons`: OpenAI/Claude/Qoder come from Lobe Icons (MIT); Kimi Code/ZCode use their official repositories' product icons, and TRAE uses its official CLI documentation site icon. `SOURCE.json` records provenance, license declarations, original dimensions, transforms, size and SHA-256 per file; licenses do not apply across sources.
+- `assets/icons`: OpenAI/Claude/Qoder come from Lobe Icons (MIT); Kimi Code/ZCode use their official repositories' product icons, and TRAE uses its official CLI documentation site icon. Remote chat embeds WeChat and Feishu SVGs from Arco Design (MIT) and renders them on demand. `SOURCE.json` records provenance, license declarations, original dimensions, transforms, size and SHA-256 per file; licenses do not apply across sources.
 - Windows Chinese, UI and emoji fonts are read from the system. Markdown body text prefers Segoe UI and Microsoft YaHei UI (msyh.ttc). Headings and strong text use seguisb.ttf and segoeuib.ttf respectively, with msyhbd.ttc for bold Chinese. Source, diffs and code blocks prefer NSimSun (simsun.ttc) for Chinese. The document families select index 1 in these collections and retain existing fallbacks when unavailable. System fonts stay outside Git and packages.
 - `vendor/egui_term` is MIT with revision and patches in `UPSTREAM.md`. Other Cargo dependencies are in `Cargo.lock` and `THIRD_PARTY_NOTICES.md`; packaging records dependencies and collects available licenses.
 

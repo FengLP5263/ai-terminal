@@ -178,7 +178,7 @@ impl eframe::App for Capture {
                     .inner_margin(12),
             )
             .show(ui, |ui| {
-                git_ui::header_with_files(
+                git_ui::session_header(
                     ui,
                     git_ui::Header {
                         name: &self.snapshot.items[0].name,
@@ -190,13 +190,22 @@ impl eframe::App for Capture {
                     &mut open,
                     &mut files_open,
                     None,
+                    &self.snapshot.items[0].id,
                 );
-                ui.add_space(8.0);
-                if self.files_client.file.is_some() {
-                    self.files_view.document(ui, &mut self.files_client, None);
-                } else if let Some(patch) = &self.git.patch {
-                    git_ui::diff::show(ui, patch);
-                } else {
+                ui.add_space(if self.files || self.diff { 2.0 } else { 8.0 });
+                let session = &self.snapshot.items[0];
+                if !self.files_view.workspace(
+                    ui,
+                    &mut self.files_client,
+                    Some(&mut self.git),
+                    Some(project_ui::SessionTab {
+                        id: &session.id,
+                        name: &session.name,
+                        agent: session.agent,
+                        avatar: session.avatar,
+                        icons: &self.icons,
+                    }),
+                ) {
                     let view = TerminalView::new(ui, &mut self.backend)
                         .set_font(appearance::terminal_font(14.0))
                         .set_size(ui.available_size())
@@ -226,9 +235,9 @@ impl eframe::App for Capture {
                     .filter(|ch| !ch.is_whitespace())
                     .collect::<String>()
                     .contains(if self.snapshot.locale == Locale::En {
-                        "Returntoanysessionandpickupwhereyouleftoff."
+                        "Checkingthekeyboardshortcutnext."
                     } else {
-                        "回到任何一个会话，继续你的工作。"
+                        "接下来检查按回车提交的情况。"
                     }))
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
@@ -279,47 +288,45 @@ fn main() -> eframe::Result {
             ai_terminal::window_frame::apply_dark(cc);
             let lines = if english {
                 vec![
-                    "AI Terminal  ·  Your agents, one workspace",
+                    "› Fix sign-in when an email address has extra spaces.",
+                    "  Keep the submit button disabled while signing in.",
                     "",
-                    "› Keep today's development tasks in view.",
+                    "• I found the issue in \x1b[4;94msrc/components/SignIn.tsx\x1b[0m.",
+                    "  We sent the email exactly as typed, including spaces.",
                     "",
-                    "• Six coding agents. Your familiar terminal.",
+                    "  \x1b[1;93mChanges\x1b[0m",
+                    "  \x1b[92m✓\x1b[0m Trim whitespace before sending the request",
+                    "  \x1b[92m✓\x1b[0m Prevent a second click while the request is pending",
+                    "  \x1b[92m✓\x1b[0m Add regression cases in tests/sign-in.spec.ts",
                     "",
-                    "  Web app       Refining the interface and interactions",
-                    "  API service   One action needs your approval",
-                    "  Release       Build complete, ready for your review",
+                    "  Running the sign-in tests…",
                     "",
-                    "  Stay in the flow",
-                    "  ✓ Branch, history and read-only file diffs",
-                    "  ✓ Clear avatars and unread completion badges ✨",
-                    "  ✓ Switch sessions without restarting your agents",
+                    "  \x1b[96m$ npm test -- sign-in\x1b[0m",
+                    "    \x1b[92mPASS\x1b[0m  trims surrounding spaces",
+                    "    \x1b[92mPASS\x1b[0m  ignores a second click",
                     "",
-                    "  Drag the history scrollbar to find earlier output",
-                    "  Ctrl + wheel to zoom · Drag sessions to reorder",
-                    "",
-                    "Return to any session and pick up where you left off.",
+                    "  Checking the keyboard shortcut next.",
                 ]
             } else {
                 vec![
-                    "AI Terminal  ·  多会话，也可以从容",
+                    "› 登录时，邮箱前后有空格就会报错，帮我修一下。",
+                    "  另外，提交后别让用户重复点击登录。",
                     "",
-                    "› 帮我整理今天的开发任务。",
+                    "• 我在 \x1b[4;94msrc/components/SignIn.tsx\x1b[0m 找到了原因。",
+                    "  表单把邮箱两侧的空格一起发给了服务器。",
                     "",
-                    "• 六种编程 Agent，在熟悉的终端里继续工作。",
+                    "  \x1b[1;93m已修改\x1b[0m",
+                    "  \x1b[92m✓\x1b[0m 提交前去掉邮箱两侧的空格",
+                    "  \x1b[92m✓\x1b[0m 请求返回前禁用登录按钮",
+                    "  \x1b[92m✓\x1b[0m 在 tests/sign-in.spec.ts 补上两条回归用例",
                     "",
-                    "  网站开发    正在完善界面与交互",
-                    "  接口联调    有一项操作等待你确认",
-                    "  发布准备    构建已完成，等你回来查看",
+                    "  正在运行登录测试…",
                     "",
-                    "  保持专注",
-                    "  ✓ 当前分支、提交历史与只读文件差异",
-                    "  ✓ 清晰的头像与未读完成标记 ✨",
-                    "  ✓ 随时切换会话，不用重新启动 Agent",
+                    "  \x1b[96m$ npm test -- sign-in\x1b[0m",
+                    "    \x1b[92mPASS\x1b[0m  自动去掉邮箱两侧空格",
+                    "    \x1b[92mPASS\x1b[0m  连续点击只提交一次",
                     "",
-                    "  拖动右侧历史条，快速定位之前的输出",
-                    "  Ctrl + 滚轮缩放 · 拖动会话排序",
-                    "",
-                    "回到任何一个会话，继续你的工作。",
+                    "  接下来检查按回车提交的情况。",
                 ]
             };
             let expression = lines
@@ -425,6 +432,18 @@ fn main() -> eframe::Result {
             files_client.set_root(Some(&files_root));
             let icons = Icons::new(&cc.egui_ctx);
             let mut git = GitClient::new(cc.egui_ctx.clone());
+            let mut files_view = FileView::default();
+            if files || diff {
+                // This display-only tab needs no additional shell or user data.
+                files_view.open_terminal(
+                    &cc.egui_ctx,
+                    &mut files_client,
+                    None,
+                    1,
+                    Agent::Shell,
+                    "C:/Workspace/web-app".into(),
+                );
+            }
             let mut fixture = git_fixture();
             if diff {
                 let patch = file_fixture(english);
@@ -584,7 +603,7 @@ fn main() -> eframe::Result {
                 _job: job,
                 backend,
                 files_client,
-                files_view: FileView::default(),
+                files_view,
                 files,
                 files_started: false,
                 preview_path,
@@ -620,10 +639,15 @@ fn file_fixture(english: bool) -> ai_terminal::git::FilePatch {
         (Context, "  const [status, setStatus] = useState('idle');"),
         (Context, ""),
         (Context, "  async function submit() {"),
+        (Added, "    if (status === 'loading') return;"),
         (Context, "    setStatus('loading');"),
         (Deleted, "    await signIn(email);"),
-        (Added, "    await signIn(email.trim());"),
-        (Added, "    setStatus('complete');"),
+        (Added, "    try {"),
+        (Added, "      await signIn(email.trim());"),
+        (Added, "      setStatus('complete');"),
+        (Added, "    } catch {"),
+        (Added, "      setStatus('error');"),
+        (Added, "    }"),
         (Context, "  }"),
         (Context, ""),
         (
@@ -635,9 +659,11 @@ fn file_fixture(english: bool) -> ai_terminal::git::FilePatch {
             },
         ),
         (
-            Context,
+            Deleted,
             "  return <Form onSubmit={submit} email={email} />;",
         ),
+        (Added, "  return <Form onSubmit={submit} email={email}"),
+        (Added, "    disabled={status === 'loading'} />;"),
         (Context, "}"),
     ];
     let (mut old, mut new) = (1, 1);

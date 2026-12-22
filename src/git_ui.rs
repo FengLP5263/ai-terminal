@@ -421,21 +421,7 @@ impl GitView {
                     .inner_margin(12),
             )
             .show(ui, |ui| {
-                if client.is_some_and(|c| c.snapshot.is_some() && !c.watching) {
-                    ui.weak(i18n::tr(
-                        ui.ctx(),
-                        "目录监控不可用，可手动刷新。",
-                        "Directory monitoring is unavailable; refresh manually.",
-                    ));
-                }
-                actions = self.contents(
-                    ui,
-                    client.and_then(|c| c.snapshot.as_deref()),
-                    client.and_then(|c| c.error.as_ref()),
-                    client.is_some_and(|c| c.loading),
-                    client.is_some_and(|c| c.not_repository),
-                    client.map_or(50, |c| c.limit),
-                );
+                actions = self.client_contents(ui, client, true);
             });
         if actions.close {
             *open = false;
@@ -452,7 +438,16 @@ impl GitView {
         not_repository: bool,
         limit: usize,
     ) -> Actions {
-        self.contents_inner(ui, snapshot, error, loading, not_repository, limit, true)
+        self.contents_inner(
+            ui,
+            snapshot,
+            error,
+            loading,
+            not_repository,
+            limit,
+            true,
+            true,
+        )
     }
     pub fn contents_without_header(
         &mut self,
@@ -469,6 +464,14 @@ impl GitView {
         {
             self.expanded_details = Some(data.clone());
         }
+        self.client_contents(ui, client, false)
+    }
+    fn client_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        client: Option<&GitClient>,
+        with_header: bool,
+    ) -> Actions {
         self.contents_inner(
             ui,
             client.and_then(|c| c.snapshot.as_deref()),
@@ -476,9 +479,81 @@ impl GitView {
             client.is_some_and(|c| c.loading),
             client.is_some_and(|c| c.not_repository),
             client.map_or(50, |c| c.limit),
-            false,
+            with_header,
+            client.is_none_or(|c| c.watching),
         )
     }
+    fn view_tabs(&mut self, ui: &mut egui::Ui, count: usize) {
+        let locale = i18n::locale(ui.ctx());
+        let changes = locale.text("更改", "Changes");
+        let history = locale.text("提交历史", "History");
+        ui.horizontal(|ui| {
+            // Reserve five count digits even for a clean tree. Hover and selection
+            // affect paint only, never the padding or the neighboring hit target.
+            let font = files::list_font();
+            let padding = 8.0;
+            let width = |text: String| {
+                ui.painter()
+                    .layout_no_wrap(text, font.clone(), chrome::TEXT)
+                    .size()
+                    .x
+                    .ceil()
+                    + 2.0 * padding
+                    + 1.0
+            };
+            let available = (ui.available_width() - ui.spacing().item_spacing.x).max(0.0);
+            let right = width(history.into()).min(available / 2.0);
+            let left = width(format!("{changes} (00000)")).min(available - right);
+            let label = format!("{changes} ({count})");
+            let tabs =
+                [(false, label.as_str(), left), (true, history, right)].map(|(mode, text, w)| {
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::click());
+                    if response.clicked() {
+                        self.history = mode;
+                    }
+                    (mode, text, rect, response)
+                });
+            for (mode, text, rect, response) in tabs {
+                let selected = self.history == mode;
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        selected,
+                        text,
+                    )
+                });
+                let fill = if response.is_pointer_button_down_on() {
+                    Color32::from_gray(72)
+                } else if selected {
+                    ui.visuals().selection.bg_fill
+                } else if response.hovered() || response.has_focus() {
+                    chrome::SELECTED
+                } else {
+                    Color32::TRANSPARENT
+                };
+                ui.painter().rect_filled(rect, 3, fill);
+                let pad = padding.min(rect.width() / 5.0);
+                let galley = crate::ui_text::layout_font_rows(
+                    ui.ctx(),
+                    text,
+                    font.clone(),
+                    chrome::TEXT,
+                    rect.width() - 2.0 * pad,
+                    1,
+                );
+                if galley.elided {
+                    response.on_hover_text(text);
+                }
+                let pos = rect.left_center() + egui::vec2(pad, -galley.size().y / 2.0);
+                ui.painter()
+                    .with_clip_rect(rect.intersect(ui.clip_rect()))
+                    .galley(pos, galley, chrome::TEXT);
+            }
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn contents_inner(
         &mut self,
@@ -489,6 +564,7 @@ impl GitView {
         not_repository: bool,
         limit: usize,
         with_header: bool,
+        watching: bool,
     ) -> Actions {
         ui.style_mut().override_font_id = Some(header_font(ui));
         let locale = i18n::locale(ui.ctx());
@@ -538,6 +614,20 @@ impl GitView {
                         .clicked();
                 });
             });
+        }
+        // Keep transient refresh errors and statistics below the navigation.
+        if let Some(snapshot) = snapshot {
+            if with_header {
+                ui.separator();
+            }
+            self.view_tabs(ui, snapshot.total_files);
+            ui.separator();
+            if !watching {
+                ui.weak(locale.text(
+                    "目录监控不可用，可手动刷新。",
+                    "Directory monitoring is unavailable; refresh manually.",
+                ));
+            }
         }
         if let Some(error) = error {
             let message = match error {
@@ -592,33 +682,6 @@ impl GitView {
             ))
             .on_hover_text(statistics_hint(snapshot, locale));
         }
-        if with_header {
-            ui.separator();
-        }
-        ui.horizontal(|ui| {
-            let changes = format!(
-                "{} ({})",
-                locale.text("更改", "Changes"),
-                snapshot.total_files
-            );
-            for (history, label) in [
-                (false, changes.as_str()),
-                (true, locale.text("提交历史", "History")),
-            ] {
-                let selected = self.history == history;
-                if ui
-                    .add(
-                        chrome::document_button(label)
-                            .selected(selected)
-                            .frame_when_inactive(selected),
-                    )
-                    .clicked()
-                {
-                    self.history = history;
-                }
-            }
-        });
-        ui.separator();
         if !self.history && snapshot.files.len() < snapshot.total_files {
             ui.weak(format!(
                 "{} {} / {}",

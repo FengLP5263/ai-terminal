@@ -12,6 +12,8 @@ use std::{
 };
 
 mod companions;
+mod remote_chat;
+pub use remote_chat::RemoteChannel;
 
 const RAIL_WIDTH: f32 = chrome::RAIL_ROW + 16.0;
 const RESIZE_GRIP: &str = "sidebar-resize";
@@ -56,7 +58,7 @@ pub struct Actions {
     pub toggle: bool,
     pub select: Option<String>,
     pub rename: Option<String>,
-    pub wechat: Option<String>,
+    pub remote_chat: Option<(String, RemoteChannel)>,
     pub avatar: Option<(String, SessionAvatar)>,
     pub upload_avatar: Option<String>,
     pub delete_avatar: Option<uuid::Uuid>,
@@ -883,18 +885,16 @@ pub fn show_with_groups(
                             actions.rename = Some(entry.id.into());
                             ui.close();
                         }
-                        if !entry.agent.is_shell()
-                            && entry.activity != Activity::Exited
-                            && ui
-                                .button(crate::i18n::tr(
-                                    ui.ctx(),
-                                    "微信 / 飞书对话…",
-                                    "WeChat / Feishu…",
-                                ))
-                                .clicked()
-                        {
-                            actions.wechat = Some(entry.id.into());
-                            ui.close();
+                        if !entry.agent.is_shell() && entry.activity != Activity::Exited {
+                            ui.menu_button(RemoteChannel::menu_title(ui.ctx()), |ui| {
+                                ui.set_width(124.0);
+                                for channel in RemoteChannel::ALL {
+                                    if ui.add(egui::Button::new(channel.item(ui.ctx()))).clicked() {
+                                        actions.remote_chat = Some((entry.id.into(), channel));
+                                        ui.close();
+                                    }
+                                }
+                            });
                         }
                         egui::containers::menu::SubMenuButton::new(crate::i18n::tr(
                             ui.ctx(),

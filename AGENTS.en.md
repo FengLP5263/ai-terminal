@@ -24,6 +24,7 @@ Windows-native Agent terminal manager. The project focuses on project/session na
 - Inject hooks only for the session. Do not change user-level configuration, save prompts, results, or credentials, or automatically trust projects or hooks.
 - Retain vendored provenance and licenses; update the affected vendor `UPSTREAM.md` when patching it.
 - Keep font provenance and SHA-256 current. The application and probes share `src/appearance.rs`.
+- Buttons, tabs and filters must keep their hit areas, icons, text and neighboring controls in place and at the same size on hover, press, pointer exit and selection. For new or changed controls, compare consecutive frames and verify click outcomes in both languages, including fractional zoom. See [Interaction layout tests](.agents/skills/ai-terminal-testing/SKILL.en.md#interaction-layout-tests).
 
 ## Git and files
 

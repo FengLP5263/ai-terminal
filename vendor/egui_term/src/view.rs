@@ -24,6 +24,7 @@ use crate::theme::TerminalTheme;
 use crate::types::Size;
 
 const EGUI_TERM_WIDGET_ID_PREFIX: &str = "egui_term::instance::";
+mod paths;
 mod scrollbar;
 
 #[derive(Debug, Clone)]
@@ -40,6 +41,7 @@ pub struct TerminalViewState {
     is_dragged: bool,
     local_selection_drag: bool,
     pending_primary: Option<Pos2>,
+    pressed_path: Option<String>,
     scroll_pixels: f32,
     scrollbar: scrollbar::Drag,
     current_mouse_position_on_grid: TerminalGridPoint,
@@ -60,6 +62,7 @@ pub struct TerminalView<'a> {
     native_image_paste: bool,
     native_image_ctrl_v: bool,
     image_paste_observer: Option<&'a mut ImagePasteObserver<'a>>,
+    path_link: Option<&'a mut Option<String>>,
     drag_selection: bool,
     snapshot_only: bool,
     size: Vec2,
@@ -139,6 +142,7 @@ impl<'a> TerminalView<'a> {
             native_image_paste: false,
             native_image_ctrl_v: false,
             image_paste_observer: None,
+            path_link: None,
             drag_selection: false,
             snapshot_only: false,
             size: ui.available_size(),
@@ -189,6 +193,12 @@ impl<'a> TerminalView<'a> {
     /// Observe a native image paste before forwarding it, without taking ownership of input.
     pub fn observe_image_paste(mut self, observer: &'a mut ImagePasteObserver<'a>) -> Self {
         self.image_paste_observer = Some(observer);
+        self
+    }
+
+    /// Return a clicked, visibly underlined file path to the host for validation.
+    pub fn capture_path_link(mut self, link: &'a mut Option<String>) -> Self {
+        self.path_link = Some(link);
         self
     }
 
@@ -265,6 +275,7 @@ impl<'a> TerminalView<'a> {
             state.is_dragged = false;
             state.local_selection_drag = false;
             state.pending_primary = None;
+            state.pressed_path = None;
             state.scrollbar.clear();
         }
         state.input_enabled = self.has_focus;
@@ -387,6 +398,7 @@ impl<'a> TerminalView<'a> {
                         &modifiers,
                         pressed,
                         self.drag_selection,
+                        self.path_link.as_deref_mut(),
                     )
                 }
                 egui::Event::PointerMoved(pos) if layout.rect.contains(pos) || state.is_dragged => {
@@ -442,6 +454,16 @@ impl<'a> TerminalView<'a> {
             self.backend.sync()
         };
         let origin = Pos2::new(snap(layout.rect.min.x), snap(layout.rect.min.y));
+        if self.path_link.is_some()
+            && self.has_focus
+            && !self.snapshot_only
+            && layout.hovered()
+            && layout
+                .hover_pos()
+                .is_some_and(|pos| paths::at(content, layout.rect, pos).is_some())
+        {
+            layout.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         let cell_height = content.terminal_size.cell_height;
         let cell_width = content.terminal_size.cell_width;
         if let Some(bar) = scrollbar::Geometry::new(bar_rect, content) {
@@ -1123,9 +1145,39 @@ fn process_button_click(
     modifiers: &Modifiers,
     pressed: bool,
     drag_selection: bool,
+    path_link: Option<&mut Option<String>>,
 ) -> Vec<InputAction> {
     if button != PointerButton::Primary {
         return vec![InputAction::Ignore];
+    }
+    // A visible file link belongs to the host even in a mouse-reporting TUI.
+    // Start a normal local selection so a drag still copies text.
+    if let Some(clicked) = path_link {
+        let hit = || {
+            if !layout.contains_pointer() || !(modifiers.is_none() || modifiers.command_only()) {
+                return None;
+            }
+            paths::at(backend.last_content(), layout.rect, position)
+        };
+        if pressed {
+            state.pressed_path = hit();
+            if state.pressed_path.is_some() {
+                state.pending_primary = None;
+                state.local_selection_drag = true;
+                return vec![process_left_button_pressed(state, layout, position)];
+            }
+        } else if let Some(path) = state.pressed_path.take() {
+            state.is_dragged = false;
+            state.local_selection_drag = false;
+            if layout.clicked_by(button)
+                && !layout.double_clicked()
+                && !layout.triple_clicked()
+                && hit().as_ref() == Some(&path)
+            {
+                *clicked = Some(path);
+            }
+            return Vec::new();
+        }
     }
     let terminal_mode = backend.last_content().terminal_mode;
     let application_mouse = terminal_mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift;

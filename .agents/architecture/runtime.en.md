@@ -117,6 +117,8 @@ Claude PermissionRequest/Elicitation can likewise be resolved automatically by o
 
 ## Terminal links
 
+Visible underlined file paths resolve from the session directory or the launch directory of a manual terminal. Only files inside the current project are eligible. Clicking opens a file tab. Batch files show the full path and require a choice to cancel, inspect the source or run. On explicit approval a worker checks project boundaries and reparse points, then starts system CMD in the script directory with AutoRun and delayed expansion disabled. No input is sent to the PTY. Dragging still selects text. Hidden OSC targets do not determine local paths.
+
 Terminal link opening is dispatched before the general input-command guard. Read the target under one short grid lock and release it before invoking the system launcher. Never acquire the FairMutex data or queue lock again while holding its data guard. Opening does not wait for the target application to exit, write a launch command to the PTY, or change session lifecycle.
 
 ## Multi-session shutdown
@@ -299,4 +301,4 @@ Opening editable source loads a text snapshot of up to 256 KiB on a short-lived 
 
 ## WeChat and Feishu connection lifetime
 
-Right-click a running agent and select WeChat / Feishu…. Codex requires an ID from /status plus directory and thread checks. Other agents require a connected status channel and use the selected terminal. WeChat scans and Feishu pairing codes both require local confirmation. Only one session can be linked. Switching tabs keeps the target. Terminal closure, generation, agent or invocation changes, manual disconnect and app exit revoke the link. Non-Codex targets also check the conversation ID when available. Kimi binds to the running instance. Disconnect before switching Kimi conversations. An in-flight long poll can run until timeout. Submitted turns continue. Pair again after restarting. Replies go only to the private chat that initiated the turn. Desktop questions and answers stay on the computer.
+Right-click a running agent and choose Remote chat → WeChat or Feishu. The dialog preselects that channel. An existing connection keeps its original session and channel. Codex requires an ID from /status plus directory and thread checks. Other agents require a connected status channel and use the selected terminal. WeChat scans and Feishu pairing codes both require local confirmation. Only one session can be linked. Switching tabs keeps the target. Terminal closure, generation, agent or invocation changes, manual disconnect and app exit revoke the link. Non-Codex targets also check the conversation ID when available. Kimi binds to the running instance. Disconnect before switching Kimi conversations. An in-flight long poll can run until timeout. Submitted turns continue. Pair again after restarting. Replies go only to the private chat that initiated the turn. Desktop questions and answers stay on the computer.

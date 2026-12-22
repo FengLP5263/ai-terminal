@@ -4,7 +4,15 @@ Native file-paste checks (Windows): build with `cargo build --offline --locked -
 
 [简体中文](SKILL.md) | English
 
+## Interaction layout tests
+
+- Warm up the production widgets and theme in one egui context and record a baseline. Enter each control, hold for another frame, press, release, leave and switch back. Cover both languages, 100% and at least one fractional zoom. Test wrapping rows at the width where they break.
+- With fixed content and available width, compare hit areas, icons, labels and neighbors frame by frame. Verify visible hover feedback, no premature selection on press and exactly one intended action on release. Exercise digit transitions for counters. When changed content recenters a dialog, compare container-relative coordinates and separately check absolute positions while hovering within the same selection.
+- Examples include `tab_button_keeps_hit_targets_in_place_across_states`, `channel_labels_stay_put_on_hover_press_and_selection`, `git_view_tabs_stay_put_during_hover_click_and_refresh` and `hovering_filters_keeps_every_label_in_place`. Run `scripts/windows/project.ps1 ci` and review consecutive native captures.
+
 Open the interactive acceptance project with `.\scripts\windows\project.ps1 preview`. Its guide and coverage index link the fixtures, offline regressions, native probes and device checks. Register new suites and update `tests/fixtures/preview/` with visible feature changes. Each run keeps its data in a separate `output/preview-*/` directory.
+
+## Additional acceptance checks
 
 Sidebar hover emoji: `cargo test --offline --locked --test ui_text --test sidebar_interaction` checks original multiline content, complete graphemes, native color textures and narrow wrapping. Build/run sidebar_tooltip_probe as documented in scripts/README.md; visually review six native expanded/collapsed and two header captures at 100%/114%/200% and verify clean exit. Names, long paths, groups and status hints are fixed fixtures; no PTY, Agent/model, user configuration or system input injection. Synthetic hover does not establish real Agent-task acceptance.
 

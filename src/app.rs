@@ -29,6 +29,8 @@ mod control;
 mod diagnostics;
 #[path = "app/session_titles.rs"]
 mod session_titles;
+#[path = "app/terminal_links.rs"]
+mod terminal_links;
 #[path = "app/terminal_tabs.rs"]
 mod terminal_tabs;
 #[path = "app/update_ui.rs"]
@@ -540,6 +542,7 @@ pub struct App {
     rename_text: String,
     close_session: Option<String>,
     close_terminal: Option<u64>,
+    script_prompt: Option<terminal_links::ScriptPrompt>,
     confirm_exit: bool,
     confirm_file_exit: bool,
     allow_exit: bool,
@@ -724,6 +727,7 @@ impl App {
             rename_text: String::new(),
             close_session: None,
             close_terminal: None,
+            script_prompt: None,
             confirm_exit: false,
             confirm_file_exit: false,
             allow_exit: false,
@@ -1658,10 +1662,10 @@ impl App {
         if let Some((id, color)) = actions.color {
             self.set_session_color(&id, color);
         }
-        if let Some(id) = actions.wechat
+        if let Some((id, channel)) = actions.remote_chat
             && let Some(session) = self.sessions.iter().find(|s| s.spec.id == id)
         {
-            self.wechat.select(session);
+            self.wechat.select(session, channel);
         }
         if let Some(id) = actions.rename
             && let Some(session) = self.sessions.iter().find(|s| s.spec.id == id)
@@ -1816,6 +1820,7 @@ impl App {
                     && self.group_edit.is_none()
                     && self.close_session.is_none()
                     && self.close_terminal.is_none()
+                    && self.script_prompt.is_none()
                     && self.delete_avatar.is_none()
                     && !self.confirm_exit
                     && !self.confirm_file_exit
@@ -1945,7 +1950,9 @@ impl App {
                     let mut observer = |content: &egui_term::RenderableContent, source: egui_term::ImagePasteSource<'_>| {
                         previews.observe_paste(&ctx, agent, content, source);
                     };
+                    let mut link = None;
                     let mut view = TerminalView::new(ui, backend)
+                        .capture_path_link(&mut link)
                         .set_native_image_paste(coding_cli)
                         .set_native_image_ctrl_v(agent == Agent::ZCode)
                         .set_drag_selection(coding_cli)
@@ -1971,6 +1978,10 @@ impl App {
                         if previews.show_expanded(&ctx) || !previews.has_visible() {
                             self.terminal_focus_pending = true;
                         }
+                    }
+                    if let Some(path) = link {
+                        let directory = session.spec.directory.clone();
+                        self.open_terminal_link(index, &directory, &path, &ctx);
                     }
                 } else if session.error.is_none() {
                     ui.label(
@@ -2047,6 +2058,10 @@ impl App {
                     ctx.request_repaint();
                 }
             }
+            return;
+        }
+        if self.script_prompt.is_some() && !self.confirm_exit {
+            self.show_script_prompt(ctx);
             return;
         }
         if let Some((create, id)) = self.group_edit.clone() {
@@ -2534,6 +2549,7 @@ impl eframe::App for App {
             && self.group_edit.is_none()
             && self.close_session.is_none()
             && self.close_terminal.is_none()
+            && self.script_prompt.is_none()
             && ctx.input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::K)
             })
@@ -2545,6 +2561,7 @@ impl eframe::App for App {
             && !self.diagnostics.open
             && !self.confirm_file_exit
             && self.close_terminal.is_none()
+            && self.script_prompt.is_none()
             && ctx.input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
             })
@@ -2965,7 +2982,10 @@ Send-State 'state=clear'; Wait-Step 5
                 assert_eq!(app.sessions[0].display_agent(), Agent::Codex);
                 assert!(app.sessions[0].invocation.is_none());
                 if step == 0 {
-                    pairing.select(&app.sessions[0]);
+                    pairing.select(
+                        &app.sessions[0],
+                        ai_terminal::sidebar::RemoteChannel::Wechat,
+                    );
                 }
                 pairing.tick(&mut app.sessions, &ctx, app.bridge.as_ref());
                 assert!(pairing.open);

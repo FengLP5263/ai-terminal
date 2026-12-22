@@ -1,0 +1,4 @@
+# egui hides the inactive frame, so a hover stroke can move the adjacent tab.
+disallowed-methods = [
+    { path = "egui::Button::selectable", reason = "Use chrome::tab_button to keep tab geometry stable across hover, press and selection" },
+]

@@ -130,17 +130,6 @@ impl Search {
             );
             let prior_filter = self.filter;
             ui.horizontal_wrapped(|ui| {
-                // Keep the frame in the layout in every state, including idle.
-                let widgets = &mut ui.visuals_mut().widgets;
-                widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-                widgets.inactive.bg_stroke.color = egui::Color32::TRANSPARENT;
-                for visuals in [
-                    &mut widgets.inactive,
-                    &mut widgets.hovered,
-                    &mut widgets.active,
-                ] {
-                    visuals.expansion = 0.0;
-                }
                 for (filter, label) in [
                     (Filter::All, locale.text("全部", "All")),
                     (
@@ -150,8 +139,8 @@ impl Search {
                     (Filter::Unread, locale.text("未读", "Unread")),
                     (Filter::Working, locale.text("运行中", "Working")),
                 ] {
-                    let button = egui::Button::selectable(self.filter == filter, label)
-                        .frame_when_inactive(true);
+                    let button =
+                        chrome::tab_button(self.filter == filter, egui::Button::new(label));
                     if ui.add(button).clicked() {
                         self.filter = filter;
                     }

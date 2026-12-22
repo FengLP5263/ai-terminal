@@ -17,6 +17,7 @@ Windows system fonts are read at runtime and not bundled. The project's LICENSE 
 
 - winit 0.30.13: local Windows native-drag DPI compatibility patch, Apache-2.0. See the [patch provenance](vendor/winit/UPSTREAM.md) and original LICENSE. The package dependency inventory collects this local dependency and its license.
 
+- The WeChat and Feishu icons come from [Arco Design](https://github.com/arco-design/arco-design/tree/f8cc4be8ad838902f14df4ca53892dcaf0343068/icon/_svgs/logo) (MIT). See `assets/icons/LICENSE-arco-design`.
 - OpenAI/Claude/Qoder icons come from [Lobe Icons](https://github.com/lobehub/lobe-icons), MIT; the original text is `assets/icons/LICENSE-lobe-icons`.
 - The Kimi Code icon is the PNG used by the official [MoonshotAI/kimi-code](https://github.com/MoonshotAI/kimi-code) documentation, pinned to a commit with original bytes retained. The repository declares MIT; its text is `assets/icons/LICENSE-kimi-code`.
 - The ZCode icon is the application PNG shown in the official [zai-org/ZCode](https://github.com/zai-org/ZCode) README, pinned to a commit with original bytes retained. The repository declares Apache-2.0; its text is `assets/icons/LICENSE-zcode`.

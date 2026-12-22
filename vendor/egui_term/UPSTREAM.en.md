@@ -96,3 +96,5 @@ On a cache miss, the Windows rasterizer uses DirectWrite ink bounds to fit itali
 Terminal painting and grid resizing share the padded row background check. A solid background across the current row is painted up to the scrollbar, including when a TUI leaves the final cell empty to avoid autowrap. This paint preserves the actual grid, cursor coordinates and copied text.
 
 The terminal history thumb keeps its normal gray on hover and drag, with a one-point corner radius. The three-point width and twelve-point input area are unchanged.
+
+Terminal path patch. Hit-test visible underlined file paths, skipping wide-cell spacers and joining soft wraps up to 2,048 cells. Return a click to the host only if press and release match the same path. Drags still select locally. Other application mouse events and URL handling remain separate.

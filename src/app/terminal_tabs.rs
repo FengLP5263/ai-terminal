@@ -6,6 +6,7 @@ use std::{collections::HashMap, path::Path};
 
 pub(super) struct ManualTerminal {
     pub id: u64,
+    directory: std::path::PathBuf,
     // Close the job before dropping the ConPTY handles.
     job: crate::platform::ProcessJob,
     pub backend: TerminalBackend,
@@ -99,7 +100,12 @@ impl App {
             .map_err(|e| e.to_string())?;
         let job =
             crate::platform::ProcessJob::attach(backend.pty_id()).map_err(|e| e.to_string())?;
-        session.terminals.push(ManualTerminal { id, job, backend });
+        session.terminals.push(ManualTerminal {
+            id,
+            job,
+            backend,
+            directory: directory.clone(),
+        });
         self.project_view.open_terminal(
             ctx,
             &mut self.project_files,
@@ -206,7 +212,9 @@ impl App {
         };
         let mut size = ui.available_size();
         size.x = (size.x - divider).max(0.);
+        let mut link = None;
         let view = TerminalView::new(ui, &mut terminal.backend)
+            .capture_path_link(&mut link)
             .set_theme(self.theme.clone())
             .set_font(self.font.clone())
             .set_snapshot_only(self.confirm_exit || self.confirm_file_exit)
@@ -214,6 +222,10 @@ impl App {
             .request_focus(focus && std::mem::take(&mut self.terminal_focus_pending))
             .set_size(size);
         self.terminal_rect = Some(ui.add(view).rect);
+        if let Some(path) = link {
+            let directory = terminal.directory.clone();
+            self.open_terminal_link(index, &directory, &path, ui.ctx());
+        }
     }
 }
 
