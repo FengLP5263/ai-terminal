@@ -32,3 +32,25 @@ ai-terminal-cli session start <UUID>
 acknowledge clears unread without selecting. stop ends the owned process tree but keeps UUID, group, color and order; restart creates a new Shell. Stopping/restarting a running terminal requires --force; restart of an unstarted session does not. To relaunch an Agent, explicitly stop the old program then session run; run refuses an already running Shell. process_id identifies the actual PTY; running is not task readiness/completion. session close additionally removes navigation metadata.
 
 Newlines in multiline text can themselves execute commands in ordinary terminal mode. --submit controls an additional final Enter; it does not escape Shell syntax.
+
+## Remote chat and attachments
+
+Check for `capabilities.im_gateway=true` in `instance info`. Choose individual commands as needed. Channels are `wechat` and `feishu`.
+
+```powershell
+ai-terminal-cli instance info
+ai-terminal-cli im status
+ai-terminal-cli im connect --channel wechat
+ai-terminal-cli session list
+ai-terminal-cli im route current --channel wechat
+ai-terminal-cli im attachment "reports/project report.pdf"
+ai-terminal-cli im pause --channel wechat
+ai-terminal-cli im disconnect --channel wechat
+```
+
+- `im status` reports channel state, target manager UUID and media limits. Pairing is independent of routing. Each channel can have one target. A target can serve only one channel at a time.
+- `connect` opens desktop pairing. Let the user scan or pair privately and confirm on the computer. Never read or relay QR codes, pairing codes, private identities or credentials.
+- `route` proposes a target. Replace `current` with a verified manager UUID if needed. Only Codex accepts `--thread <conversation UUID>` from its own `/status`. After `confirmation_required`, wait for desktop approval and verify `session_id` with state `forwarding` or `working`. A `paused` channel can be routed again without pairing.
+- `pause` revokes routing and retains pairing. `disconnect` ends the channel. Submitted tasks may continue. Make changes only on request.
+- Only when asked to return a file, check that it can be shared with this chat, then paste the `markdown` result from `im attachment` directly into the final reply, e.g. `[attachment](sessions.en.md)`. The command only formats a marker and returns `sent=false`. The sender checks the file path and size at delivery. Avoid code blocks. Use standard Markdown image syntax for images. Local desktop turns never relay replies.
+- Project files are limited to 20 MiB each, images to 8 MiB, with up to four items and 32 MiB per reply. WeChat prefers a voice transcript when available. Other recordings, videos and files arrive as temporary paths. WeChat SILK replies await live testing. Feishu uses Ogg Opus. Other audio travels as files. Never auto-run attachments or use a temporary input path for outgoing files.

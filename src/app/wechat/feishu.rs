@@ -1,6 +1,6 @@
 //! Subscribe through the user's configured official lark-cli. Credentials
 //! remain with the CLI. Launch its native executable directly, without a shell.
-use super::{Error, Guard, Result, Stage, Target, Worker, ilink, media};
+use super::{Error, Guard, Result, Stage, Worker, media, media::Kind, routing};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -79,6 +79,12 @@ fn call(
     let deadline = Instant::now() + Duration::from_secs(45);
     loop {
         guard.check()?;
+        if args.get(1) == Some(&"+messages-resources-download")
+            && fs::metadata(dir.join("received.bin"))
+                .is_ok_and(|m| m.len() > media::MAX_ATTACHMENT as u64)
+        {
+            return Err(Error::Attachment);
+        }
         if let Some(status) = proc.0.try_wait().map_err(|_| Error::Feishu)? {
             if !status.success() {
                 return Err(Error::Feishu);
@@ -221,7 +227,7 @@ struct Message<'a> {
     id: &'a str,
     created: u64,
     text: &'a str,
-    image: bool,
+    kind: Option<Kind>,
 }
 
 fn parse(v: &Value, since: u64, now: u64) -> Option<Message<'_>> {
@@ -232,12 +238,15 @@ fn parse(v: &Value, since: u64, now: u64) -> Option<Message<'_>> {
     if created < since || created > now + 60_000 || now.saturating_sub(created) > 300_000 {
         return None;
     }
-    let (text, image) = match v["message_type"].as_str()? {
-        "text" => (v["content"].as_str()?.trim(), false),
-        "image" => ("", true),
+    let (text, kind) = match v["message_type"].as_str()? {
+        "text" => (v["content"].as_str()?.trim(), None),
+        "image" => ("", Some(Kind::Image)),
+        "file" => ("", Some(Kind::File)),
+        "audio" => ("", Some(Kind::Voice)),
+        "media" | "video" => ("", Some(Kind::Video)),
         _ => return None,
     };
-    if !image && (text.is_empty() || text.len() > 16384) {
+    if kind.is_none() && (text.is_empty() || text.len() > 16384) {
         return None;
     }
     Some(Message {
@@ -248,7 +257,7 @@ fn parse(v: &Value, since: u64, now: u64) -> Option<Message<'_>> {
         id: id(v, "message_id", "om_")?,
         created,
         text,
-        image,
+        kind,
     })
 }
 struct Inbox {
@@ -272,20 +281,19 @@ impl Inbox {
     }
 }
 
-struct Bot<'a> {
+struct Bot {
     exe: PathBuf,
-    guard: &'a Guard,
     dir: tempfile::TempDir,
 }
-impl Bot<'_> {
-    fn text(&self, msg: &Message<'_>, text: &str) -> Result<()> {
+impl Bot {
+    fn text(&self, msg: &Message<'_>, text: &str, guard: &Guard) -> Result<()> {
         let path = format!("/open-apis/im/v1/messages/{}/reply", msg.id);
         let body = json!({"msg_type":"text","content":json!({"text":text}).to_string(),"uuid":uuid::Uuid::new_v4().to_string()});
         // Send message content through stdin, never in the process command line.
         let v = call(
             &self.exe,
             self.dir.path(),
-            self.guard,
+            guard,
             &["api", "POST", &path, "--data", "-"],
             Some(body),
         )?;
@@ -295,102 +303,146 @@ impl Bot<'_> {
         Ok(())
     }
 
-    fn image(&self, msg: &Message<'_>, bytes: &[u8]) -> Result<()> {
+    fn send_attachment(
+        &self,
+        msg: &Message<'_>,
+        a: &media::Attachment,
+        guard: &Guard,
+    ) -> Result<()> {
         let dir = tempfile::tempdir().map_err(|_| Error::Media)?;
-        fs::write(dir.path().join("reply.png"), bytes).map_err(|_| Error::Media)?;
-        call(
-            &self.exe,
-            dir.path(),
-            self.guard,
-            &[
-                "im",
-                "+messages-reply",
-                "--message-id",
-                msg.id,
-                "--image",
-                "reply.png",
-                "--idempotency-key",
-                &uuid::Uuid::new_v4().to_string(),
-            ],
-            None,
-        )?;
+        fs::write(dir.path().join(&a.name), &a.data).map_err(|_| Error::Media)?;
+        let path = format!("./{}", a.name);
+        let key = uuid::Uuid::new_v4().to_string();
+        let mut args = vec![
+            "im",
+            "+messages-reply",
+            "--message-id",
+            msg.id,
+            "--idempotency-key",
+            &key,
+        ];
+        let flag = upload_flag(a);
+        if flag == "--video" {
+            fs::write(
+                dir.path().join("cover.png"),
+                include_bytes!("../../../assets/branding/ai-terminal.png"),
+            )
+            .map_err(|_| Error::Media)?;
+            args.extend(["--video-cover", "cover.png"]);
+        }
+        args.extend([flag, &path]);
+        call(&self.exe, dir.path(), guard, &args, None)?;
         Ok(())
     }
 
-    fn download(&self, msg: &Message<'_>) -> Result<Vec<u8>> {
-        // event consume renders the content field. Read just this previously
-        // authenticated image message to obtain the original resource key.
+    fn download(&self, msg: &Message<'_>, guard: &Guard) -> Result<media::Attachment> {
+        let kind = msg.kind.ok_or(Error::Attachment)?;
         let path = format!("/open-apis/im/v1/messages/{}", msg.id);
         let v = call(
             &self.exe,
             self.dir.path(),
-            self.guard,
+            guard,
             &["api", "GET", &path],
             None,
         )?;
-        let image_key = resource(&v, msg)?;
+        let (key, name) = resource(&v, msg)?;
         let dir = tempfile::tempdir().map_err(|_| Error::Media)?;
         call(
             &self.exe,
             dir.path(),
-            self.guard,
+            guard,
             &[
                 "im",
                 "+messages-resources-download",
                 "--message-id",
                 msg.id,
                 "--file-key",
-                &image_key,
+                &key,
                 "--type",
-                "image",
+                if kind == Kind::Image { "image" } else { "file" },
                 "--output",
-                "received.png",
+                "received.bin",
             ],
             None,
         )?;
-        let file = fs::File::open(dir.path().join("received.png")).map_err(|_| Error::Media)?;
+        let file = fs::File::open(dir.path().join("received.bin")).map_err(|_| Error::Media)?;
         let mut data = Vec::new();
-        file.take(media::MAX_IMAGE as u64 + 1)
+        file.take(kind.limit() as u64 + 1)
             .read_to_end(&mut data)
             .map_err(|_| Error::Media)?;
-        Ok(data)
+        if data.is_empty() || data.len() > kind.limit() {
+            return Err(Error::Attachment);
+        }
+        Ok(media::Attachment { kind, name, data })
     }
 }
 
-fn resource(v: &Value, msg: &Message<'_>) -> Result<String> {
+fn upload_flag(a: &media::Attachment) -> &'static str {
+    match a.kind {
+        Kind::Image => "--image",
+        Kind::Voice if a.opus() => "--audio",
+        Kind::Video
+            if a.name.to_ascii_lowercase().ends_with(".mp4")
+                && a.data.get(4..8) == Some(b"ftyp") =>
+        {
+            "--video"
+        }
+        _ => "--file",
+    }
+}
+
+fn resource(v: &Value, msg: &Message<'_>) -> Result<(String, String)> {
     let item = &v["data"]["items"][0];
-    if !msg.image
-        || item["message_id"] != msg.id
+    let kind = msg.kind.ok_or(Error::Media)?;
+    let (typ, key, prefix, name) = match kind {
+        Kind::Image => ("image", "image_key", "img_", "image.png"),
+        Kind::Voice => ("audio", "file_key", "file_", "voice.opus"),
+        Kind::Video => ("media", "file_key", "file_", "video.mp4"),
+        Kind::File => ("file", "file_key", "file_", "file.bin"),
+    };
+    if item["message_id"] != msg.id
         || item["chat_id"] != msg.peer.chat
-        || item["msg_type"] != "image"
+        || item["msg_type"] != typ
         || item["deleted"] == true
+        || item["sender"]["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("ou_") && id != msg.peer.sender)
     {
         return Err(Error::Media);
     }
     let body: Value = serde_json::from_str(item["body"]["content"].as_str().ok_or(Error::Media)?)
         .map_err(|_| Error::Media)?;
-    id(&body, "image_key", "img_")
-        .map(String::from)
-        .ok_or(Error::Media)
+    if body["file_size"]
+        .as_u64()
+        .or_else(|| body["file_size"].as_str()?.parse().ok())
+        .is_some_and(|n| n > kind.limit() as u64)
+    {
+        return Err(Error::Attachment);
+    }
+    let name = body["file_name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(name);
+    Ok((
+        id(&body, key, prefix).ok_or(Error::Media)?.to_owned(),
+        name.to_owned(),
+    ))
 }
-
-pub(super) fn run(worker: &Worker, target: &Target) -> Result<()> {
+pub(super) fn run(worker: &Worker) -> Result<()> {
     let guard = &worker.guard;
-    target.validate(guard)?;
     let bot = Bot {
         exe: cli().map_err(|_| Error::FeishuCli)?,
-        guard,
         dir: tempfile::tempdir().map_err(|_| Error::Feishu)?,
     };
     let mut sub = Subscription::open(&bot.exe, bot.dir.path(), guard)?;
-    let since = ilink::now_ms();
+    let since = routing::now_ms();
     let code = format!("AT-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     worker.update(Stage::Pair(code.clone()))?;
     let deadline = Instant::now() + Duration::from_secs(180);
     let (peer, pair_id) = loop {
         let v = sub.next(guard, Some(deadline))?;
-        if let Some(message) = parse(&v, since, ilink::now_ms())
-            && !message.image
+        if let Some(message) = parse(&v, since, routing::now_ms())
+            && message.kind.is_none()
             && message.text == code
         {
             break (message.peer, message.id.to_owned());
@@ -402,39 +454,51 @@ pub(super) fn run(worker: &Worker, target: &Target) -> Result<()> {
     if worker.input(Instant::now() + Duration::from_secs(120))? != "connect" {
         return Err(Error::Stopped);
     }
-    target.validate(guard)?;
     let mut inbox = Inbox {
         peer,
-        since: ilink::now_ms(),
+        since: routing::now_ms(),
         seen: VecDeque::new(),
     };
     worker.update(Stage::Online)?;
     loop {
         let v = sub.next(guard, None)?;
-        let Some(msg) = inbox.take(&v, ilink::now_ms()) else {
+        let Some(msg) = inbox.take(&v, routing::now_ms()) else {
             continue;
         };
         if msg.id == pair_id || msg.text == code {
             continue;
         }
-        worker.update(Stage::Working)?;
-        let result = if msg.image {
-            bot.download(&msg)
-                .map_err(|_| Error::Media)
-                .and_then(|bytes| target.ask(worker, "", Some(&bytes)))
-        } else {
-            target.ask(worker, msg.text, None)
-        };
-        let reply = ilink::answer(result)?;
-        for chunk in ilink::chunks(&reply.text) {
-            bot.text(&msg, &chunk)?;
-        }
-        for image in reply.images {
-            if bot.image(&msg, &image).is_err() {
-                bot.text(&msg, "图片发送失败，请在电脑上查看。")?;
-            }
-        }
-        worker.update(Stage::Online)?;
+        worker.exchange(
+            msg.created,
+            msg.text,
+            |guard| {
+                msg.kind
+                    .map(|kind| {
+                        bot.download(&msg, guard).map_err(|_| {
+                            if kind == Kind::Image {
+                                Error::Media
+                            } else {
+                                Error::Attachment
+                            }
+                        })
+                    })
+                    .transpose()
+            },
+            |reply, guard| {
+                for chunk in routing::chunks(&reply.text) {
+                    guard.check()?;
+                    bot.text(&msg, &chunk, guard)?;
+                }
+                for a in reply.attachments {
+                    guard.check()?;
+                    if bot.send_attachment(&msg, &a, guard).is_err() {
+                        guard.check()?;
+                        bot.text(&msg, "附件发送失败，请在电脑上查看。", guard)?;
+                    }
+                }
+                Ok(())
+            },
+        )?;
     }
 }
 
@@ -459,7 +523,7 @@ mod tests {
             ("chat_type", "group"),
             ("sender_id", "ou_other"),
             ("chat_id", "oc_other"),
-            ("message_type", "file"),
+            ("message_type", "interactive"),
             ("create_time", "98"),
             ("message_id", "om_a/../b"),
             ("message_id", "om_a&bad"),
@@ -478,7 +542,7 @@ mod tests {
         v["message_type"] = json!("image");
         let m = parse(&v, 80, 123).unwrap();
         let mut image = json!({"data":{"items":[{"msg_type":"image","chat_id":"oc_b","message_id":"om_c","body":{"content":"{\"image_key\":\"img_1-a\"}"}}]}});
-        assert_eq!(resource(&image, &m).unwrap(), "img_1-a");
+        assert_eq!(resource(&image, &m).unwrap().0, "img_1-a");
         image["data"]["items"][0]["message_id"] = json!("om_wrong");
         assert!(resource(&image, &m).is_err());
     }
@@ -491,5 +555,37 @@ mod tests {
         });
         assert_eq!(count, 1);
         lines(&vec![b'x'; LIMIT + 2][..], |_| panic!());
+    }
+
+    #[test]
+    fn feishu_file_audio_and_video_check_resource_ownership_and_format() {
+        for (typ, kind) in [
+            ("file", Kind::File),
+            ("audio", Kind::Voice),
+            ("media", Kind::Video),
+        ] {
+            let mut v = sample();
+            v["message_type"] = json!(typ);
+            let m = parse(&v, 80, 123).unwrap();
+            assert_eq!(m.kind, Some(kind));
+            let mut r = json!({"data":{"items":[{"msg_type":typ,"message_id":"om_c","chat_id":"oc_b","sender":{"id":"ou_a"},"body":{"content":json!({"file_key":"file_abc"}).to_string()}}]}});
+            assert_eq!(resource(&r, &m).unwrap().0, "file_abc");
+            r["data"]["items"][0]["sender"]["id"] = json!("ou_other");
+            assert!(resource(&r, &m).is_err());
+        }
+        let mut a = media::Attachment {
+            kind: Kind::Voice,
+            name: "audio.ogg".into(),
+            data: b"OggS".to_vec(),
+        };
+        assert_eq!(upload_flag(&a), "--file");
+        a.data.resize(28, 0);
+        a.data.extend_from_slice(b"OpusHead");
+        assert_eq!(upload_flag(&a), "--audio");
+        a.kind = Kind::Video;
+        a.name = "video.mp4".into();
+        assert_eq!(upload_flag(&a), "--file");
+        a.data = b"1234ftyp".to_vec();
+        assert_eq!(upload_flag(&a), "--video");
     }
 }

@@ -63,6 +63,14 @@ impl App {
         let caller = request.caller_session.as_deref();
         match &request.action {
             Command::Native { action } => self.control_native(action, caller, ctx),
+            Command::Im { action } => {
+                let s = if let control::ImCommand::Route { id, .. } = action {
+                    Some(&self.sessions[self.control_index(id, caller)?])
+                } else {
+                    None
+                };
+                self.gateway.control(action, s, ctx)
+            }
             Command::Info => {
                 let d = &self
                     .control
@@ -70,7 +78,7 @@ impl App {
                     .ok_or_else(|| ApiError::new("unavailable", "CLI is disabled"))?
                     .descriptor;
                 Ok(
-                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"agent_resume":true,"native_controls":true, "settings":true,"window":true,"floating":true,"panels":true,"files":true,"git_readonly":true,"media":true,"terminal_io":true,"session_lifecycle":true,"capture":true}}),
+                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"im_gateway":true,"agent_resume":true,"native_controls":true, "settings":true,"window":true,"floating":true,"panels":true,"files":true,"git_readonly":true,"media":true,"terminal_io":true,"session_lifecycle":true,"capture":true}}),
                 )
             }
             Command::Receipt { id } => self
@@ -336,6 +344,7 @@ impl App {
                         | Command::Resume { .. }
                         | Command::Close { .. }
                 ) || matches!(&request.action, Command::Native { action } if action.cache_receipt())
+                    || matches!(&request.action,Command::Im{action} if action.changes_state())
                 {
                     self.control_receipts
                         .push_back((id, bytes, response.clone()));

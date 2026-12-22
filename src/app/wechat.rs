@@ -1,4 +1,4 @@
-//! Opt-in, in-memory link between one paired IM account and one live Agent session.
+//! App-owned remote chat gateway. Pairing and session routing are independent.
 use super::{Agent, Session, chrome, tr};
 use ai_terminal::dialogs;
 use std::{
@@ -29,6 +29,12 @@ use ai_terminal::{
     status::{Activity, HookEvent},
 };
 
+#[path = "wechat/control.rs"]
+mod control;
+#[path = "wechat/routing.rs"]
+mod routing;
+use routing::{Binding, Pending, Routing};
+
 enum Target {
     Codex(codex::Target),
     Composer(std::path::PathBuf),
@@ -38,33 +44,6 @@ impl Target {
         match self {
             Self::Codex(target) => codex::validate(target, guard),
             Self::Composer(_) => guard.check(),
-        }
-    }
-
-    fn ask(&self, worker: &Worker, text: &str, bytes: Option<&[u8]>) -> Result<media::Reply> {
-        worker.guard.check()?;
-        let file = bytes.map(media::incoming).transpose()?;
-        let path = file.as_ref().map(|file| file.path());
-        worker.guard.check()?;
-        match self {
-            Self::Codex(target) => codex::ask(target, text, path, &worker.guard),
-            Self::Composer(directory) => {
-                let prompt;
-                let question = if let Some(path) = path {
-                    let name = path.to_str().ok_or(Error::Media)?;
-                    let caption = if text.is_empty() {
-                        "请查看这张图片。"
-                    } else {
-                        text
-                    };
-                    prompt = format!("{caption} 图片文件：\"{name}\"");
-                    &prompt
-                } else {
-                    text
-                };
-                let answer = live::ask(worker, question)?;
-                media::Reply::collect(answer, directory, Vec::new(), None, &worker.guard)
-            }
         }
     }
 }
@@ -88,6 +67,7 @@ enum Error {
     InvalidInput,
     Unconfirmed,
     Media,
+    Attachment,
     FeishuCli,
     PairTimeout,
     Feishu,
@@ -145,6 +125,9 @@ impl Error {
 #[derive(Default, Clone)]
 struct Guard(Arc<AtomicBool>);
 impl Guard {
+    fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
     fn check(&self) -> Result<()> {
         if self.0.load(Ordering::Acquire) {
             Err(Error::Stopped)
@@ -177,11 +160,12 @@ enum Stage {
     Confirm(String),
     Online,
     Working,
-    Message(live::Request),
+    Message(Guard, live::Request),
     Failed(Error),
 }
 
 struct Worker {
+    routing: Routing,
     guard: Guard,
     updates: SyncSender<Stage>,
     input: Receiver<String>,
@@ -212,132 +196,105 @@ impl Drop for Connection {
 }
 
 #[derive(Default)]
-pub(super) struct Chat {
-    pub open: bool,
-    channel: Channel,
-    local_id: String,
-    generation: String,
-    invocation: Option<String>,
-    agent: Agent,
-    conversation: Option<String>,
-    turn: Option<live::Turn>,
-    thread: String,
+struct Chat {
     pin: String,
     stage: Stage,
     link: Option<Connection>,
+    routing: Routing,
+    turn: Option<live::Turn>,
+    pending: Option<Pending>,
+    route_error: bool,
 }
-
+impl Drop for Chat {
+    fn drop(&mut self) {
+        self.routing.clear()
+    }
+}
 impl Chat {
-    pub fn select(&mut self, session: &Session, channel: Channel) {
-        if self.link.is_none() {
-            *self = Self {
-                channel,
-                local_id: session.spec.id.clone(),
-                generation: session.generation.clone(),
-                invocation: session.invocation.clone(),
-                agent: session.display_agent(),
-                conversation: session.status.session_id.clone(),
-                ..Self::default()
-            };
+    fn pause(&mut self) {
+        self.routing.clear();
+        self.pending = None;
+        self.turn = None;
+        self.route_error = false;
+    }
+    fn online(&self) -> bool {
+        matches!(self.stage, Stage::Online | Stage::Working)
+    }
+    fn observe(&mut self, session: &Session, event: Option<&HookEvent>) {
+        let Some(route) = self.routing.current() else {
+            return;
+        };
+        if route.binding.id != session.spec.id {
+            return;
         }
-        self.open = true;
-    }
-
-    fn bound<'a>(&self, sessions: &'a [Session]) -> Option<&'a Session> {
-        sessions.iter().find(|s| {
-            s.spec.id == self.local_id
-                && s.generation == self.generation
-                && s.invocation == self.invocation
-                && s.backend.is_some()
-                && s.display_agent() == self.agent
-                && !self.agent.is_shell()
-                && s.status.activity != Activity::Exited
-                && (self.agent == Agent::Codex
-                    || self.link.is_none()
-                    || (s.status.session_id == self.conversation && live::connected(s)))
-                && !s.agent_process.as_ref().is_some_and(|p| p.exited())
-        })
-    }
-
-    // Observe accepted events in order, including a start and stop in one UI pass.
-    pub fn observe(&mut self, session: &Session, event: Option<&HookEvent>) {
-        if self.agent != Agent::Codex && self.link.is_some() && session.spec.id == self.local_id {
-            if self.bound(std::slice::from_ref(session)).is_none() {
-                *self = Self::default();
-            } else if let Some(turn) = &mut self.turn {
-                if self.agent == Agent::Kimi {
-                    turn.observe(session.status.activity, turn.awaiting_start());
-                } else if let Some(event) = event {
-                    turn.hook(session.status.activity, event);
-                }
+        if !route.binding.ready(session) {
+            self.pause();
+        } else if let Some(turn) = &mut self.turn {
+            if route.binding.agent == Agent::Kimi {
+                turn.observe(session.status.activity, turn.awaiting_start());
+            } else if let Some(event) = event {
+                turn.hook(session.status.activity, event);
             }
         }
     }
-
-    pub fn tick(&mut self, sessions: &mut [Session], ctx: &egui::Context, bridge: Option<&Bridge>) {
-        if !self.open && self.link.is_none() {
+    fn tick(&mut self, sessions: &mut [Session], ctx: &egui::Context, bridge: Option<&Bridge>) {
+        if self.link.is_none() {
             return;
         }
-        if self.bound(sessions).is_none() {
-            *self = Self::default();
-            return;
+        if let Some(route) = self.routing.current()
+            && (route.guard.check().is_err() || !sessions.iter().any(|s| route.binding.ready(s)))
+        {
+            self.routing.clear();
+            self.turn = None;
+            self.route_error = true;
         }
-        if let Some(link) = &self.link {
-            while let Ok(stage) = link.updates.try_recv() {
-                if let Stage::Message(request) = stage {
-                    self.turn = Some(live::Turn::new(request, self.agent));
-                    continue;
+        if let Some(p) = &self.pending {
+            match p.result.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {}
+                Ok(Ok(target)) if sessions.iter().any(|s| p.binding.ready(s)) => {
+                    self.routing.bind(p.binding.clone(), target);
+                    self.pending = None;
+                    self.route_error = false;
                 }
-                self.stage = stage;
-                if matches!(self.stage, Stage::Failed(_)) {
-                    self.link = None;
-                    self.open = true;
-                    break;
+                _ => {
+                    self.pending = None;
+                    self.route_error = true;
                 }
+            }
+        }
+        while let Some(link) = &self.link {
+            let stage = match link.updates.try_recv() {
+                Ok(stage) => stage,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => Stage::Failed(Error::Stopped),
+            };
+            if let Stage::Message(guard, request) = stage {
+                if guard.check().is_ok()
+                    && let Some(route) = self.routing.current()
+                    && Arc::ptr_eq(&guard.0, &route.guard.0)
+                {
+                    self.turn = Some(live::Turn::new(request, route.binding.agent));
+                }
+                continue;
+            }
+            self.stage = stage;
+            if matches!(self.stage, Stage::Failed(_)) {
+                self.pause();
+                self.link = None;
+                break;
             }
         }
         if let Some(turn) = &mut self.turn
-            && let Some(session) = sessions.iter_mut().find(|s| s.spec.id == self.local_id)
+            && let Some(route) = self.routing.current()
+            && let Some(session) = sessions.iter_mut().find(|s| route.binding.ready(s))
             && let Some(result) = turn.advance(session, ctx, bridge)
         {
             turn.finish(result);
             self.turn = None;
         }
     }
-    pub fn online(&self) -> bool {
-        matches!(self.stage, Stage::Online | Stage::Working)
-    }
-    pub fn status_button(&mut self, ui: &mut egui::Ui) {
-        let text = self.channel.label(ui.ctx());
-        if ui
-            .add_sized(
-                [64., chrome::CONTROL],
-                egui::Button::new(egui::RichText::new(text).color(chrome::COMPLETED)).frame(false),
-            )
-            .on_hover_text(tr(ui.ctx(), "查看或断开对话连接", "Manage chat connection"))
-            .clicked()
-        {
-            self.open = true;
-        }
-    }
 
-    fn start(&mut self, ctx: &egui::Context, session: &Session) {
-        let target = if self.agent == Agent::Codex {
-            let Ok(id) = uuid::Uuid::parse_str(self.thread.trim()) else {
-                return;
-            };
-            self.thread = id.to_string();
-            Target::Codex(codex::Target {
-                directory: session.spec.directory.clone(),
-                thread: self.thread.clone(),
-            })
-        } else if live::connected(session) {
-            self.conversation = session.status.session_id.clone();
-            self.thread = self.agent.label().to_owned();
-            Target::Composer(session.spec.directory.clone())
-        } else {
-            return;
-        };
+    fn start(&mut self, ctx: &egui::Context, channel: Channel) {
         let (tx, updates) = mpsc::sync_channel(8);
         let (input, rx) = mpsc::sync_channel(1);
         let guard = Guard::default();
@@ -346,6 +303,7 @@ impl Chat {
             updates: tx,
             input: rx,
             ctx: ctx.clone(),
+            routing: self.routing.clone(),
         };
         self.stage = Stage::Checking;
         self.link = Some(Connection {
@@ -353,22 +311,17 @@ impl Chat {
             updates,
             input,
         });
-        let channel = self.channel;
         if std::thread::Builder::new()
-            .name("im-agent".into())
+            .name("im-channel".into())
             .spawn(move || {
-                let run = match channel {
-                    Channel::Wechat => ilink::run(&worker, &target),
-                    Channel::Feishu => feishu::run(&worker, &target).map_err(|e| match e {
-                        Error::Codex
-                        | Error::Target
-                        | Error::Stopped
-                        | Error::FeishuCli
-                        | Error::PairTimeout => e,
+                let result = match channel {
+                    Channel::Wechat => ilink::run(&worker),
+                    Channel::Feishu => feishu::run(&worker).map_err(|e| match e {
+                        Error::Stopped | Error::FeishuCli | Error::PairTimeout => e,
                         _ => Error::Feishu,
                     }),
                 };
-                if let Err(e) = run {
+                if let Err(e) = result {
                     let _ = worker.update(Stage::Failed(e));
                 }
             })
@@ -378,122 +331,181 @@ impl Chat {
             self.stage = Stage::Failed(Error::Stopped);
         }
     }
+    fn submit(&mut self, value: String) {
+        if self
+            .link
+            .as_ref()
+            .is_some_and(|link| link.input.try_send(value).is_ok())
+        {
+            self.stage = Stage::Checking;
+        }
+    }
+}
 
+#[derive(Default)]
+pub(super) struct Gateway {
+    pub open: bool,
+    selected: Channel,
+    channels: [Chat; 2],
+    choice: Option<Binding>,
+    thread: String,
+}
+impl Gateway {
+    fn index(channel: Channel) -> usize {
+        match channel {
+            Channel::Wechat => 0,
+            Channel::Feishu => 1,
+        }
+    }
+    fn chat(&self) -> &Chat {
+        &self.channels[Self::index(self.selected)]
+    }
+    fn choose(&mut self, choice: Option<Binding>) {
+        self.thread = choice
+            .as_ref()
+            .and_then(Binding::known_thread)
+            .unwrap_or_default();
+        self.choice = choice;
+    }
+    pub fn manage(&mut self, channel: Channel) {
+        self.selected = channel;
+        self.choose(None);
+        self.open = true;
+    }
+    pub fn select(&mut self, session: &Session, channel: Channel) {
+        self.manage(channel);
+        self.choose(Some(Binding::new(session)));
+    }
+    pub fn observe(&mut self, s: &Session, event: Option<&HookEvent>) {
+        for c in &mut self.channels {
+            c.observe(s, event)
+        }
+    }
+    pub fn tick(&mut self, sessions: &mut [Session], ctx: &egui::Context, bridge: Option<&Bridge>) {
+        for (i, c) in self.channels.iter_mut().enumerate() {
+            let connected = c.link.is_some();
+            c.tick(sessions, ctx, bridge);
+            if connected && c.link.is_none() && !self.open {
+                self.open = true;
+                self.selected = Channel::ALL[i];
+            }
+        }
+        if self
+            .choice
+            .as_ref()
+            .is_some_and(|b| !sessions.iter().any(|s| b.matches(s)))
+        {
+            self.choose(None);
+        }
+    }
+    pub fn online(&self) -> bool {
+        self.channels.iter().any(Chat::online)
+    }
+    pub fn status_button(&mut self, ui: &mut egui::Ui) {
+        let mut online = Channel::ALL
+            .into_iter()
+            .filter(|&c| self.channels[Self::index(c)].online());
+        let Some(first) = online.next() else { return };
+        let label = if online.next().is_some() {
+            "IM ×2"
+        } else {
+            first.label(ui.ctx())
+        };
+        let paused = self
+            .channels
+            .iter()
+            .any(|c| c.online() && c.routing.current().is_none());
+        let color = if paused {
+            ui.visuals().warn_fg_color
+        } else {
+            chrome::COMPLETED
+        };
+        if ui
+            .add_sized(
+                [64., chrome::CONTROL],
+                egui::Button::new(egui::RichText::new(label).color(color)).frame(false),
+            )
+            .on_hover_text(tr(
+                ui.ctx(),
+                "管理远程对话与目标会话",
+                "Manage remote chat and routing",
+            ))
+            .clicked()
+        {
+            self.manage(first)
+        }
+    }
     pub fn show(&mut self, ctx: &egui::Context, sessions: &[Session]) {
         if !self.open {
             return;
         }
-        let Some(session) = self.bound(sessions) else {
-            *self = Self::default();
-            return;
-        };
-        let mut open = true;
-        let mut disconnect = false;
         let width = dialogs::content_width(ctx);
+        let mut open = true;
         dialogs::window(
-            egui::Id::new("wechat-dialog"),
+            egui::Id::new("im-gateway"),
             Channel::menu_title(ctx),
             &mut open,
             width,
         )
         .modal()
-        .show(ctx, |ui| disconnect = self.content(ui, ctx, session, width));
+        .show(ctx, |ui| self.content(ui, ctx, sessions, width));
         self.open = open && !ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        if disconnect || (!self.open && !self.online()) {
-            *self = Self::default();
+        if !self.open {
+            for c in &mut self.channels {
+                if !c.online() {
+                    *c = Chat::default();
+                }
+            }
+            self.choose(None);
         }
     }
-
     fn content(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        session: &Session,
+        sessions: &[Session],
         width: f32,
-    ) -> bool {
+    ) {
         dialogs::body(ui);
-        ui.add(egui::Label::new(egui::RichText::new(&session.spec.name).strong()).truncate());
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(session.spec.directory.to_string_lossy())
-                    .small()
-                    .weak(),
-            )
-            .truncate(),
-        );
+        ui.horizontal(|ui| {
+            for channel in Channel::ALL {
+                let button = chrome::tab_button(
+                    self.selected == channel,
+                    egui::Button::new(channel.item(ctx)),
+                );
+                if ui.add(button).clicked() && self.selected != channel {
+                    self.manage(channel);
+                }
+            }
+        });
         ui.add_space(6.);
-        ui.separator();
-        ui.add_space(6.);
-        match &self.stage {
+        let channel = self.selected;
+        let i = Self::index(channel);
+        let chat = &mut self.channels[i];
+        match &chat.stage {
             Stage::Setup | Stage::Failed(_) => {
-                ui.horizontal(|ui| {
-                    for channel in Channel::ALL {
-                        let button = chrome::tab_button(
-                            self.channel == channel,
-                            egui::Button::new(channel.item(ctx)),
-                        );
-                        if ui.add(button).clicked() && self.channel != channel {
-                            self.channel = channel;
-                            self.stage = Stage::Setup;
-                            self.pin.clear();
-                        }
-                    }
-                });
-                ui.add_space(6.);
-                if self.channel == Channel::Feishu {
+                if channel == Channel::Feishu {
                     ui.label(tr(ctx,"用 lark-cli 连接已订阅「接收消息」的机器人。","Use a configured lark-cli bot subscribed to Receive message over a persistent connection."));
                 }
-                let valid = if self.agent == Agent::Codex {
-                    ui.label(tr(
-                        ctx,
-                        "在此 Codex 会话中输入 /status，复制会话 ID。",
-                        "Run /status in this Codex session and copy its session ID.",
-                    ));
-                    ui.add_sized(
-                        [width, chrome::CONTROL],
-                        egui::TextEdit::singleline(&mut self.thread)
-                            .hint_text(tr(ctx, "Codex 会话 ID", "Codex session ID"))
-                            .char_limit(64),
-                    );
-                    ui.weak(tr(
-                        ctx,
-                        "连接固定到这个 ID。退出应用后需重新连接。",
-                        "The link stays with this ID. Reconnect after restarting the app.",
-                    ));
-                    uuid::Uuid::parse_str(self.thread.trim()).is_ok()
-                } else {
-                    ui.strong(self.agent.label());
-                    let ready = live::connected(session);
-                    if ready {
-                        ui.label(tr(
-                            ctx,
-                            "请保持输入框为空，并将终端滚动到底部。",
-                            "Leave the prompt empty and scroll to the bottom.",
-                        ));
-                        ui.weak(if self.agent == Agent::Kimi {
-                            tr(ctx,"只回传远程提问的答复。切换对话前请先断开。","Only remote questions receive replies. Disconnect before switching chats.")
-                        } else {
-                            tr(ctx,"只回传远程提问的答复。切换对话后需重新连接。","Only remote questions receive replies. Reconnect after switching chats.")
-                        });
-                    } else {
-                        ui.label(tr(ctx, "等待会话状态连接。请先在电脑上完成登录和启动设置。", "Waiting for session status. Finish sign-in and setup on this computer."));
-                    }
-                    ready
-                };
-                if let Stage::Failed(e) = self.stage {
+                ui.weak(tr(
+                    ctx,
+                    "先配对账号，再选择接收消息的会话。",
+                    "Pair your account, then choose a session.",
+                ));
+                if let Stage::Failed(e) = chat.stage {
                     ui.colored_label(chrome::FAILED, e.label(ctx));
                 }
                 ui.add_space(6.);
                 if primary(
                     ui,
-                    match self.channel {
+                    match channel {
                         Channel::Wechat => tr(ctx, "获取微信二维码", "Get WeChat QR code"),
                         Channel::Feishu => tr(ctx, "连接飞书机器人", "Connect Feishu bot"),
                     },
                     width,
-                    valid,
+                    true,
                 ) {
-                    self.start(ctx, session);
+                    chat.start(ctx, channel);
                 }
             }
             Stage::Checking => {
@@ -542,19 +554,19 @@ impl Chat {
                     "Enter the code shown in WeChat",
                 ));
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.pin)
+                    egui::TextEdit::singleline(&mut chat.pin)
                         .password(true)
                         .char_limit(12),
                 );
-                let valid = !self.pin.is_empty() && self.pin.bytes().all(|b| b.is_ascii_digit());
+                let valid = !chat.pin.is_empty() && chat.pin.bytes().all(|b| b.is_ascii_digit());
                 if primary(ui, tr(ctx, "验证", "Verify"), width, valid) {
-                    let pin = std::mem::take(&mut self.pin);
-                    self.submit(pin);
+                    let pin = std::mem::take(&mut chat.pin);
+                    chat.submit(pin);
                 }
             }
             Stage::Confirm(owner) => {
-                ui.label(format!("{}  ·  …{owner}", self.channel.label(ctx)));
-                ui.monospace(&self.thread);
+                ui.label(format!("{}  ·  …{owner}", channel.label(ctx)));
+
                 ui.label(tr(
                     ctx,
                     "请核对配对账号。它可以发起任务并接收回复。授权仍需在电脑上处理。",
@@ -562,61 +574,210 @@ impl Chat {
                 ));
                 ui.weak(tr(
                     ctx,
-                    "允许收发图片，包括答复中引用的项目内图片。",
-                    "Allows images, including project images referenced by replies.",
+                    "允许收发图片、文件、语音和视频，含答复明确标记的项目附件。",
+                    "Allows images, files, voice and video, including designated project attachments.",
                 ));
                 ui.add_space(6.);
                 if primary(ui, tr(ctx, "允许连接", "Allow connection"), width, true) {
-                    self.submit("connect".into());
+                    chat.submit("connect".into());
                 }
             }
-            Stage::Online | Stage::Working | Stage::Message(_) => {
-                ui.colored_label(
-                    chrome::COMPLETED,
-                    if matches!(self.stage, Stage::Working) {
-                        tr(ctx, "正在处理消息", "Processing a message")
-                    } else {
-                        match self.channel {
-                            Channel::Wechat => tr(ctx, "微信已连接", "WeChat connected"),
-                            Channel::Feishu => tr(ctx, "飞书已连接", "Feishu connected"),
-                        }
-                    },
-                );
-                ui.monospace(&self.thread);
-                ui.label(tr(
-                    ctx,
-                    "在机器人私聊中发送文字或图片。关闭窗口仍保持连接。",
-                    "Send text or an image in the private bot chat. Closing this dialog keeps the connection active.",
-                ));
-                ui.add_space(6.);
-                if ui
-                    .add_sized(
-                        [width, chrome::CONTROL],
-                        egui::Button::new(
-                            egui::RichText::new(tr(ctx, "断开连接", "Disconnect"))
-                                .color(chrome::FAILED),
-                        ),
-                    )
-                    .clicked()
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
 
-    fn submit(&mut self, value: String) {
-        if self
-            .link
-            .as_ref()
-            .is_some_and(|l| l.input.try_send(value).is_ok())
-        {
-            self.stage = Stage::Checking;
+            Stage::Online | Stage::Working | Stage::Message(..) => {
+                self.route_controls(ui, ctx, sessions, width);
+            }
         }
+    }
+    fn route_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        sessions: &[Session],
+        width: f32,
+    ) {
+        let i = Self::index(self.selected);
+        let route = self.chat().routing.current();
+        let current = route
+            .as_ref()
+            .and_then(|r| sessions.iter().find(|s| r.binding.matches(s)));
+        let status = if current.is_none() {
+            tr(ctx, "已连接 · 转发已暂停", "Connected · forwarding paused")
+        } else if matches!(self.chat().stage, Stage::Working) {
+            tr(ctx, "已连接 · 正在处理消息", "Connected · processing")
+        } else {
+            tr(ctx, "已连接 · 正在转发", "Connected · forwarding")
+        };
+        ui.colored_label(
+            if current.is_some() {
+                chrome::COMPLETED
+            } else {
+                ui.visuals().warn_fg_color
+            },
+            status,
+        );
+        if let Some(s) = current {
+            ui.add(egui::Label::new(egui::RichText::new(&s.spec.name).strong()).truncate());
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(s.spec.directory.to_string_lossy())
+                        .small()
+                        .weak(),
+                )
+                .truncate(),
+            );
+        }
+        if self.chat().route_error {
+            ui.colored_label(
+                chrome::FAILED,
+                tr(
+                    ctx,
+                    "会话不可用，请重新选择。",
+                    "Session unavailable. Choose again.",
+                ),
+            );
+        }
+        ui.add_space(5.);
+        ui.separator();
+        let other = &self.channels[1 - i];
+        let unavailable = other
+            .routing
+            .current()
+            .map(|r| r.binding.id.clone())
+            .or_else(|| other.pending.as_ref().map(|p| p.binding.id.clone()));
+        let choice = self
+            .choice
+            .as_ref()
+            .and_then(|b| sessions.iter().find(|s| b.matches(s)));
+        let mut next = None;
+        egui::ComboBox::from_id_salt(("im-target", i))
+            .width(width)
+            .truncate()
+            .selected_text(choice.map_or(
+                tr(ctx, "选择运行中的会话", "Choose a running session"),
+                |s| s.spec.name.as_str(),
+            ))
+            .show_ui(ui, |ui| {
+                for s in sessions.iter().filter(|s| Binding::running(s)) {
+                    let available = unavailable.as_ref() != Some(&s.spec.id);
+                    let title = format!("{} · {}", s.spec.name, s.display_agent().label());
+                    let r = ui.add_enabled(
+                        available,
+                        chrome::tab_button(
+                            choice.is_some_and(|c| c.spec.id == s.spec.id),
+                            egui::Button::new(title).truncate(),
+                        ),
+                    );
+                    if r.on_hover_text(s.spec.directory.to_string_lossy())
+                        .clicked()
+                    {
+                        next = Some(Binding::new(s))
+                    }
+                }
+            });
+        if let Some(next) = next {
+            self.choose(Some(next))
+        }
+        if let Some(b) = self.choice.as_ref() {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(b.directory.to_string_lossy())
+                        .small()
+                        .weak(),
+                )
+                .truncate(),
+            );
+            if b.agent == Agent::Codex && b.known_thread().is_none() {
+                ui.add_sized(
+                    [width, chrome::CONTROL],
+                    egui::TextEdit::singleline(&mut self.thread)
+                        .hint_text(tr(
+                            ctx,
+                            "从 Codex /status 复制会话 ID",
+                            "Session ID from Codex /status",
+                        ))
+                        .char_limit(64),
+                );
+            }
+            if let Some(id) = b.known_thread() {
+                ui.add(egui::Label::new(egui::RichText::new(id).small().weak()).truncate());
+            }
+            let valid = b.target(&self.thread);
+            let ready = sessions.iter().any(|s| b.ready(s));
+            let occupied = unavailable.as_ref() == Some(&b.id);
+            if occupied {
+                ui.weak(tr(
+                    ctx,
+                    "此会话正被另一渠道使用。",
+                    "Another channel is using this session.",
+                ));
+            } else if !ready {
+                ui.weak(tr(ctx, "等待会话状态连接。", "Waiting for session status."));
+            } else if b.agent != Agent::Codex {
+                ui.weak(tr(
+                    ctx,
+                    "请清空输入框并滚动到底部。",
+                    "Leave the prompt empty and scroll to the bottom.",
+                ));
+            }
+            let enabled = ready && !occupied && valid.is_some() && self.chat().pending.is_none();
+            if primary(
+                ui,
+                tr(ctx, "确认转发到此会话", "Forward to this session"),
+                width,
+                enabled,
+            ) && let Some(target) = valid
+            {
+                let binding = b.clone();
+                self.channels[i].pause();
+                match Pending::validate(binding, target, ctx) {
+                    Ok(p) => self.channels[i].pending = Some(p),
+                    Err(_) => self.channels[i].route_error = true,
+                }
+                self.choose(None);
+            }
+        }
+        if self.chat().pending.is_some() {
+            ui.spinner();
+        }
+        ui.weak(tr(
+            ctx,
+            "切换或暂停会停止回传，不会撤销已提交的任务。",
+            "Switching or pausing stops replies. Submitted tasks can still run.",
+        ));
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            let w = (width - ui.spacing().item_spacing.x) / 2.;
+            if ui
+                .add_enabled_ui(
+                    route.is_some() || self.channels[i].pending.is_some(),
+                    |ui| {
+                        ui.add_sized(
+                            [w, chrome::CONTROL],
+                            egui::Button::new(tr(ctx, "暂停转发", "Pause")),
+                        )
+                    },
+                )
+                .inner
+                .clicked()
+            {
+                self.channels[i].pause()
+            }
+            if ui
+                .add_sized(
+                    [w, chrome::CONTROL],
+                    egui::Button::new(
+                        egui::RichText::new(tr(ctx, "断开连接", "Disconnect"))
+                            .color(chrome::FAILED),
+                    ),
+                )
+                .clicked()
+            {
+                self.channels[i] = Chat::default();
+                self.choose(None);
+            }
+        });
     }
 }
-
 fn primary(ui: &mut egui::Ui, text: &str, width: f32, enabled: bool) -> bool {
     ui.add_enabled_ui(enabled, |ui| {
         let widgets = &mut ui.visuals_mut().widgets;
@@ -683,7 +844,7 @@ mod tests {
             i18n::apply(&ctx, language);
             for zoom in [0.88, 1.0, 1.33, 2.0] {
                 ctx.set_zoom_factor(zoom);
-                let mut chat = Chat::default();
+                let mut chat = Gateway::default();
                 chat.select(&session, Channel::Feishu);
                 let mut frame = |events| {
                     let out = ctx.run_ui(
@@ -693,7 +854,7 @@ mod tests {
                         },
                         |ui| {
                             ui.set_width(360.0);
-                            chat.content(ui, &ctx, &session, 360.0);
+                            chat.content(ui, &ctx, std::slice::from_ref(&session), 360.0);
                         },
                     );
                     let labels = Channel::ALL.map(|channel| {
@@ -721,7 +882,7 @@ mod tests {
                             .shape
                             .visual_bounding_rect()
                     });
-                    ((labels, icons), chat.channel)
+                    ((labels, icons), chat.selected)
                 };
                 frame(vec![]);
                 let (layout, _) = frame(vec![]);
@@ -757,27 +918,24 @@ mod tests {
     }
 
     #[test]
-    fn selecting_another_session_does_not_retarget_an_existing_link() {
-        let mut chat = Chat::default();
-        chat.select(&session("first"), Channel::Feishu);
-        assert_eq!(chat.channel, Channel::Feishu);
-        let guard = Guard::default();
-        let (_, updates) = mpsc::sync_channel(1);
-        let (input, _) = mpsc::sync_channel(1);
-        chat.link = Some(Connection {
-            guard: guard.clone(),
-            updates,
-            input,
-        });
-        chat.stage = Stage::Online;
-        chat.select(&session("second"), Channel::Wechat);
-        assert_eq!(chat.channel, Channel::Feishu);
-        assert_eq!(chat.local_id, "first");
-        chat.tick(&mut [session("second")], &egui::Context::default(), None);
-        assert!(!chat.online());
-        assert!(matches!(guard.check(), Err(Error::Stopped)));
+    fn changing_the_candidate_does_not_change_an_online_route() {
+        let mut gateway = Gateway::default();
+        let first = session("first");
+        let binding = Binding::new(&first);
+        let routing = &gateway.channels[1].routing;
+        routing.bind(binding, Target::Composer(".".into()));
+        let old = routing.current().unwrap();
+        gateway.select(&session("second"), Channel::Feishu);
+        assert_eq!(
+            gateway.chat().routing.current().unwrap().binding.id,
+            "first"
+        );
+        gateway.manage(Channel::Wechat);
+        assert!(gateway.chat().routing.current().is_none());
+        assert!(old.guard.check().is_ok());
+        gateway.channels[1].pause();
+        assert!(old.guard.check().is_err());
     }
-
     #[test]
     fn disconnect_revokes_worker_before_it_can_dispatch() {
         let guard = Guard::default();
@@ -789,5 +947,153 @@ mod tests {
             input,
         });
         assert!(matches!(guard.check(), Err(Error::Stopped)));
+    }
+
+    #[test]
+    fn rebind_revokes_in_flight_reply_without_replacing_the_channel() {
+        let routing = Routing::default();
+        let bind = |id| {
+            let mut s = session(id);
+            s.spec.agent = Agent::Claude;
+            routing.bind(Binding::new(&s), Target::Composer(".".into()));
+        };
+        bind("first");
+        let (updates, rx) = mpsc::sync_channel(8);
+        let (_, input) = mpsc::sync_channel(1);
+        let worker = Worker {
+            routing: routing.clone(),
+            guard: Guard::default(),
+            updates,
+            input,
+            ctx: egui::Context::default(),
+        };
+        let exchange = |worker: Worker| {
+            std::thread::spawn(move || {
+                let mut sent = None;
+                worker
+                    .exchange(
+                        routing::now_ms() + 1,
+                        "hello",
+                        |_| Ok(None),
+                        |r, _| {
+                            sent = Some(r.text);
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
+                (worker, sent)
+            })
+        };
+        let receive = || rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let request = || {
+            assert!(matches!(receive(), Stage::Working));
+            let Stage::Message(guard, request) = receive() else {
+                panic!()
+            };
+            (guard, live::Turn::new(request, Agent::Claude))
+        };
+        let start = exchange(worker);
+        let (old, turn) = request();
+        bind("second");
+        assert!(old.check().is_err());
+        turn.finish(Ok("late".into()));
+        let (worker, sent) = start.join().unwrap();
+        assert!(sent.is_none());
+        assert!(matches!(receive(), Stage::Online));
+        worker
+            .exchange(
+                1,
+                "old",
+                |_| panic!("stale attachment"),
+                |r, _| {
+                    assert!(r.text.contains("未转发"));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let fresh = exchange(worker);
+        let (current, turn) = request();
+        assert!(current.check().is_ok());
+        turn.finish(Ok("new".into()));
+        let (worker, sent) = fresh.join().unwrap();
+        assert_eq!(sent.as_deref(), Some("new"));
+        routing.clear();
+        assert!(current.check().is_err());
+        worker
+            .exchange(
+                routing::now_ms() + 1,
+                "paused",
+                |_| panic!("paused attachment"),
+                |r, _| {
+                    assert!(r.text.contains("未转发"));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(worker.guard.check().is_ok());
+    }
+
+    #[test]
+    fn gateway_control_is_redacted_and_channels_can_pause_independently() {
+        use ai_terminal::control::ImCommand;
+        let ctx = egui::Context::default();
+        let mut g = Gateway::default();
+        for (i, c) in g.channels.iter_mut().enumerate() {
+            c.stage = Stage::Online;
+            c.pin = "private-code".into();
+            c.routing.bind(
+                Binding::new(&session(&i.to_string())),
+                Target::Composer(".".into()),
+            );
+        }
+        let status = g.control(&ImCommand::Status, None, &ctx).unwrap();
+        assert_eq!(status["channels"][0]["session_id"], "0");
+        for secret in ["private-code", "same-directory", "same name"] {
+            assert!(!status.to_string().contains(secret))
+        }
+        g.control(
+            &ImCommand::Pause {
+                channel: Channel::Wechat,
+            },
+            None,
+            &ctx,
+        )
+        .unwrap();
+        let status = g.control(&ImCommand::Status, None, &ctx).unwrap();
+        assert_eq!(status["channels"][0]["state"], "paused");
+        assert_eq!(status["channels"][0]["connected"], true);
+        assert!(status["channels"][0]["session_id"].is_null());
+        assert_eq!(status["channels"][1]["session_id"], "1");
+        g.control(
+            &ImCommand::Disconnect {
+                channel: Channel::Wechat,
+            },
+            None,
+            &ctx,
+        )
+        .unwrap();
+        assert!(!g.channels[0].online());
+        assert!(g.channels[1].online());
+        assert!(
+            g.control(
+                &ImCommand::Attachment {
+                    path: "../x.pdf".into()
+                },
+                None,
+                &ctx
+            )
+            .is_err()
+        );
+        let marker = g
+            .control(
+                &ImCommand::Attachment {
+                    path: "新 文件.pdf".into(),
+                },
+                None,
+                &ctx,
+            )
+            .unwrap();
+        assert_eq!(marker["sent"], false);
+        assert_eq!(marker["markdown"], "[附件](新%20文件.pdf)");
     }
 }

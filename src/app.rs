@@ -552,7 +552,7 @@ pub struct App {
     font: TerminalFont,
     preferences: model::UiSettings,
     settings_open: bool,
-    wechat: wechat::Chat,
+    gateway: wechat::Gateway,
     search: ai_terminal::session_search::Search,
     diagnostics: diagnostics::Panel,
     pub(crate) updater: Option<ai_terminal::updater::Updater>,
@@ -711,7 +711,7 @@ impl App {
             session_titles: session_titles::Lookup::new(cc.egui_ctx.clone()),
             control,
             control_receipts: VecDeque::new(),
-            wechat: wechat::Chat::default(),
+            gateway: wechat::Gateway::default(),
             control_closers: Vec::new(),
             control_capture: Default::default(),
             control_floating_position: None,
@@ -1072,7 +1072,7 @@ impl App {
     }
 
     fn start_shutdown(&mut self, ctx: &egui::Context) {
-        self.wechat = wechat::Chat::default();
+        self.gateway = wechat::Gateway::default();
         let workspace = self.workspace_snapshot();
         let path = self.directory.join("sessions.json");
         let skip_save = self.load_failed || self.smoke;
@@ -1219,7 +1219,7 @@ impl App {
         self.receive_events(ctx);
         self.project_view.poll_editors(&mut self.project_files);
         self.poll_control(ctx);
-        self.wechat
+        self.gateway
             .tick(&mut self.sessions, ctx, self.bridge.as_ref());
         self.project_view
             .preview_mut()
@@ -1420,7 +1420,7 @@ impl App {
                 }
                 let viewing = main_viewed && self.active.as_deref() == Some(&session.spec.id);
                 if session.event(&event, viewing) {
-                    self.wechat.observe(session, Some(&event));
+                    self.gateway.observe(session, Some(&event));
                     self.dirty |= session.adopt_hook_title(&event);
                     session.request_session_title(&event, &mut self.session_titles);
                     session.last_event = Some(Instant::now());
@@ -1457,7 +1457,7 @@ impl App {
                         let (states, terminal_title) = backend.take_program_update(&title);
                         for state in states {
                             session.program_event(state, viewing);
-                            self.wechat.observe(session, None);
+                            self.gateway.observe(session, None);
                         }
                         if let Some((app, title)) = terminal_title {
                             self.dirty |= session.adopt_terminal_title(app, &title);
@@ -1662,10 +1662,14 @@ impl App {
         if let Some((id, color)) = actions.color {
             self.set_session_color(&id, color);
         }
+        if actions.gateway {
+            self.gateway
+                .manage(ai_terminal::sidebar::RemoteChannel::Wechat);
+        }
         if let Some((id, channel)) = actions.remote_chat
             && let Some(session) = self.sessions.iter().find(|s| s.spec.id == id)
         {
-            self.wechat.select(session, channel);
+            self.gateway.select(session, channel);
         }
         if let Some(id) = actions.rename
             && let Some(session) = self.sessions.iter().find(|s| s.spec.id == id)
@@ -1825,7 +1829,7 @@ impl App {
                     && !self.confirm_exit
                     && !self.confirm_file_exit
                     && !self.settings_open
-                    && !self.wechat.open
+                    && !self.gateway.open
                     && !self.search.open
                     && !self.diagnostics.open
                     && !ai_terminal::project_ui::search_has_focus(&ctx)
@@ -1843,7 +1847,7 @@ impl App {
                 let busy = self.sessions.iter().filter(|s| s.backend.is_some() && matches!(s.status.activity, Activity::Working | Activity::Waiting)).count();
                 let header_actions = egui::Frame::new().inner_margin(header_margin).show(ui, |ui| {
                     let update = self.updater.as_mut().filter(|updater| updater.offer.is_some());
-                    let linked = self.wechat.online();
+                    let linked = self.gateway.online();
                     if linked || update.is_some() {
                         ui.horizontal(|ui| {
                             let gap = ui.spacing().item_spacing.x;
@@ -1856,7 +1860,7 @@ impl App {
                                 header,
                             ).inner;
                             if linked {
-                                self.wechat.status_button(ui);
+                                self.gateway.status_button(ui);
                             }
                             if let Some(updater) = update {
                                 update_ui::button(ui, updater, live, busy);
@@ -2543,7 +2547,7 @@ impl eframe::App for App {
         if !self.confirm_exit
             && !self.confirm_file_exit
             && !self.settings_open
-            && !self.wechat.open
+            && !self.gateway.open
             && !self.diagnostics.open
             && self.rename.is_none()
             && self.group_edit.is_none()
@@ -2557,7 +2561,7 @@ impl eframe::App for App {
             self.search.begin();
         }
         if !self.search.open
-            && !self.wechat.open
+            && !self.gateway.open
             && !self.diagnostics.open
             && !self.confirm_file_exit
             && self.close_terminal.is_none()
@@ -2637,7 +2641,7 @@ impl eframe::App for App {
         self.terminal(ui);
         self.dialogs(&ctx);
         if !self.confirm_exit && !self.confirm_file_exit {
-            self.wechat.show(&ctx, &self.sessions);
+            self.gateway.show(&ctx, &self.sessions);
         }
         self.project_view
             .preview_mut()
@@ -2664,7 +2668,7 @@ impl eframe::App for App {
 }
 impl Drop for App {
     fn drop(&mut self) {
-        self.wechat = wechat::Chat::default();
+        self.gateway = wechat::Gateway::default();
         if !self.shutdown_saved && self.closing.is_none() {
             self.dirty = true;
             self.persist();
@@ -2963,7 +2967,7 @@ Send-State 'state=clear'; Wait-Step 5
             let arguments = std::fs::read_to_string(root.path().join("args.txt")).unwrap();
             assert!(arguments.starts_with("--remote|unix://|-C|"));
             assert!(arguments.ends_with("|resume|fixture-history"));
-            let mut pairing = wechat::Chat::default();
+            let mut pairing = wechat::Gateway::default();
             for (step, activity) in [
                 Activity::Idle,
                 Activity::Working,
@@ -2998,7 +3002,7 @@ Send-State 'state=clear'; Wait-Step 5
                 app.sessions[0].display_agent() == Agent::Shell
             });
             pairing.tick(&mut app.sessions, &ctx, app.bridge.as_ref());
-            assert!(!pairing.open);
+            assert!(pairing.open);
             assert!(!app.sessions[0].status.native_lifecycle);
             assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
             assert_eq!(app.sessions[0].spec.name, "Custom name");

@@ -114,4 +114,4 @@ src/bin/ai-terminal-cli.rs 是独立控制台入口，不初始化 GUI／字体�
 
 ## 可选的微信和飞书对话
 
-用户主动配对后，src/app/wechat.rs 为一个运行中的 Agent 建立文字与图片通道。后台线程负责 iLink、飞书官方 CLI 和 Codex App Server。其他 Agent 经有界队列交给主窗口 logic，复用受管终端和已接受的生命周期事件。状态队列只传元数据。src/bridge/reply.rs 在远程提交时登记一次性回复请求，匹配后单独接收结束通知中的答复。Kimi 使用原生完成通知与有界终端文本。普通 Shell 不接收远程对话输入。
+AI Terminal 使用应用级消息网关和可撤销的会话路由。src/app/wechat.rs 的 Gateway 管理两个独立的渠道工作线程。微信和飞书适配器负责配对、私聊身份、去重和媒体传输。routing.rs 为当前任务取得会话绑定并调用 Codex App Server 或经有界队列使用已有的受管终端。状态队列只传元数据。src/bridge/reply.rs 只在远程提交时登记一次性回复请求。Kimi 使用原生完成通知与有界终端文本。普通 Shell 不能作为目标。

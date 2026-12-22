@@ -17,6 +17,13 @@ pub const HELP: &str = r#"AI Terminal native management CLI
 Usage: ai-terminal-cli [--data-dir PATH] [--json] COMMAND
 
   instance info                           Manager identity and caller session
+  im status                               Paired channels and active session IDs
+  im connect --channel wechat|feishu       Open desktop pairing
+  im route ID|current --channel wechat|feishu [--thread CODEX_UUID]
+                                          Propose a target for desktop confirmation
+  im pause --channel wechat|feishu         Revoke the route, keep pairing
+  im disconnect --channel wechat|feishu    End this channel
+  im attachment RELATIVE_PATH              Format a reply marker, never send directly
   workspace show                          Navigation metadata and live status
   workspace apply --file PATH|-            Validate and apply a team plan
       [--dry-run] [--if-revision STAMP]
@@ -218,6 +225,46 @@ pub fn parse(arguments: Vec<OsString>) -> ApiResult<Parsed> {
     let mut command = None;
     let mut count = 2;
     match (action.0.as_str(), action.1.as_str()) {
+        ("im", op) => {
+            use super::ImCommand;
+            use crate::sidebar::RemoteChannel;
+            let action = match op {
+                "status" => ImCommand::Status,
+                "attachment" => {
+                    count = 3;
+                    ImCommand::Attachment { path: args.id()? }
+                }
+                "connect" | "route" | "pause" | "disconnect" => {
+                    let channel = match args.required("channel")?.as_str() {
+                        "wechat" => RemoteChannel::Wechat,
+                        "feishu" => RemoteChannel::Feishu,
+                        _ => return Err(invalid("Use --channel wechat or feishu")),
+                    };
+                    match op {
+                        "connect" => ImCommand::Connect { channel },
+                        "pause" => ImCommand::Pause { channel },
+                        "disconnect" => ImCommand::Disconnect { channel },
+                        _ => {
+                            count = 3;
+                            let thread = args.take("thread");
+                            if thread
+                                .as_ref()
+                                .is_some_and(|s| uuid::Uuid::parse_str(s).is_err())
+                            {
+                                return Err(invalid("Expected Codex thread UUID"));
+                            }
+                            ImCommand::Route {
+                                channel,
+                                id: args.id()?,
+                                thread,
+                            }
+                        }
+                    }
+                }
+                _ => return Err(invalid("Unknown im subcommand")),
+            };
+            command = Some(Command::Im { action });
+        }
         ("instance", "info" | "capabilities") => command = Some(Command::Info),
         ("workspace", "show") => command = Some(Command::WorkspaceShow),
         ("workspace", "apply") => {
@@ -423,7 +470,7 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
         instance_id = descriptor.instance_id.clone();
         if matches!(
             parsed.command,
-            Command::Native { .. } | Command::Resume { .. }
+            Command::Native { .. } | Command::Resume { .. } | Command::Im { .. }
         ) {
             let check = super::call(
                 &descriptor,
@@ -434,7 +481,9 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                     action: Command::Info,
                 },
             )?;
-            let capability = if matches!(parsed.command, Command::Resume { .. }) {
+            let capability = if matches!(parsed.command, Command::Im { .. }) {
+                "im_gateway"
+            } else if matches!(parsed.command, Command::Resume { .. }) {
                 "agent_resume"
             } else {
                 "native_controls"

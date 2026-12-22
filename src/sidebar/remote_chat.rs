@@ -2,7 +2,10 @@ use super::IconRaster;
 use crate::i18n::tr;
 use std::sync::{Arc, Mutex};
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum RemoteChannel {
     #[default]
     Wechat,

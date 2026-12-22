@@ -7,6 +7,7 @@ mod workspace;
 pub use instance::{ManagerLease, focus_existing};
 
 use crate::model::{Agent, SessionColor};
+use crate::sidebar::RemoteChannel;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -17,6 +18,34 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const MAX_FRAME: usize = 262_144;
 pub const MAX_RESPONSE: usize = 1_048_576;
 pub const MAX_OPERATIONS: usize = 128;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ImCommand {
+    Status,
+    Connect {
+        channel: RemoteChannel,
+    },
+    Route {
+        channel: RemoteChannel,
+        id: String,
+        thread: Option<String>,
+    },
+    Pause {
+        channel: RemoteChannel,
+    },
+    Disconnect {
+        channel: RemoteChannel,
+    },
+    Attachment {
+        path: String,
+    },
+}
+impl ImCommand {
+    pub fn changes_state(&self) -> bool {
+        !matches!(self, Self::Status | Self::Attachment { .. })
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
@@ -36,6 +65,9 @@ pub enum Command {
         action: actions::Action,
     },
     Info,
+    Im {
+        action: ImCommand,
+    },
     Receipt {
         id: String,
     },

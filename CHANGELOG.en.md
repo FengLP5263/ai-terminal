@@ -4,6 +4,23 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.35.0] - 2026-12-22
+
+### Added
+
+- Pair personal WeChat and Feishu from **Remote chat** in the sidebar, then choose a running session. Right-click a session to preselect it. Both channels can serve different sessions simultaneously.
+- Send and receive files, voice and video on both channels. Use explicit attachment markers in the final answer to return project files. Ordinary file links stay text.
+- The new `im` CLI commands inspect channels, open pairing, propose targets, pause forwarding, disconnect and format attachment markers. The bundled Skill is now 0.16.0.
+
+### Improved
+
+- A session exit or restart leaves the channel connected. Confirm another target without pairing again. Switching or pausing stops further replies from previous tasks. Only the originating private chat receives replies to its own tasks.
+
+### Usage notes
+
+- Confirm pairing and target changes on the computer. Pair again after restarting the app. Pausing leaves submitted tasks running.
+- Images are limited to 8 MiB each and other files to 20 MiB each. Each reply can include up to four items totaling 32 MiB. WeChat prefers voice transcripts when available. Other recordings go to the agent. Explicit rejection of WeChat SILK voice or video falls back to files. New media transfers and Feishu messaging await live account verification.
+
 ## [0.34.0] - 2026-12-22
 
 ### Added

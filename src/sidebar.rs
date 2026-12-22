@@ -58,6 +58,7 @@ pub struct Actions {
     pub toggle: bool,
     pub select: Option<String>,
     pub rename: Option<String>,
+    pub gateway: bool,
     pub remote_chat: Option<(String, RemoteChannel)>,
     pub avatar: Option<(String, SessionAvatar)>,
     pub upload_avatar: Option<String>,
@@ -650,6 +651,13 @@ pub fn show_with_groups(
             ui.spacing_mut().item_spacing.y = 4.0;
         }
         ui.horizontal(|ui| {
+            if !collapsed {
+                ui.spacing_mut().item_spacing.x = ui
+                    .spacing()
+                    .item_spacing
+                    .x
+                    .min(((ui.available_width() - 5. * chrome::CONTROL) / 5.).max(0.));
+            }
             actions.settings = chrome::sidebar_button(
                 ui,
                 egui::Id::new("settings-button"),
@@ -668,6 +676,14 @@ pub fn show_with_groups(
                         "搜索会话 (Ctrl+Shift+K)",
                         "Search sessions (Ctrl+Shift+K)",
                     ),
+                    false,
+                )
+                .clicked();
+                actions.gateway = chrome::sidebar_button(
+                    ui,
+                    egui::Id::new("remote-chat"),
+                    chrome::ActionIcon::Chat,
+                    RemoteChannel::menu_title(ui.ctx()),
                     false,
                 )
                 .clicked();
@@ -697,6 +713,13 @@ pub fn show_with_groups(
                     "搜索会话 (Ctrl+Shift+K)",
                     "Search sessions (Ctrl+Shift+K)",
                 ),
+            )
+            .clicked();
+            actions.gateway = chrome::rail_button(
+                ui,
+                egui::Id::new("remote-chat"),
+                chrome::ActionIcon::Chat,
+                RemoteChannel::menu_title(ui.ctx()),
             )
             .clicked();
             actions.create =

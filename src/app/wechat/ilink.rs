@@ -1,11 +1,15 @@
 //! Personal WeChat, self-bind only. See Tencent/openclaw-weixin docs/protocol.md.
-use super::{Error, Guard, Result, Stage, Target, Worker, https, media::Reply};
+use super::{
+    Error, Guard, Result, Stage, Worker, https,
+    media::{Attachment, Kind, Reply},
+    routing::{answer, chunks, now_ms},
+};
 #[path = "wxmedia.rs"]
 mod wxmedia;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const HOST: &str = "ilinkai.weixin.qq.com";
@@ -146,66 +150,59 @@ impl Account {
     }
 }
 
-pub(super) fn chunks(text: &str) -> Vec<String> {
-    const LIMIT: usize = 3500;
-    const TRUNCATED: &str = "\n…（请在电脑上查看全文）";
-    let mut chunks = Vec::new();
-    let mut rest = text;
-    while !rest.is_empty() && chunks.len() < 8 {
-        let budget = if chunks.len() == 7 && rest.len() > LIMIT {
-            LIMIT - TRUNCATED.len()
-        } else {
-            LIMIT
-        };
-        let end = rest.floor_char_boundary(budget);
-        let (head, tail) = rest.split_at(end);
-        chunks.push(head.to_owned());
-        rest = tail;
-    }
-    if !rest.is_empty() {
-        chunks.last_mut().unwrap().push_str(TRUNCATED);
-    }
-    chunks
-}
-
-pub(super) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
 #[derive(Debug, PartialEq)]
 struct Incoming<'a> {
     text: &'a str,
-    image: Option<&'a Value>,
+    attachment: Option<(Kind, &'a Value)>,
     context: &'a str,
+    created: u64,
 }
-
 fn content(msg: &Value) -> Option<Incoming<'_>> {
     let items = msg["item_list"].as_array()?;
     if !(1..=2).contains(&items.len()) {
         return None;
     }
     let mut text = None;
-    let mut image = None;
+    let mut attachment = None;
     for item in items {
-        match item["type"].as_u64()? {
-            1 if text.is_none() => text = Some(item["text_item"]["text"].as_str()?.trim()),
-            2 if image.is_none() && item["image_item"]["media"].is_object() => {
-                image = Some(&item["image_item"])
+        let (kind, value) = match item["type"].as_u64()? {
+            1 if text.is_none() => {
+                text = Some(item["text_item"]["text"].as_str()?.trim());
+                continue;
             }
+            2 => (Kind::Image, &item["image_item"]),
+            3 => (Kind::Voice, &item["voice_item"]),
+            4 => (Kind::File, &item["file_item"]),
+            5 => (Kind::Video, &item["video_item"]),
             _ => return None,
+        };
+        if attachment.is_some() {
+            return None;
         }
+        if kind == Kind::Voice
+            && items.len() == 1
+            && let Some(transcript) = value["text"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            text = Some(transcript);
+            continue;
+        }
+        if !value["media"].is_object() {
+            return None;
+        }
+        attachment = Some((kind, value));
     }
     let text = text.unwrap_or_default();
-    if (text.is_empty() && image.is_none()) || text.len() > 16384 {
+    if (text.is_empty() && attachment.is_none()) || text.len() > 16384 {
         return None;
     }
     Some(Incoming {
         text,
-        image,
+        attachment,
         context: field(msg, "context_token").ok()?,
+        created: msg["create_time_ms"].as_u64()?,
     })
 }
 
@@ -251,6 +248,7 @@ impl Inbox {
         Some(incoming)
     }
 
+    #[cfg(test)]
     fn dispatch(
         &mut self,
         account: &Account,
@@ -258,12 +256,12 @@ impl Inbox {
         now: u64,
         ask: impl FnOnce(&str, Option<&Value>) -> Result<Reply>,
         mut send: impl FnMut(Value) -> Result<()>,
-        upload: impl FnMut(&[u8]) -> Result<Value>,
+        upload: impl FnMut(&Attachment) -> Result<Value>,
     ) -> Result<bool> {
         let Some(request) = self.take(account, message, now) else {
             return Ok(false);
         };
-        let result = ask(request.text, request.image);
+        let result = ask(request.text, request.attachment.map(|(_, v)| v));
         deliver(
             result,
             |item| send(account.reply_body(request.context, item)),
@@ -276,50 +274,35 @@ impl Inbox {
 fn deliver(
     result: Result<Reply>,
     mut send: impl FnMut(Value) -> Result<()>,
-    mut upload: impl FnMut(&[u8]) -> Result<Value>,
+    mut upload: impl FnMut(&Attachment) -> Result<Value>,
 ) -> Result<()> {
     let reply = answer(result)?;
     for chunk in chunks(&reply.text) {
         send(json!({"type":1,"text_item":{"text":chunk}}))?;
     }
-    for image in reply.images {
-        let item = match upload(&image) {
-            Ok(item) => item,
-            Err(Error::Stopped) => return Err(Error::Stopped),
-            Err(_) => json!({"type":1,"text_item":{"text":"图片上传失败，请在电脑上查看。"}}),
-        };
-        send(item)?;
+    for mut attachment in reply.attachments {
+        // Some accounts only accept audio/video as files. A negative
+        // acknowledgement is safe to retry. Never repeat an ambiguous send.
+        let mut result = upload(&attachment).and_then(&mut send);
+        if matches!(result, Err(Error::Rejected))
+            && matches!(wxmedia::media_type(&attachment), 2 | 4)
+        {
+            attachment.kind = Kind::File;
+            result = upload(&attachment).and_then(&mut send);
+        }
+        match result {
+            Ok(()) => {}
+            Err(e @ (Error::Stopped | Error::Expired)) => return Err(e),
+            Err(_) => {
+                send(json!({"type":1,"text_item":{"text":"附件发送失败，请在电脑上查看。"}}))?
+            }
+        }
     }
     Ok(())
 }
 
-pub(super) fn answer(result: Result<Reply>) -> Result<Reply> {
-    let message: String = match result {
-        Ok(reply) => return Ok(reply),
-        Err(Error::Media) => {
-            "图片读取失败或超过限制，未提交。请发送 8 MiB 以内的 PNG、JPEG、WebP 或 GIF 图片。"
-                .into()
-        }
-        Err(Error::Busy) => "会话正忙或等待确认，请稍后再发。".into(),
-        Err(Error::Draft) => "未提交。请检查电脑上的对话输入框是否已就绪且为空。".into(),
-        Err(Error::Selection) => "未提交。终端里有选中的文字，请取消选择后重发。".into(),
-        Err(Error::PasteUnavailable) => {
-            "未提交。当前终端未开启安全粘贴，请确认已进入 Agent 对话界面。".into()
-        }
-        Err(Error::Scrolled) => "未提交。终端正在查看历史记录，请滚动到底部后重发。".into(),
-        Err(Error::PasteMismatch) => {
-            "未提交。粘贴后未能核对完整消息，请先在电脑上检查草稿，避免重复发送。".into()
-        }
-        Err(Error::InvalidInput) => "未提交。请发送简短的纯文字消息，勿发送命令或控制字符。".into(),
-        Err(Error::Unconfirmed) => "未能确认本轮回复，请在电脑上查看。".into(),
-        Err(e) => return Err(e),
-    };
-    Ok(message.into())
-}
-
-pub(super) fn run(worker: &Worker, target: &Target) -> Result<()> {
+pub(super) fn run(worker: &Worker) -> Result<()> {
     let guard = &worker.guard;
-    target.validate(guard)?;
     let account = login(worker)?;
     let suffix = account
         .owner
@@ -337,7 +320,6 @@ pub(super) fn run(worker: &Worker, target: &Target) -> Result<()> {
     if worker.input(Instant::now() + Duration::from_secs(120))? != "connect" {
         return Err(Error::Stopped);
     }
-    target.validate(guard)?;
     let mut inbox = Inbox {
         since: now_ms(),
         seen: VecDeque::new(),
@@ -368,27 +350,42 @@ pub(super) fn run(worker: &Worker, target: &Target) -> Result<()> {
         }
         if let Some(messages) = batch["msgs"].as_array() {
             for message in messages {
-                let sent = inbox.dispatch(
-                    &account,
-                    message,
-                    now_ms(),
-                    |text, image| {
-                        worker.update(Stage::Working)?;
-                        let bytes = image
-                            .map(|v| wxmedia::download(guard, v))
+                let Some(request) = inbox.take(&account, message, now_ms()) else {
+                    continue;
+                };
+                worker.exchange(
+                    request.created,
+                    request.text,
+                    |guard| {
+                        request
+                            .attachment
+                            .map(|(kind, v)| {
+                                wxmedia::download(guard, kind, v).map_err(|_| {
+                                    if kind == Kind::Image {
+                                        Error::Media
+                                    } else {
+                                        Error::Attachment
+                                    }
+                                })
+                            })
                             .transpose()
-                            .map_err(|_| Error::Media)?;
-                        target.ask(worker, text, bytes.as_deref())
                     },
-                    |body| {
-                        account.post(guard, "/ilink/bot/sendmessage", body)?;
-                        Ok(())
+                    |reply, guard| {
+                        deliver(
+                            Ok(reply),
+                            |item| {
+                                guard.check()?;
+                                account.post(
+                                    guard,
+                                    "/ilink/bot/sendmessage",
+                                    account.reply_body(request.context, item),
+                                )?;
+                                Ok(())
+                            },
+                            |file| wxmedia::upload(guard, &account, file),
+                        )
                     },
-                    |bytes| wxmedia::upload(guard, &account, bytes),
                 )?;
-                if sent {
-                    worker.update(Stage::Online)?;
-                }
             }
         }
         // Avoid spinning even if the server returns an empty batch immediately.
@@ -499,7 +496,8 @@ mod tests {
             Some(Incoming {
                 text: "你好",
                 context: "reply-here",
-                image: None
+                attachment: None,
+                created: 101
             })
         );
         assert!(inbox.take(&account, &v, 103).is_none());
@@ -585,7 +583,7 @@ mod image_tests {
                         assert_eq!(image.unwrap()["media"]["encrypt_query_param"], "img");
                         Ok(Reply {
                             text: "答复".into(),
-                            images: vec![vec![1, 2, 3]],
+                            attachments: vec![Attachment::image(vec![1, 2, 3])],
                         })
                     },
                     |body| {
@@ -593,7 +591,7 @@ mod image_tests {
                         Ok(())
                     },
                     |bytes| {
-                        assert_eq!(bytes, &[1, 2, 3]);
+                        assert_eq!(bytes.data, [1, 2, 3]);
                         Ok(json!({"type":2}))
                     }
                 )
@@ -616,7 +614,7 @@ mod image_tests {
         deliver(
             Ok(Reply {
                 text: String::new(),
-                images: vec![vec![1]],
+                attachments: vec![Attachment::image(vec![1])],
             }),
             |body| {
                 sent.push(body);
@@ -627,5 +625,50 @@ mod image_tests {
         .unwrap();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["type"], 1);
+    }
+
+    #[test]
+    fn file_voice_and_video_are_dispatched_with_a_caption_or_transcription() {
+        for (id, key, kind) in [
+            (3, "voice_item", Kind::Voice),
+            (4, "file_item", Kind::File),
+            (5, "video_item", Kind::Video),
+        ] {
+            let mut msg = json!({"context_token":"original","create_time_ms":123,"item_list":[{"type":id,(key):{"media":{}}},{"type":1,"text_item":{"text":"说明"}}]});
+            let inbound = content(&msg).unwrap();
+            assert_eq!(inbound.text, "说明");
+            assert_eq!(inbound.attachment.unwrap().0, kind);
+            msg["item_list"][1] = json!({"type":2,"image_item":{"media":{}}});
+            assert!(content(&msg).is_none());
+        }
+        let msg = json!({"context_token":"original","create_time_ms":123,"item_list":[{"type":3,"voice_item":{"text":"你好"}}]});
+        let inbound = content(&msg).unwrap();
+        assert_eq!(inbound.text, "你好");
+        assert!(inbound.attachment.is_none());
+    }
+
+    #[test]
+    fn only_explicit_voice_rejection_retries_as_file() {
+        for (error, expected) in [(Error::Rejected, vec![4, 3]), (Error::Timeout, vec![4])] {
+            let mut uploads = Vec::new();
+            let reply = Reply {
+                text: String::new(),
+                attachments: vec![Attachment {
+                    kind: Kind::Voice,
+                    name: "voice.silk".into(),
+                    data: b"#!SILK_V3".to_vec(),
+                }],
+            };
+            deliver(
+                Ok(reply),
+                |v| if v["type"] == 3 { Err(error) } else { Ok(()) },
+                |a| {
+                    uploads.push(wxmedia::media_type(a));
+                    Ok(json!({"type":if a.kind==Kind::Voice {3}else{4}}))
+                },
+            )
+            .unwrap();
+            assert_eq!(uploads, expected);
+        }
     }
 }

@@ -1,4 +1,4 @@
-use super::super::{Channel, Chat, Connection, Guard, Target, ilink};
+use super::super::{Binding, Chat, Connection, Guard, Target, ilink};
 use super::*;
 use ai_terminal::model::SessionSpec;
 use egui_term::{BackendSettings, TerminalBackend};
@@ -278,7 +278,9 @@ if ($env:TEST_AGENT -ne 'Kimi') {
             assert_eq!(session.backend.as_ref().unwrap().input_revision(), revision);
         }
         let mut chat = Chat::default();
-        chat.select(&session, Channel::Wechat);
+        chat.routing
+            .bind(Binding::new(&session), Target::Composer(".".into()));
+        let routing = chat.routing.clone();
         let (tx, updates) = mpsc::sync_channel(8);
         let (input, rx) = mpsc::sync_channel(1);
         let guard = Guard::default();
@@ -289,6 +291,7 @@ if ($env:TEST_AGENT -ne 'Kimi') {
         });
         chat.stage = Stage::Online;
         let worker = Worker {
+            routing: routing.clone(),
             guard,
             updates: tx,
             input: rx,
@@ -297,10 +300,19 @@ if ($env:TEST_AGENT -ne 'Kimi') {
         let exchange = std::thread::spawn(move || {
             let expected = "offline-ok 你好".repeat(if agent == Agent::Kimi { 1 } else { 800 });
             ilink::exercise_reply(&expected, |text| {
-                Target::Composer(".".into())
-                    .ask(&worker, text, None)
-                    .map(|r| r.text)
-            })
+                let mut result = None;
+                worker.exchange(
+                    super::super::routing::now_ms() + 1,
+                    text,
+                    |_| Ok(None),
+                    |reply, _| {
+                        result = Some(reply.text);
+                        Ok(())
+                    },
+                )?;
+                result.ok_or(Error::Unconfirmed)
+            });
+            worker // The polling worker stays alive across a session change.
         });
         let start = Instant::now();
         let mut confirmed = false;
@@ -342,7 +354,7 @@ if ($env:TEST_AGENT -ne 'Kimi') {
             "{agent:?} paste failed: {}",
             session.backend.as_mut().unwrap().plain_text().trim()
         );
-        exchange.join().unwrap();
+        let _worker = exchange.join().unwrap();
         match agent {
             Agent::Kimi => session.invocation = Some("next-call".into()),
             Agent::QoderCn => session.generation = "next-generation".into(),
@@ -350,7 +362,8 @@ if ($env:TEST_AGENT -ne 'Kimi') {
             _ => session.status.session_id = Some("different".into()),
         }
         chat.tick(std::slice::from_mut(&mut session), &ctx, Some(&bridge));
-        assert!(!chat.online());
+        assert!(chat.online());
+        assert!(chat.routing.current().is_none());
         session.shutdown();
     }
 }

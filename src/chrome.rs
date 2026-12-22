@@ -65,6 +65,7 @@ pub(crate) fn resize_stroke(ui: &egui::Ui, resize: &Response) -> Stroke {
 pub enum ActionIcon {
     Add,
     NewTerminal,
+    Chat,
     Settings,
     Close,
     Collapse,
@@ -136,6 +137,23 @@ pub fn paint_action(painter: &egui::Painter, rect: Rect, icon: ActionIcon, color
                 (-3.25, 2.75)
             };
             painter.line_segment([point(x, -half_height), point(x, half_height)], outline);
+        }
+        ActionIcon::Chat => {
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    point(-6., -5.),
+                    point(6., -5.),
+                    point(6., 3.),
+                    point(0., 3.),
+                    point(-4., 6.),
+                    point(-4., 3.),
+                    point(-6., 3.),
+                ],
+                stroke,
+            ));
+            for x in [-3., 0., 3.] {
+                painter.circle_filled(point(x, -1.), scale * 0.8, color);
+            }
         }
         ActionIcon::Search => {
             painter.circle_stroke(point(-1.5, -1.5), 4.0 * scale, stroke);

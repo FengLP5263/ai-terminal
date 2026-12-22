@@ -109,18 +109,18 @@ Claude Code 使用 [官方 hook](https://code.claude.com/docs/en/hooks#sessionst
 
 ## 个人微信与运行中 Agent
 
-个人微信使用[腾讯 iLink](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) 自绑定流程和 WinHTTP HTTPS 长轮询。只接受扫码人确认连接后新发的私聊文字和图片，按消息 ID 去重，使用原消息上下文回复。群聊、其他附件和陈旧消息丢弃。一次处理一条。发送者可使用目标会话已有的能力，权限审批留在电脑。
+个人微信使用[腾讯 iLink](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md) 自绑定和 WinHTTP HTTPS 长轮询。只接受确认后扫码人的新私聊，按消息 ID 去重，用原消息上下文回复。每个渠道一次处理一条。账号和目标分别授权，任务沿用目标会话权限，操作审批留在电脑。
 
 [Codex App Server](https://developers.openai.com/codex/app-server/) 使用 CODEX_HOME（默认用户目录下的 .codex）里的 app-server-control/app-server-control.sock。仅连已有的本地共享服务。原生状态通知不能证明线程 ID，用户须核对同目录的会话。thread/read 验证指定 ID 与工作目录，空闲时才 turn/start。仅在该请求期间查询显式状态和最近回合摘要。确认归属后若摘要无生成图片，按回合 ID 查询最近 12 项，仅取该回合已完成的生成图片路径。仅回传 ID 与唯一用户消息标识都匹配的已完成回合的 final_answer 和已完成图片。独立模式不可用。不会恢复线程、向 Shell 写入、修改授权或订阅其他会话。
 
-Claude Code、Qoder CN、Qoder、Kimi Code、ZCode 与 TRAE 使用 src/app/wechat/live.rs。要求已连接且空闲，终端滚动到底部并启用括号粘贴，原生输入框为空。终端接收简短文字及临时图片路径，换行归为空格，拒绝命令前缀与控制序列。直接粘贴问题，核对完整草稿后单独提交。输入框重绘期间短暂等待，检测到本地输入即取消提交。草稿、启动和完成分别最多等待 3 秒、30 秒和 15 分钟。超时或归属不明时提示在电脑上查看，不重试任务。
+Claude Code、Qoder CN、Qoder、Kimi Code、ZCode 与 TRAE 使用 src/app/wechat/live.rs。要求已连接且空闲，终端滚动到底部并启用括号粘贴，原生输入框为空。终端接收简短文字及临时附件路径，换行归为空格，拒绝命令前缀与控制序列。直接粘贴问题，核对完整草稿后单独提交。输入框重绘期间短暂等待，检测到本地输入即取消提交。草稿、启动和完成分别最多等待 3 秒、30 秒和 15 分钟。超时或归属不明时提示在电脑上查看，不重试任务。
 
 除 Kimi 外，远程回合在提交前建立一次性内存请求。src/bridge/reply.rs 只对匹配本地会话、启动代次、调用和 Agent 会话的事件开启附加交换。管理器在已认证的本地连接上出示独立的 AI_TERMINAL_REPLY_KEY。UserPromptSubmit 时助手只比较完整 prompt 的 SHA-256 指纹并回复是否一致。匹配后仅从同一回合的 Stop 读取 last_assistant_message 或 response_text。两事件的 turn_id 必须一致，包括双方均缺省的情况。没有回合 ID 时核对完整问题、提交前后的输入序号和连续的事件顺序。新提问、失败或中断取消待收回复。界面仅使用已通过状态校验的提交和结束事件对应的结果。无待处理请求时不索取正文，不读取私有历史库。
 
 Kimi 使用原生 Working 和 Done。src/app/wechat/kimi.rs 在提交前记录上次已结束回合的内存指纹，完成后核对问题回显、最终答复和结束行。遇到旧画面、其他输入、斜体思考预览或不完整布局时不转发。
 
-## 飞书和私聊图片
+## 飞书和私聊附件
 
-[官方 lark-cli](https://github.com/larksuite/cli/blob/main/skills/lark-event/SKILL.md) 以 bot 身份订阅 im.message.receive_v1，保持标准输入打开并等待 ready 通知。仅配对成功的 sender_id 和 chat_id 组合可以投递新私聊，按 message_id 去重并回复原消息。配对码三分钟有效，需本机确认。断开仅结束本连接的订阅进程，不停止共享事件总线。图片按已验证的消息 ID 读取资源键。
+[官方 lark-cli](https://github.com/larksuite/cli/blob/main/skills/lark-event/SKILL.md) 以 bot 身份订阅 im.message.receive_v1，保持标准输入打开并等待 ready 通知。仅配对成功的 sender_id 和 chat_id 组合可以投递新私聊，按 message_id 去重并回复原消息。配对码三分钟有效，需本机确认。断开仅结束本连接的订阅进程，不停止共享事件总线。附件按已验证的消息 ID 读取资源键。
 
-微信使用 iLink 图片条目与 HTTPS CDN，下载不附带机器人凭据，禁止重定向。通过 Windows CNG 实现协议要求的加解密和上传校验。接收单图和可选文字，飞书只接收独立文字或图片。原图和转换 PNG 各限 8 MiB，输入最多 2400 万像素，长边缩至 2048。Codex 使用 localImage，其他 CLI 使用临时图片路径。只处理本轮最终答复的 Markdown 图片及完成的 Codex imageGeneration.savedPath，项目目录和当前线程生成目录外的图片不读，不解析普通链接或联网取图。每次最多四张。
+微信 iLink 通过 HTTPS CDN 传输，禁止重定向，下载不附带机器人凭据。Windows CNG 负责协议要求的加解密与上传校验。每条一件，微信可带文字。优先采用微信语音转写。图片原始和转换后各限 8 MiB，最多 2400 万像素，长边缩至 2048。Codex 用 localImage，其余用临时路径。其他文件、录音和视频各限 20 MiB，经随机临时路径提交。最终答复只识别 Markdown 图片、已完成的 Codex imageGeneration.savedPath 与明确的 [附件] 或 [attachment] 链接。限制项目内非隐藏文件，只有本回合 Codex 图片可来自匹配的生成目录。最多四件、合计 32 MiB，不联网取图。微信 SILK 和 MP4 遭明确拒绝时回退文件，飞书支持 Ogg Opus 和带封面的 MP4。其他音视频按文件回传。

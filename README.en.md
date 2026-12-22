@@ -88,18 +88,18 @@ The main window uses Rust, egui and ConPTY. Interactive HTML previews load the s
 
 ## WeChat and Feishu
 
-Keep the computer running. Right-click a running agent session in the sidebar and choose **Remote chat → WeChat** or **Remote chat → Feishu**. For Codex, copy the session ID from `/status`. For other agents, wait for the status connection, leave the prompt empty and scroll to the bottom.
+Use **Remote chat** in the sidebar to pair WeChat or Feishu with AI Terminal. Choose a running agent and confirm forwarding. Right-click a session and choose **Remote chat → WeChat** or **Feishu** to preselect it. For Codex, copy its ID from `/status` if needed. Other agents need connected status, an empty prompt and a terminal scrolled to the bottom.
 
 | Channel | Pairing |
 | --- | --- |
-| Personal WeChat | Request a QR code, scan it on your phone and confirm the account and session on the computer. Send messages privately to ClawBot. |
+| Personal WeChat | Request a QR code, scan it on your phone and confirm the account on the computer. Chat privately with ClawBot. |
 | Feishu | Configure `lark-cli` with persistent events and a custom bot. Send the pairing code privately within three minutes and confirm on the computer. |
 
-**Only tasks started in that private chat receive replies there.** Desktop questions and answers stay on the computer. Connect one channel to one session at a time. Switching tabs keeps the same target. Handle approvals on the computer and pair again after restarting.
+**Only remote tasks return replies to the originating private chat.** WeChat and Feishu can stay connected to different sessions at the same time. When a target exits, forwarding pauses. Choose a new target without pairing again. Switching tabs leaves routing unchanged. Pair again after an app restart.
 
-Send text or one image per message, up to 8 MiB per image. A final answer can return up to four eligible local images. Tasks use the session’s permissions and may modify files, incur model costs or send project content to your phone. WeChat image transfers and Feishu messaging have passed simulated checks. Real-account verification is still pending.
+Send text, images, files, voice and video. Use `[attachment](README.en.md)` in a final reply to return a file. Each file can be up to 20 MiB, each image up to 8 MiB. Tasks use the session’s permissions and can modify files, incur model charges or disclose project content. Handle approvals on the desktop. New media support awaits testing with live accounts.
 
-[Pairing, image limits and troubleshooting missing replies](docs/remote-chat.en.md)
+[Pairing, switching sessions and attachment limits](docs/remote-chat.en.md) · [Manage remote chat with the CLI and Skill](docs/cli.en.md#remote-chat-and-attachments)
 
 ## Supported agents
 

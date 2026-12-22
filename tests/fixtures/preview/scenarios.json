@@ -201,7 +201,7 @@
   {
     "id": "agent",
     "title": "Agent 发现、标题、身份、状态、恢复、权限和合成通知",
-    "method": "离线回归及原生探针。核对侧栏展开与收起时远程对话子菜单的渠道图标、会话定位、预选和已有连接保持。检查远程对话弹窗的渠道图标和文字在悬停、按住与移出时保持原位。用户已实测微信与 Codex、Qoder CN、Qoder、Kimi 文字收发；另验微信图片双向传输、飞书私聊配对、身份校验、文本和图片回复、断开与临时文件清理，Claude、Qoder 两版、Kimi、ZCode、TRAE 另用隔离终端和模拟消息验证电脑提问不回传、跨屏回复、原文提交、Kimi 圆角输入框及跨行答复、Qoder 占位符、断线及旧回合隔离，真实扫码、CLI 登录、信任和可能计费的模型回合单独验收",
+    "method": "离线回归及原生探针。验证无会话配对入口、双渠道独立路由、退出暂停、改绑与迟到回复隔离、CLI 和技能、文件和语音视频收发及大小限制。核对侧栏展开与收起时远程对话子菜单的渠道图标、会话定位、预选和已有连接保持。检查远程对话弹窗的渠道图标和文字在悬停、按住与移出时保持原位。用户已实测微信与 Codex、Qoder CN、Qoder、Kimi 文字收发；另验微信图片双向传输、飞书私聊配对、身份校验、文本和图片回复、断开与临时文件清理，Claude、Qoder 两版、Kimi、ZCode、TRAE 另用隔离终端和模拟消息验证电脑提问不回传、跨屏回复、原文提交、Kimi 圆角输入框及跨行答复、Qoder 占位符、断线及旧回合隔离，真实扫码、CLI 登录、信任和可能计费的模型回合单独验收",
     "paths": [],
     "checks": [
       "tests/agent_identity.rs",
@@ -221,6 +221,8 @@
       "src/app/session_titles.rs",
       "src/sidebar/remote_chat.rs",
       "src/app/wechat.rs",
+      "src/app/wechat/routing.rs",
+      "src/app/wechat/control.rs",
       "src/app/wechat/codex.rs",
       "src/app/wechat/https.rs",
       "src/app/wechat/ilink.rs",

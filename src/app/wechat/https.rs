@@ -74,17 +74,8 @@ pub(super) fn request(
     serde_json::from_slice(&output).map_err(|_| Error::Network)
 }
 
-pub(super) fn download(guard: &Guard, host: &str, path: &str) -> Result<Vec<u8>> {
-    exchange(
-        guard,
-        host,
-        path,
-        "",
-        None,
-        super::media::MAX_IMAGE + 16,
-        false,
-    )
-    .map(|(bytes, _)| bytes)
+pub(super) fn download(guard: &Guard, host: &str, path: &str, limit: usize) -> Result<Vec<u8>> {
+    exchange(guard, host, path, "", None, limit + 16, false).map(|(bytes, _)| bytes)
 }
 
 pub(super) fn upload(guard: &Guard, host: &str, path: &str, body: &[u8]) -> Result<String> {

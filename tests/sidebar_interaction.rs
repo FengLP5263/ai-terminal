@@ -599,6 +599,7 @@ fn sidebar_toolbar_glyphs_match_in_both_orientations() {
                 [
                     "settings-button",
                     "session-search",
+                    "remote-chat",
                     ai_terminal::chrome::NEW_TERMINAL_ID,
                     "sidebar-toggle",
                 ]
@@ -752,6 +753,7 @@ fn collapsed_toolbar_matches_session_tiles_and_keeps_a_compact_pitch() {
         let controls = [
             "settings-button",
             "session-search",
+            "remote-chat",
             ai_terminal::chrome::NEW_TERMINAL_ID,
             "sidebar-toggle",
         ]
@@ -784,6 +786,7 @@ fn collapsed_toolbar_matches_session_tiles_and_keeps_a_compact_pitch() {
             assert!((pair[1].top() - pair[0].bottom() - 4.0).abs() <= tolerance);
         }
         assert!(h.click(controls[1].center(), true).search);
+        assert!(h.click(controls[2].center(), true).gateway);
         assert!((h.row("b").top() - session.bottom() - 4.0).abs() <= tolerance);
     }
 }
@@ -837,6 +840,7 @@ fn settings_replaces_title_and_aligns_with_header_controls_at_all_zoom_levels() 
         let rects = [
             "settings-button",
             "session-search",
+            "remote-chat",
             ai_terminal::chrome::NEW_TERMINAL_ID,
             "sidebar-toggle",
         ]
@@ -844,6 +848,10 @@ fn settings_replaces_title_and_aligns_with_header_controls_at_all_zoom_levels() 
         assert!(text_rect(h.output.as_ref().unwrap(), "AI终端").is_none());
         assert!(h.click(rects[0].center(), false).settings);
         assert!(h.click(rects[1].center(), false).search);
+        assert!(h.click(rects[2].center(), false).gateway);
+        for pair in rects.windows(2) {
+            assert!(pair[0].right() <= pair[1].left());
+        }
         for rect in rects {
             assert!((rect.center().y - rects[0].center().y).abs() < 0.1);
             assert!((rect.height() - rects[0].height()).abs() < 0.1);

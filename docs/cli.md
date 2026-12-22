@@ -61,6 +61,28 @@ ai-terminal-cli file open --path README.md
 
 Codex 0.167 的 Auto 通知对未识别的终端可能只响铃；铃声没有可分类的提问信息。要启用这条提醒路径，由用户在 Codex 选择 `tui.notification_method = "osc9"`；需要在终端仍有焦点时也发出通知，可选择 `tui.notification_condition = "always"`，使用通知白名单时加入 async-question。管理器不改写用户配置，也不为此注入会让 Codex 退出共享后台的 -c 选项。来源：[异步提问通知](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/tui/src/chatwidget/notifications.rs)、[通知后端](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/tui/src/notifications/mod.rs)。
 
+## 远程对话与附件
+
+先确认 `instance info` 返回 `capabilities.im_gateway=true`。以下命令按需选用，渠道可填 `wechat` 或 `feishu`。
+
+```powershell
+ai-terminal-cli instance info
+ai-terminal-cli im status
+ai-terminal-cli im connect --channel wechat
+ai-terminal-cli session list
+ai-terminal-cli im route current --channel wechat
+ai-terminal-cli im attachment "reports/项目报告.pdf"
+ai-terminal-cli im pause --channel wechat
+ai-terminal-cli im disconnect --channel wechat
+```
+
+- `im status` 只查渠道、连接状态、目标管理器 UUID 和媒体限制。账号与会话独立。每个渠道最多一个目标，两个渠道不能共用一个目标。
+- `connect` 打开配对窗口。让用户本人扫码或私聊配对并在电脑确认。不要读取或转述二维码、验证码、私聊身份或凭据。
+- `route` 预选目标。可将 `current` 换为查到的管理器 UUID。仅 Codex 可另传 `--thread <对话 UUID>`，来源是目标终端的 `/status`。收到 `confirmation_required` 后等待用户确认，回读状态为 `forwarding` 或 `working` 并核对 `session_id`。若为 `paused`，可以重新指定会话，无需重新配对。
+- `pause` 停止转发并保留配对，`disconnect` 断开该渠道。已提交任务可能继续运行。仅按用户要求变更。
+- 仅在用户要求回传文件时，核对文件内容可交给该私聊后，将 `im attachment` 返回的 `markdown` 原样放在本轮最终答复中，例如 `[附件](architecture.md)`。命令只生成标记，`sent=false`，发送时再校验路径和内容大小。不要用代码块包裹。图片用 `![结果](images/rendering-0.4.9/after.png)`。电脑本地发起的任务不会回传。
+- 项目内文件每个最多 20 MiB，图片最多 8 MiB。每轮合计最多 4 件、32 MiB。微信优先使用语音转写，其他录音、视频和文件以临时路径交给 Agent。微信 SILK 语音发送待实测，飞书使用 Ogg Opus。其他音频按文件发送。不要自动运行附件或把临时路径当作可回传的项目文件。
+
 ## 从源码验证
 
 ```powershell

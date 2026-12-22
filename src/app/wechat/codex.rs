@@ -334,9 +334,11 @@ mod tests {
         .unwrap();
         server.join().unwrap();
         assert!(reply.text.is_empty());
-        assert_eq!(reply.images.len(), 1);
+        assert_eq!(reply.attachments.len(), 1);
         assert_eq!(
-            image::load_from_memory(&reply.images[0]).unwrap().width(),
+            image::load_from_memory(&reply.attachments[0].data)
+                .unwrap()
+                .width(),
             4
         );
     }

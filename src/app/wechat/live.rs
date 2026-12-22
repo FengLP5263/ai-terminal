@@ -2,7 +2,8 @@
 //! Only accepted lifecycle events advance a submitted turn. Editor snapshots
 //! verify input. Remote messages carry no transport tags or model instructions.
 use super::{
-    Activity, Agent, Duration, Error, Instant, Result, Session, Stage, SyncSender, Worker, mpsc,
+    Activity, Agent, Duration, Error, Guard, Instant, Result, Session, Stage, SyncSender, Worker,
+    mpsc,
 };
 use ai_terminal::{
     bridge::{Bridge, reply::Pending},
@@ -40,14 +41,17 @@ pub(super) struct Request {
     result: SyncSender<Result<String>>,
 }
 
-pub(super) fn ask(worker: &Worker, text: &str) -> Result<String> {
+pub(super) fn ask(worker: &Worker, guard: &Guard, text: &str) -> Result<String> {
     let text = literal(text)?;
     let (result, response) = mpsc::sync_channel(1);
-    worker.update(Stage::Message(Request {
-        text,
-        created: Instant::now(),
-        result,
-    }))?;
+    worker.update(Stage::Message(
+        guard.clone(),
+        Request {
+            text,
+            created: Instant::now(),
+            result,
+        },
+    ))?;
     // Revoking the connection drops the pending request and wakes this receiver.
     let answer = response.recv().map_err(|_| Error::Stopped)?;
     worker.guard.check()?;

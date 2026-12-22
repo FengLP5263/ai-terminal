@@ -61,6 +61,28 @@ Unreleased changes also separate question notices from lifecycle. Explicit Codex
 
 Codex 0.167 Auto notifications may use only a bell for unrecognized terminals, carrying no typed question information. Users can choose `tui.notification_method = "osc9"` in Codex; `tui.notification_condition = "always"` also emits while the terminal remains focused. Custom notification allowlists need async-question. The manager edits no user config and injects no -c options that would disable Codex's shared daemon. Sources: [question notifications](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/tui/src/chatwidget/notifications.rs), [notification backends](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/tui/src/notifications/mod.rs).
 
+## Remote chat and attachments
+
+Check for `capabilities.im_gateway=true` in `instance info`. Choose individual commands as needed. Channels are `wechat` and `feishu`.
+
+```powershell
+ai-terminal-cli instance info
+ai-terminal-cli im status
+ai-terminal-cli im connect --channel wechat
+ai-terminal-cli session list
+ai-terminal-cli im route current --channel wechat
+ai-terminal-cli im attachment "reports/project report.pdf"
+ai-terminal-cli im pause --channel wechat
+ai-terminal-cli im disconnect --channel wechat
+```
+
+- `im status` reports channel state, target manager UUID and media limits. Pairing is independent of routing. Each channel can have one target. A target can serve only one channel at a time.
+- `connect` opens desktop pairing. Let the user scan or pair privately and confirm on the computer. Never read or relay QR codes, pairing codes, private identities or credentials.
+- `route` proposes a target. Replace `current` with a verified manager UUID if needed. Only Codex accepts `--thread <conversation UUID>` from its own `/status`. After `confirmation_required`, wait for desktop approval and verify `session_id` with state `forwarding` or `working`. A `paused` channel can be routed again without pairing.
+- `pause` revokes routing and retains pairing. `disconnect` ends the channel. Submitted tasks may continue. Make changes only on request.
+- Only when asked to return a file, check that it can be shared with this chat, then paste the `markdown` result from `im attachment` directly into the final reply, e.g. `[attachment](architecture.en.md)`. The command only formats a marker and returns `sent=false`. The sender checks the file path and size at delivery. Avoid code blocks. For images use `![Result](images/rendering-0.4.9/after.png)`. Local desktop turns never relay replies.
+- Project files are limited to 20 MiB each, images to 8 MiB, with up to four items and 32 MiB per reply. WeChat prefers a voice transcript when available. Other recordings, videos and files arrive as temporary paths. WeChat SILK replies await live testing. Feishu uses Ogg Opus. Other audio travels as files. Never auto-run attachments or use a temporary input path for outgoing files.
+
 ## Build and verify
 
 ```powershell

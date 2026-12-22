@@ -1,6 +1,6 @@
 ---
 name: ai-terminal
-description: "Control a running AI Terminal with ai-terminal-cli: sessions, teams, ordering, settings, floating bar, file and read-only Git viewing, media and explicit terminal interaction; no model proxy or automatic trust approval."
+description: "Control a running AI Terminal with ai-terminal-cli: WeChat and Feishu, session routing, attachments, sessions, teams, ordering, settings, floating bar, file and read-only Git viewing, media and explicit terminal interaction; no model proxy or automatic trust approval."
 ---
 
 # AI Terminal sessions and teams
@@ -24,6 +24,7 @@ current identifies the calling managed session, never the GUI selection. Externa
 - Build a team around the caller, preview plans and launch members: [Team orchestration](references/teams.en.md).
 - Language/font/zoom, windows, sidebar and floating bar: [Native settings](references/settings.en.md).
 - Files, Markdown, images, read-only Git and media: [Viewing commands](references/viewing.en.md).
+- For WeChat, Feishu, routing and returning files, read [Remote chat and attachments](references/terminal.en.md#remote-chat-and-attachments).
 - Explicit terminal input/reads or stop/restart: [Terminal interaction](references/terminal.en.md).
 - JSON, exit codes, conflicts, timeouts and receipts: [Protocol and troubleshooting](references/protocol.en.md).
 

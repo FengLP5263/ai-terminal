@@ -1,4 +1,4 @@
-//! Image handling shared by the two private-message transports.
+//! Attachment handling shared by the two private-message transports.
 //! Never fetch reply URLs or scan a directory looking for new images.
 use super::{Error, Guard, Result};
 use image::ImageEncoder;
@@ -12,16 +12,224 @@ pub(super) const MAX_IMAGE: usize = 8 * 1024 * 1024;
 const MAX_FILES: usize = 4;
 const EDGE: u32 = 2048;
 
+pub(super) const MAX_ATTACHMENT: usize = 20 * 1024 * 1024;
+const MAX_TOTAL: usize = 32 * 1024 * 1024;
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(super) enum Kind {
+    Image,
+    File,
+    Voice,
+    Video,
+}
+impl Kind {
+    pub fn limit(self) -> usize {
+        if self == Self::Image {
+            MAX_IMAGE
+        } else {
+            MAX_ATTACHMENT
+        }
+    }
+}
+
+pub(super) struct Attachment {
+    pub kind: Kind,
+    pub name: String,
+    pub data: Vec<u8>,
+}
+fn extension(name: &str) -> Option<String> {
+    Path::new(name)
+        .extension()?
+        .to_str()
+        .map(str::to_ascii_lowercase)
+}
+fn safe_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    !stem.is_empty()
+        && !matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CLOCK$" | "CONIN$" | "CONOUT$"
+        )
+        && !(stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit())
+        && name.len() <= 180
+        && name.trim() == name
+        && !name.ends_with('.')
+        && !name.contains(['/', '\\', ':', '"', '*', '?', '|', '<', '>'])
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+}
+
+impl Attachment {
+    pub fn stage(&self) -> Result<tempfile::NamedTempFile> {
+        if self.kind == Kind::Image {
+            return incoming(&self.data);
+        }
+        if self.data.is_empty() || self.data.len() > MAX_ATTACHMENT {
+            return Err(Error::Attachment);
+        }
+        // Never pass sender-controlled filenames or command syntax to a shell.
+        let ext = extension(&self.name)
+            .filter(|ext| allowed(ext))
+            .unwrap_or_else(|| "bin".into());
+        let mut f = tempfile::Builder::new()
+            .prefix("ai-terminal-")
+            .suffix(&format!(".{ext}"))
+            .tempfile()
+            .map_err(|_| Error::Attachment)?;
+        f.write_all(&self.data)
+            .and_then(|_| f.flush())
+            .map_err(|_| Error::Attachment)?;
+        Ok(f)
+    }
+    pub fn image(data: Vec<u8>) -> Self {
+        Self {
+            kind: Kind::Image,
+            name: "reply.png".into(),
+            data,
+        }
+    }
+    pub fn opus(&self) -> bool {
+        self.kind == Kind::Voice
+            && self.data.starts_with(b"OggS")
+            && self.data.get(28..36) == Some(b"OpusHead")
+    }
+}
+
+fn allowed(ext: &str) -> bool {
+    matches!(
+        ext,
+        "pdf"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "ppt"
+            | "pptx"
+            | "txt"
+            | "md"
+            | "csv"
+            | "tsv"
+            | "json"
+            | "xml"
+            | "log"
+            | "zip"
+            | "7z"
+            | "rar"
+            | "tar"
+            | "gz"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "rtf"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "mp4"
+            | "mov"
+            | "mkv"
+            | "webm"
+            | "avi"
+            | "m4v"
+            | "ogg"
+            | "opus"
+            | "silk"
+            | "wav"
+            | "mp3"
+            | "aac"
+            | "amr"
+            | "m4a"
+            | "flac"
+            | "pcm"
+            | "speex"
+            | "rs"
+            | "py"
+            | "js"
+            | "ts"
+            | "java"
+            | "go"
+            | "css"
+            | "html"
+            | "yaml"
+            | "yml"
+            | "toml"
+    )
+}
+pub(super) fn marker(input: &str) -> Option<String> {
+    if input.len() > 2048 || input.is_empty() || Path::new(input).is_absolute() {
+        return None;
+    }
+    let normalized = input.replace('\\', "/");
+    if !normalized.split('/').all(safe_name) || !allowed(&extension(&normalized)?) {
+        return None;
+    }
+    let mut encoded = String::new();
+    for c in normalized.chars() {
+        match c {
+            '%' | '(' | ')' | ' ' | ']' | '[' | '#' | '&' | '\u{0060}' => {
+                encoded.push_str(&format!("%{:02X}", c as u32))
+            }
+            _ => encoded.push(c),
+        }
+    }
+    Some(format!("[附件]({encoded})"))
+}
+fn read_attachment(root: &Path, rel: &Path, remaining: usize) -> Result<Attachment> {
+    use std::io::Read;
+    let name = rel
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| safe_name(s))
+        .ok_or(Error::Attachment)?;
+    let ext = extension(name)
+        .filter(|e| allowed(e))
+        .ok_or(Error::Attachment)?;
+    let resolved = ai_terminal::project_files::resolve(root, rel).map_err(|_| Error::Attachment)?;
+    let file = std::fs::File::open(resolved).map_err(|_| Error::Attachment)?;
+    let meta = file.metadata().map_err(|_| Error::Attachment)?;
+    let limit = remaining.min(MAX_ATTACHMENT);
+    if !meta.is_file() || meta.len() == 0 || meta.len() > limit as u64 {
+        return Err(Error::Attachment);
+    }
+    let mut data = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| Error::Attachment)?;
+    if data.len() as u64 != meta.len() {
+        return Err(Error::Attachment);
+    }
+    let kind = match ext.as_str() {
+        "ogg" | "opus" | "silk" | "mp3" | "wav" | "aac" | "amr" | "m4a" | "flac" | "pcm"
+        | "speex" => Kind::Voice,
+        "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v" => Kind::Video,
+        _ => Kind::File,
+    };
+    Ok(Attachment {
+        kind,
+        name: name.to_owned(),
+        data,
+    })
+}
+
 pub(super) struct Reply {
     pub text: String,
-    pub images: Vec<Vec<u8>>,
+    pub attachments: Vec<Attachment>,
 }
 
 impl From<String> for Reply {
     fn from(text: String) -> Self {
         Self {
             text,
-            images: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 }
@@ -82,7 +290,7 @@ fn encode(pixels: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
     Ok(png)
 }
 
-fn path_for(root: &Path, reference: &str) -> Option<PathBuf> {
+fn local_path(root: &Path, reference: &str) -> Option<PathBuf> {
     let reference = reference.strip_prefix("sandbox:").unwrap_or(reference);
     let decoded = url::form_urlencoded::parse(
         format!("img={}", reference.replace('+', "%2B").replace('&', "%26")).as_bytes(),
@@ -103,14 +311,14 @@ fn path_for(root: &Path, reference: &str) -> Option<PathBuf> {
     for c in path.components() {
         match c {
             Component::CurDir => {}
-            Component::Normal(name)
-                if !name.to_str()?.contains(':') && !name.to_str()?.starts_with('.') =>
-            {
-                clean.push(name)
-            }
+            Component::Normal(name) if safe_name(name.to_str()?) => clean.push(name),
             _ => return None,
         }
     }
+    Some(clean)
+}
+fn path_for(root: &Path, reference: &str) -> Option<PathBuf> {
+    let clean = local_path(root, reference)?;
     matches!(
         clean.extension()?.to_str()?.to_ascii_lowercase().as_str(),
         "png" | "jpg" | "jpeg" | "webp" | "gif"
@@ -142,19 +350,50 @@ impl Reply {
         let mut loaded = Vec::new();
         let mut seen = Vec::new();
         let mut missed = false;
-        let refs = Parser::new(&text).filter_map(|e| match e {
-            Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url.to_string()),
-            _ => None,
+        // Only a dedicated attachment label opts a file in. An ordinary
+        // Markdown link (including a link to source code) stays text.
+        let mut events = Parser::new(&text).peekable();
+        let refs = std::iter::from_fn(|| {
+            loop {
+                match events.next()? {
+                    Event::Start(Tag::Image { dest_url, .. }) => {
+                        return Some((PathBuf::from(dest_url.as_ref()), true));
+                    }
+                    Event::Start(Tag::Link { dest_url, .. })
+                        if events
+                            .next_if(|e| {
+                                matches!(e, Event::Text(label)
+                        if label.as_ref() == "附件" || label.eq_ignore_ascii_case("attachment"))
+                            })
+                            .is_some()
+                            && matches!(
+                                events.peek(),
+                                Some(Event::End(pulldown_cmark::TagEnd::Link))
+                            ) =>
+                    {
+                        return Some((PathBuf::from(dest_url.as_ref()), false));
+                    }
+                    _ => {}
+                }
+            }
         });
-        for path in generated
+        let mut remaining = MAX_TOTAL;
+        for (path, is_image) in generated
             .into_iter()
-            .chain(refs.map(PathBuf::from))
+            .map(|p| (p, true))
+            .chain(refs)
             .take(16)
         {
             guard.check()?;
             let Some(s) = path.to_str() else { continue };
-            let base = codex_root.filter(|r| path.starts_with(r)).unwrap_or(root);
-            let Some(rel) = path_for(base, s) else {
+            let base = codex_root
+                .filter(|r| is_image && path.starts_with(r))
+                .unwrap_or(root);
+            let Some(rel) = (if is_image {
+                path_for(base, s)
+            } else {
+                local_path(root, s)
+            }) else {
                 missed = true;
                 continue;
             };
@@ -162,23 +401,30 @@ impl Reply {
             if seen.contains(&full) {
                 continue;
             }
-            if seen.len() == MAX_FILES {
+            if seen.len() >= MAX_FILES {
                 missed = true;
                 break;
             }
-            let image = render(base, &rel, guard);
             seen.push(full);
-            match image {
-                Ok(img) => loaded.push(img),
-                Err(_) => missed = true,
+            let attachment = if is_image {
+                render(base, &rel, guard).map(Attachment::image)
+            } else {
+                read_attachment(root, &rel, remaining)
+            };
+            match attachment {
+                Ok(a) if a.data.len() <= remaining => {
+                    remaining -= a.data.len();
+                    loaded.push(a)
+                }
+                _ => missed = true,
             }
         }
         let mut reply = Self {
             text,
-            images: loaded,
+            attachments: loaded,
         };
         if missed {
-            reply.text.push_str("\n部分图片无法发送，请在电脑上查看。")
+            reply.text.push_str("\n部分附件无法发送，请在电脑上查看。")
         }
         guard.check()?;
         Ok(reply)
@@ -201,7 +447,7 @@ mod tests {
         assert!(!path.exists());
         let text = "![图](图%20+.png) ![再发](图%20+.png)".to_string();
         let reply = Reply::collect(text.clone(), root, vec![], None, &Guard::default()).unwrap();
-        assert_eq!(reply.images.len(), 1);
+        assert_eq!(reply.attachments.len(), 1);
         assert_eq!(reply.text, text);
         assert!(incoming(b"not an image").is_err());
         assert!(incoming(&vec![0; MAX_IMAGE + 1]).is_err());
@@ -228,7 +474,78 @@ mod tests {
         let text = "[文件](plot.png)".to_owned();
         let reply =
             Reply::collect(text.clone(), tmp.path(), vec![], None, &Guard::default()).unwrap();
-        assert!(reply.images.is_empty());
+        assert!(reply.attachments.is_empty());
         assert_eq!(reply.text, text);
+    }
+
+    #[test]
+    fn attachment_marker_roundtrips_and_only_explicit_files_are_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("reports")).unwrap();
+        let rel = "reports/中文 表#(1)+%.pdf";
+        std::fs::write(root.join(rel), b"pdf").unwrap();
+        std::fs::write(root.join("x.rs"), b"private").unwrap();
+        let mark = marker(rel).unwrap();
+        let text = format!(
+            "{mark} {mark} [源码](x.rs) `[附件](x.rs)` [附件](../x.rs) [attachment](http://host/x.rs)"
+        );
+        let r = Reply::collect(text, root, vec![], None, &Guard::default()).unwrap();
+        assert_eq!(r.attachments.len(), 1);
+        assert_eq!(&r.attachments[0].data, b"pdf");
+        assert_eq!(r.attachments[0].kind, Kind::File);
+        assert!(r.text.contains("部分附件"));
+        for bad in [
+            ".env",
+            "a/.git/config.txt",
+            "../x.pdf",
+            "NUL.txt",
+            "dir/a.exe",
+            "C:\\test.txt",
+            "a:b.txt",
+            "../.ssh/id_rsa",
+            "a\nb.pdf",
+            "a%/../x.pdf",
+        ] {
+            assert!(marker(bad).is_none(), "{bad}");
+        }
+        assert!(read_attachment(root, Path::new(rel), 2).is_err());
+        let text = (0..5)
+            .map(|i| {
+                let s = format!("doc{i}.txt");
+                std::fs::write(root.join(&s), b"test").unwrap();
+                format!("[attachment]({s}) ")
+            })
+            .collect();
+        let r = Reply::collect(text, root, vec![], None, &Guard::default()).unwrap();
+        assert_eq!(r.attachments.len(), 4);
+        assert!(r.text.contains("部分附件"));
+    }
+    #[test]
+    fn incoming_staging_discards_untrusted_names_and_cleans_up() {
+        for (name, ext) in [
+            ("../attack.cmd", "bin"),
+            ("$(unsafe).docx", "docx"),
+            ("test.silk", "silk"),
+        ] {
+            let a = Attachment {
+                kind: Kind::File,
+                name: name.into(),
+                data: b"content".to_vec(),
+            };
+            let f = a.stage().unwrap();
+            let path = f.path().to_owned();
+            assert_eq!(path.extension().unwrap(), ext);
+            assert!(
+                path.file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("ai-terminal-")
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), a.data);
+            drop(f);
+            assert!(!path.exists());
+        }
     }
 }

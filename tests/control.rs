@@ -145,6 +145,36 @@ fn group_move_and_dissolve_keep_sessions_and_legacy_data() {
 }
 
 #[test]
+fn gateway_cli_commands_roundtrip_and_reject_implicit_channels_or_direct_sends() {
+    let parse = |s: &str| control::cli::parse(s.split_whitespace().map(Into::into).collect());
+    for s in [
+        "im status",
+        "im connect --channel wechat",
+        "im route current --channel feishu",
+        "im route one --channel wechat --thread a1234567-1234-4234-8234-123456789abc",
+        "im pause --channel wechat",
+        "im disconnect --channel feishu",
+        "im attachment 报告.pdf",
+    ] {
+        let c = parse(s).unwrap().command;
+        assert!(matches!(c, Command::Im { .. }));
+        let value = serde_json::to_value(c).unwrap();
+        let c: Command = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(c).unwrap(), value);
+    }
+    for s in [
+        "im route current",
+        "im connect --channel unknown",
+        "im route x --channel wechat --thread invalid",
+        "im status --channel wechat",
+        "im send private.pdf",
+        "im route x --channel wechat --force",
+    ] {
+        assert!(parse(s).is_err(), "{s}");
+    }
+}
+
+#[test]
 fn cli_parses_unicode_and_rejects_extra_or_conflicting_options() {
     fn parse(a: &[&str]) -> control::ApiResult<control::cli::Parsed> {
         control::cli::parse(a.iter().map(|s| (*s).into()).collect())

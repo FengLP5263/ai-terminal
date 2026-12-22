@@ -1,5 +1,6 @@
-//! Tencent iLink image messages. CDN requests are deliberately anonymous.
+//! Tencent iLink media messages. CDN requests are deliberately anonymous.
 use super::{Account, Error, Guard, Result, Value, field, https, json};
+use super::{Attachment, Kind};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::fmt::Write;
 
@@ -79,23 +80,82 @@ fn endpoint(data: &Value, filekey: Option<&str>) -> Result<(String, String)> {
     Ok((CDN.to_owned(), format!("/c2c/{op}?{}", q.finish())))
 }
 
-pub(super) fn download(guard: &Guard, image: &Value) -> Result<Vec<u8>> {
-    let (host, path) = endpoint(&image["media"], None)?;
-    let key = image_key(image)?;
-    let bytes = https::download(guard, &host, &path)?;
-    if let Some(key) = key {
-        cng::crypt(&key, &bytes, false)
+pub(super) fn download(guard: &Guard, kind: Kind, v: &Value) -> Result<Attachment> {
+    let (host, path) = endpoint(&v["media"], None)?;
+    let key = image_key(v)?;
+    if kind != Kind::Image && key.is_none() {
+        return Err(Error::Attachment);
+    }
+    let len = v["len"]
+        .as_str()
+        .and_then(|s| s.parse::<usize>().ok())
+        .or_else(|| v["len"].as_u64().map(|n| n as usize));
+    if len.is_some_and(|l| l > kind.limit()) {
+        return Err(Error::Attachment);
+    }
+    let bytes = https::download(guard, &host, &path, kind.limit())?;
+    let data = if let Some(key) = key {
+        cng::crypt(&key, &bytes, false)?
     } else {
-        Ok(bytes)
+        bytes
+    };
+    if data.is_empty() || data.len() > kind.limit() || len.is_some_and(|l| l != data.len()) {
+        return Err(Error::Attachment);
+    }
+    let name = match kind {
+        Kind::Image => "image.png",
+        Kind::File => v["file_name"].as_str().unwrap_or("file.bin"),
+        Kind::Video => "video.mp4",
+        Kind::Voice => match v["encode_type"].as_u64() {
+            Some(1) => "voice.pcm",
+            Some(4) => "voice.speex",
+            Some(5) => "voice.amr",
+            Some(6) => "voice.silk",
+            Some(7) => "voice.mp3",
+            Some(8) => "voice.ogg",
+            _ => "voice.bin",
+        },
+    };
+    Ok(Attachment {
+        kind,
+        name: name.to_owned(),
+        data,
+    })
+}
+
+// The iLink upload and message enumerations have different values.
+// Only known SILK recordings are emitted as voice. Other audio stays a file.
+pub(super) fn media_type(a: &Attachment) -> u8 {
+    match a.kind {
+        Kind::Image => 1,
+        Kind::Video
+            if a.name.to_ascii_lowercase().ends_with(".mp4")
+                && a.data.get(4..8) == Some(b"ftyp") =>
+        {
+            2
+        }
+        Kind::Voice if a.data.starts_with(b"#!SILK_V3") || a.data.starts_with(b"\x02#!SILK_V3") => {
+            4
+        }
+        _ => 3,
     }
 }
 
-fn item(param: &str, key: &str, size: usize) -> Value {
-    json!({"type":2,"image_item":{"media":{"encrypt_query_param":param,"aes_key":STANDARD.encode(key),"encrypt_type":1},"mid_size":size}})
+fn item(a: &Attachment, param: &str, key: &str, size: usize) -> Value {
+    let media =
+        json!({"encrypt_query_param":param,"aes_key":STANDARD.encode(key),"encrypt_type":1});
+    match media_type(a) {
+        1 => json!({"type":2,"image_item":{"media":media,"mid_size":size}}),
+        2 => json!({"type":5,"video_item":{"media":media,"video_size":size}}),
+        4 => json!({"type":3,"voice_item":{"media":media,"encode_type":6}}),
+        _ => {
+            json!({"type":4,"file_item":{"media":media,"file_name":a.name,"len":a.data.len().to_string()}})
+        }
+    }
 }
-
-pub(super) fn upload(guard: &Guard, account: &Account, data: &[u8]) -> Result<Value> {
+pub(super) fn upload(guard: &Guard, account: &Account, a: &Attachment) -> Result<Value> {
     guard.check()?;
+    let data = &a.data;
     let key = cng::random_key()?;
     let filekey = hex(&cng::random_key()?);
     let encrypted = cng::crypt(&key, data, true)?;
@@ -105,14 +165,14 @@ pub(super) fn upload(guard: &Guard, account: &Account, data: &[u8]) -> Result<Va
         guard,
         "/ilink/bot/getuploadurl",
         json!({
-            "filekey":filekey,"media_type":1,"to_user_id":account.owner,
+            "filekey":filekey,"media_type":media_type(a),"to_user_id":account.owner,
             "rawsize":data.len(),"rawfilemd5":digest,"filesize":encrypted.len(),
             "no_need_thumb":true,"aeskey":key
         }),
     )?;
     let (host, path) = endpoint(&reply, Some(&filekey))?;
     let param = https::upload(guard, &host, &path, &encrypted)?;
-    Ok(item(&param, &key, encrypted.len()))
+    Ok(item(a, &param, &key, encrypted.len()))
 }
 
 #[cfg(test)]
@@ -121,7 +181,7 @@ mod tests {
     #[test]
     fn outgoing_image_and_tencent_key_encodings() {
         let k = [13; 16];
-        let mut value = item("s+/=", &hex(&k), 32);
+        let mut value = item(&Attachment::image(vec![1]), "s+/=", &hex(&k), 32);
         assert_eq!(value["type"], 2);
         let image = &mut value["image_item"];
         assert_eq!(image_key(image).unwrap(), Some(k));
@@ -160,5 +220,28 @@ mod tests {
                 .1,
             "/c2c/upload?encrypted_query_param=a%2B%2F%3D&filekey=f"
         );
+    }
+
+    #[test]
+    fn outbound_attachment_uses_the_correct_upload_and_message_types() {
+        for (name, kind, data, upload, message) in [
+            ("示例.pdf", Kind::File, b"pdf".as_slice(), 3, 4),
+            ("a.mp4", Kind::Video, b"1234ftyp", 2, 5),
+            ("v.silk", Kind::Voice, b"\x02#!SILK_V3", 4, 3),
+            ("a.wav", Kind::Voice, b"RIFF", 3, 4),
+        ] {
+            let a = Attachment {
+                kind,
+                name: name.into(),
+                data: data.to_vec(),
+            };
+            assert_eq!(media_type(&a), upload);
+            let v = item(&a, "q", "key", 16);
+            assert_eq!(v["type"], message);
+            if message == 4 {
+                assert_eq!(v["file_item"]["file_name"], name);
+                assert_eq!(v["file_item"]["len"], data.len().to_string());
+            }
+        }
     }
 }
