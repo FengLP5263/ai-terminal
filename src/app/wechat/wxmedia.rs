@@ -4,8 +4,7 @@ use super::{Attachment, Kind};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::fmt::Write;
 
-#[path = "cng.rs"]
-mod cng;
+use super::super::cng;
 
 const CDN: &str = "novac2c.cdn.weixin.qq.com";
 
@@ -220,6 +219,51 @@ mod tests {
                 .1,
             "/c2c/upload?encrypted_query_param=a%2B%2F%3D&filekey=f"
         );
+    }
+
+    #[test]
+    fn html_delivery_uses_the_resumed_project_and_sends_a_wechat_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("resumed");
+        std::fs::create_dir(&root).unwrap();
+        let name = "第九秒.html";
+        let data = "<!doctype html><title>第九秒</title>".as_bytes();
+        std::fs::write(dir.path().join(name), b"wrong project").unwrap();
+        std::fs::write(root.join(name), data).unwrap();
+        let path = root.join(name).to_str().unwrap().replace('\\', "/");
+        for link in [
+            format!("📄 [{name}]({name})"),
+            format!("[📄 {name}](/{path})"),
+            format!("[{name}](file:///{path})"),
+            format!("📄 [`{name}`](sandbox:/{path})"),
+            format!("[下载文件]({name})"),
+            format!("[附件]({name})"),
+        ] {
+            let text = format!("{link}\n\n一个短故事，用浏览器就能打开。");
+            let reply = super::super::Reply::collect(text, &root, vec![], None, &Guard::default());
+            let mut sent = Vec::new();
+            super::super::deliver(
+                reply,
+                |body| {
+                    sent.push(body);
+                    Ok(())
+                },
+                |a| {
+                    assert_eq!(a.kind, Kind::File);
+                    assert_eq!(a.data, data);
+                    assert_eq!(media_type(a), 3);
+                    Ok(item(a, "simulated", "key", 48))
+                },
+            )
+            .unwrap();
+            assert_eq!(sent.len(), 2, "{link}");
+            let caption = sent[0]["text_item"]["text"].as_str().unwrap();
+            assert!(caption.contains("一个短故事"));
+            assert!(!caption.contains("](") && !caption.contains(&path));
+            assert_eq!(sent[1]["type"], 4);
+            assert_eq!(sent[1]["file_item"]["file_name"], name);
+            assert_eq!(sent[1]["file_item"]["len"], data.len().to_string());
+        }
     }
 
     #[test]

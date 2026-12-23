@@ -114,9 +114,8 @@ fn main() -> eframe::Result {
     };
     #[cfg(not(any(feature = "renderer-glow", feature = "renderer-wgpu")))]
     compile_error!("Select renderer-glow or renderer-wgpu");
-    let title = format!("ai-terminal {}", env!("CARGO_PKG_VERSION"));
     let result = eframe::run_native(
-        &title,
+        ai_terminal::window_frame::APP_TITLE,
         options,
         Box::new(move |cc| {
             let mut app = app::App::new(cc, config, smoke, idle_benchmark);

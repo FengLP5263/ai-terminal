@@ -132,6 +132,7 @@ impl eframe::App for Probe {
                     activity,
                     unread,
                     question_unread: false,
+                    remote: Vec::new(),
                     hint: "本地样例，状态为合成事件".into(),
                 }
             })

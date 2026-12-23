@@ -121,6 +121,8 @@ struct Session {
     agent_process: Option<crate::platform::ProcessWatch>,
     shells: Vec<ShellFrame>,
     title_attempt: Option<(session_titles::Target, bool)>,
+    codex_name: Option<String>,
+    remote_turn: std::sync::Arc<std::sync::Mutex<()>>,
 }
 struct ShellFrame {
     agent: Agent,
@@ -152,6 +154,8 @@ impl Session {
             agent_process: None,
             shells: Vec::new(),
             title_attempt: None,
+            codex_name: None,
+            remote_turn: Default::default(),
         }
     }
     fn display_agent(&self) -> Agent {
@@ -252,7 +256,18 @@ impl Session {
     }
     fn adopt_terminal_title(&mut self, app: egui_term::ProgramApp, title: &str) -> bool {
         match app {
-            egui_term::ProgramApp::Codex => self.adopt_codex_title(title),
+            egui_term::ProgramApp::Codex => {
+                // Track native title changes even for user-named cards. This can veto
+                // a stale remote route, never select a different thread by name.
+                if self.display_agent() == Agent::Codex && self.status.native_lifecycle {
+                    self.codex_name = title
+                        .split_once(" | ")
+                        .map(|(name, _)| name.trim())
+                        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("codex"))
+                        .map(str::to_owned);
+                }
+                self.adopt_codex_title(title)
+            }
             egui_term::ProgramApp::Kimi => {
                 self.display_agent() == Agent::Kimi
                     && self.status.native_lifecycle
@@ -268,6 +283,7 @@ impl Session {
     fn agent_ended(&mut self) {
         self.pasted_images.clear();
         self.detected_agent = None;
+        self.codex_name = None;
         if let Some(backend) = &self.backend {
             backend.set_codex_notifications(self.spec.agent.is_shell());
         }
@@ -551,6 +567,7 @@ pub struct App {
     theme: TerminalTheme,
     font: TerminalFont,
     preferences: model::UiSettings,
+    preview_launch: Option<ai_terminal::window_frame::PreviewLaunch>,
     settings_open: bool,
     gateway: wechat::Gateway,
     search: ai_terminal::session_search::Search,
@@ -580,6 +597,20 @@ pub struct App {
     screenshot_requested: bool,
 }
 
+fn apply_language(
+    ctx: &egui::Context,
+    language: i18n::Language,
+    preview: Option<&ai_terminal::window_frame::PreviewLaunch>,
+) {
+    i18n::apply(ctx, language);
+    if let Some(launch) = preview {
+        ctx.send_viewport_cmd_to(
+            egui::ViewportId::ROOT,
+            egui::ViewportCommand::Title(launch.title(language.resolve())),
+        );
+    }
+}
+
 impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -587,6 +618,7 @@ impl App {
         smoke: bool,
         idle_benchmark: bool,
     ) -> Self {
+        let preview_launch = ai_terminal::window_frame::PreviewLaunch::detect(&directory);
         ai_terminal::appearance::setup(&cc.egui_ctx);
         if smoke {
             // Keep the capture free of incidental hover overlays from the OS cursor.
@@ -629,7 +661,7 @@ impl App {
             &directory,
         );
         ai_terminal::zoom::initialize(&cc.egui_ctx, preferences.ui_scale);
-        i18n::apply(&cc.egui_ctx, preferences.language);
+        apply_language(&cc.egui_ctx, preferences.language, preview_launch.as_ref());
         let icons =
             ai_terminal::sidebar::Icons::new(&cc.egui_ctx).with_custom_avatars(directory.clone());
         let floating = ai_terminal::floating::FloatingBar::new(icons.clone());
@@ -736,6 +768,7 @@ impl App {
             theme: TerminalTheme::default(),
             font: ai_terminal::appearance::terminal_font_for(actual_font, 14.0),
             preferences,
+            preview_launch,
             updater: None,
             search: Default::default(),
             diagnostics: Default::default(),
@@ -922,6 +955,7 @@ impl App {
                 session.backend = Some(backend);
                 session.job = Some(job);
                 session.generation = generation;
+                session.codex_name = None;
                 session.status = Status::default();
                 if !session.spec.agent.is_shell() {
                     session.status.session_id = session.spec.agent_session_id.clone();
@@ -1383,7 +1417,24 @@ impl App {
     fn floating_action(&mut self, action: ai_terminal::floating::Action, ctx: &egui::Context) {
         use ai_terminal::floating::Action;
         match action {
-            Action::Activate(id) => self.activate(id, ctx),
+            Action::Activate(id) => {
+                // Avatars target the main terminal. Sidebar navigation still restores the last tab.
+                if self.active.as_ref() == Some(&id) {
+                    self.project_view.select_session_tab(
+                        ctx,
+                        &mut self.project_files,
+                        self.git.as_mut(),
+                    );
+                } else if let Some(tabs) = self
+                    .sessions
+                    .iter_mut()
+                    .find(|session| session.spec.id == id)
+                    .and_then(|session| session.document_tabs.as_mut())
+                {
+                    tabs.select_session();
+                }
+                self.activate(id, ctx);
+            }
             Action::Disable => {
                 self.preferences.floating_enabled = false;
                 self.preferences_changed(ctx);
@@ -1572,6 +1623,10 @@ impl App {
         }
     }
     fn sidebar(&mut self, ui: &mut egui::Ui) {
+        if self.preferences.sidebar_hidden {
+            self.sidebar_right = ui.cursor().min.x;
+            return;
+        }
         let locale = i18n::locale(ui.ctx());
         let entries: Vec<_> = self
             .sessions
@@ -1586,6 +1641,7 @@ impl App {
                 activity: s.status.activity,
                 unread: s.status.unread,
                 question_unread: s.status.question_unread,
+                remote: self.gateway.channels_for(s),
                 hint: format!(
                     "{}{}{}",
                     if s.backend.is_some() || s.status.activity != Activity::Unknown {
@@ -1637,7 +1693,11 @@ impl App {
             self.preferences.sidebar_collapsed = !self.preferences.sidebar_collapsed;
             self.terminal_focus_pending = true;
         }
-        if actions.toggle || actions.resize_width.is_some() {
+        if actions.hide {
+            self.preferences.sidebar_hidden = true;
+            self.terminal_focus_pending = true;
+        }
+        if actions.hide || actions.toggle || actions.resize_width.is_some() {
             self.preferences_changed(ctx);
         }
         if let Some(id) = actions.select {
@@ -1756,6 +1816,24 @@ impl App {
             ctx.memory_mut(|m| m.request_focus(egui::Id::new("group-name-input")));
         }
     }
+    fn restore_sidebar_button(ui: &mut egui::Ui) -> bool {
+        // Put the left padding of the full hit target in the workspace gutter.
+        let gutter = ui.available_rect_before_wrap().left() - ui.ctx().content_rect().left();
+        let inset = ((chrome::CONTROL - chrome::SIDEBAR_ICON_WIDTH) * 0.5).min(gutter.max(0.));
+        let (slot, _) = ui.allocate_exact_size(
+            egui::vec2(chrome::CONTROL - inset, chrome::CONTROL),
+            egui::Sense::hover(),
+        );
+        chrome::icon_at(
+            ui,
+            slot.with_min_x(slot.left() - inset),
+            egui::Id::new("sidebar-restore"),
+            chrome::ActionIcon::Expand,
+            tr(ui.ctx(), "显示会话面板", "Show sidebar"),
+        )
+        .clicked()
+    }
+
     fn terminal(&mut self, ui: &mut egui::Ui) {
         self.terminal_rect = None;
         let ctx = ui.ctx().clone();
@@ -1771,6 +1849,7 @@ impl App {
         } else {
             0.0
         };
+        let mut restore_sidebar = false;
         let document = self.project_view.document_active();
         let manual = self.project_view.active_terminal();
         let tabs = self.project_view.has_documents();
@@ -1805,15 +1884,27 @@ impl App {
                     ui.shrink_clip_rect(ui.clip_rect().with_max_x(ui.clip_rect().right() - divider));
                 }
                 let Some(index) = selected else {
+                    let update = self.updater.as_mut().filter(|u| u.offer.is_some());
+                    let linked = self.gateway.online();
+                    if self.preferences.sidebar_hidden || linked || update.is_some() {
+                        ui.horizontal(|ui| {
+                            if self.preferences.sidebar_hidden {
+                                restore_sidebar = Self::restore_sidebar_button(ui);
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if let Some(updater) = update {
+                                    update_ui::button(ui, updater, 0, 0);
+                                }
+                                if linked {
+                                    self.gateway.status_button(ui);
+                                }
+                            });
+                        });
+                    }
                     if self.project_view.document_active()
                         && self.project_view.document(ui, &mut self.project_files, self.git.as_mut())
                     {
                         return;
-                    }
-                    if let Some(updater) = self.updater.as_mut().filter(|u| u.offer.is_some()) {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            update_ui::button(ui, updater, 0, 0);
-                        });
                     }
                     if let Some(shell) = empty_terminal(ui) {
                         self.new_shell(shell, &ctx);
@@ -1848,8 +1939,11 @@ impl App {
                 let header_actions = egui::Frame::new().inner_margin(header_margin).show(ui, |ui| {
                     let update = self.updater.as_mut().filter(|updater| updater.offer.is_some());
                     let linked = self.gateway.online();
-                    if linked || update.is_some() {
+                    if self.preferences.sidebar_hidden || linked || update.is_some() {
                         ui.horizontal(|ui| {
+                            if self.preferences.sidebar_hidden {
+                                restore_sidebar = Self::restore_sidebar_button(ui);
+                            }
                             let gap = ui.spacing().item_spacing.x;
                             let action_width = if linked { 64.0 + gap } else { 0.0 }
                                 + if update.is_some() { chrome::CONTROL + gap } else { 0.0 };
@@ -1996,6 +2090,12 @@ impl App {
                     );
                 }
             });
+        if restore_sidebar {
+            self.preferences.sidebar_hidden = false;
+            self.terminal_focus_pending = true;
+            self.preferences_changed(&ctx);
+            ctx.request_repaint();
+        }
         if let Some((index, shell)) = fallback {
             self.use_fallback_shell(index, shell, &ctx);
         }
@@ -2116,7 +2216,7 @@ impl App {
             if previous_image_preview != self.preferences.pasted_image_preview {
                 self.clear_disabled_image_previews();
             }
-            i18n::apply(ctx, self.preferences.language);
+            apply_language(ctx, self.preferences.language, self.preview_launch.as_ref());
             if previous_font != self.preferences.terminal_font {
                 let actual =
                     ai_terminal::appearance::set_terminal_font(ctx, self.preferences.terminal_font);
@@ -2641,7 +2741,8 @@ impl eframe::App for App {
         self.terminal(ui);
         self.dialogs(&ctx);
         if !self.confirm_exit && !self.confirm_file_exit {
-            self.gateway.show(&ctx, &self.sessions);
+            self.gateway
+                .show(&ctx, &self.sessions, self.active.as_deref());
         }
         self.project_view
             .preview_mut()
@@ -2700,25 +2801,109 @@ fn renderer_info(cc: &eframe::CreationContext<'_>) -> serde_json::Value {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 760.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                app.terminal(ui);
+                app.dialogs(ctx);
+            },
+        )
+    }
+
+    fn click(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
+        for pressed in [true, false] {
+            let _ = frame(
+                app,
+                ctx,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_links_open_a_png_tab_in_the_same_live_session() {
+        const TARGET: &str = "output/im-brand/narrow-wecom.png";
+        let directory = tempfile::tempdir().unwrap();
+        let image = directory.path().join(TARGET);
+        std::fs::create_dir_all(image.parent().unwrap()).unwrap();
+        std::fs::write(&image, include_bytes!("../assets/icons/wecom.png")).unwrap();
+        std::fs::write(
+            directory.path().join("links.ansi"),
+            format!("\r\nView (\x1b[4;94m{TARGET}\x1b[0m)\r\n"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, directory.path().to_owned(), false, false);
+        use_built_helper(&mut app);
+        app.last_directory = Some(directory.path().to_owned());
+        app.new_shell(Agent::Cmd, &ctx);
+        app.project_files.set_root(Some(directory.path()));
+        let _ = frame(&mut app, &ctx, vec![]);
+        let backend = app.sessions[0].backend.as_mut().unwrap();
+        let pid = backend.pty_id();
+        backend.process_command(egui_term::BackendCommand::Write(
+            b"type links.ansi\r".to_vec(),
+        ));
+        let until = Instant::now() + Duration::from_secs(8);
+        while !backend.plain_text().contains(TARGET) {
+            assert!(Instant::now() < until, "CMD did not display the link");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = frame(&mut app, &ctx, vec![]);
+        let content = app.sessions[0].backend.as_ref().unwrap().last_content();
+        let point = content
+            .cells
+            .windows(TARGET.len())
+            .find(|cells| cells.iter().map(|cell| cell.cell.c).eq(TARGET.chars()))
+            .expect("visible image path")[0]
+            .point;
+        let size = content.terminal_size;
+        let pos = app.terminal_rect.unwrap().min
+            + egui::vec2(
+                (point.column.0 as f32 + 4.5) * size.cell_width,
+                (point.line.0 as f32 + 0.5) * size.cell_height,
+            );
+        click(&mut app, &ctx, pos);
+        assert!(app.script_prompt.is_none() && app.project_view.document_active());
+        let until = Instant::now() + Duration::from_secs(8);
+        while app.project_files.file.as_ref().unwrap().loading {
+            app.project_files.poll();
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let file = app.project_files.file.as_ref().unwrap();
+        assert_eq!(file.path, std::path::Path::new(TARGET));
+        assert!(file.data.as_ref().unwrap().image.is_some());
+        let _ = frame(&mut app, &ctx, vec![]);
+        assert!(
+            ctx.read_response(egui::Id::new("project-session-tab"))
+                .is_some()
+        );
+        assert!(app.terminal_rect.is_none());
+        assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
+    }
+
     #[test]
     fn font_dropdown_keeps_the_live_pty_and_restores_the_saved_choice() {
         use ai_terminal::font_choice::FontChoice;
-        fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
-            ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1000.0, 760.0),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    app.terminal(ui);
-                    app.dialogs(ctx);
-                },
-            )
-        }
         fn position(output: &egui::FullOutput, text: &str) -> egui::Pos2 {
             fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
                 match shape {
@@ -2734,23 +2919,6 @@ mod tests {
                 .iter()
                 .find_map(|shape| find(&shape.shape, text))
                 .expect("font control is visible")
-        }
-        fn click(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
-            for pressed in [true, false] {
-                let _ = frame(
-                    app,
-                    ctx,
-                    vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ],
-                );
-            }
         }
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
@@ -3930,6 +4098,108 @@ Send-State 'state=clear'; Wait-Step 5
     }
 
     #[test]
+    fn sidebar_hide_and_restore_preserve_the_live_terminal_and_work_without_sessions() {
+        for (language, zoom) in [(i18n::Language::ZhCn, 0.94), (i18n::Language::En, 1.25)] {
+            check_sidebar_restore(language, zoom);
+        }
+    }
+
+    fn check_sidebar_restore(language: i18n::Language, zoom: f32) {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, dir.path().join("data"), false, false);
+        use_built_helper(&mut app);
+        app.startup_pending = false;
+        app.preferences.sidebar_collapsed = true;
+        app.preferences.sidebar_width = 276.;
+        i18n::apply(&ctx, language);
+        ctx.set_zoom_factor(zoom);
+        let frame = |app: &mut App, events| {
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(960., 650.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.sidebar(ui);
+                    app.terminal(ui);
+                },
+            );
+        };
+        let rect = |id| ctx.read_response(egui::Id::new(id)).unwrap().rect;
+        let click = |app: &mut App, id| {
+            let initial = rect(id);
+            let pos = initial.center();
+            frame(app, vec![egui::Event::PointerMoved(pos)]);
+            assert_eq!(rect(id), initial);
+            frame(app, vec![egui::Event::PointerGone]);
+            assert_eq!(rect(id), initial);
+            frame(app, vec![egui::Event::PointerMoved(pos)]);
+            let hidden = app.preferences.sidebar_hidden;
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                );
+                assert_eq!(rect(id), initial);
+                assert_eq!(
+                    app.preferences.sidebar_hidden,
+                    if pressed { hidden } else { !hidden }
+                );
+            }
+            frame(app, vec![]);
+            frame(app, vec![]);
+        };
+        // Let the viewport settle at the requested fractional zoom before measuring.
+        for _ in 0..3 {
+            frame(&mut app, vec![]);
+        }
+        click(&mut app, "sidebar-hide");
+        assert_eq!(app.sidebar_right, 0.);
+        click(&mut app, "sidebar-restore");
+        app.last_directory = Some(dir.path().to_owned());
+        app.new_shell(Agent::Cmd, &ctx);
+        let pid = app.sessions[0].backend.as_ref().unwrap().pty_id();
+        frame(&mut app, vec![]);
+        let before = app.terminal_rect.unwrap();
+        click(&mut app, "sidebar-hide");
+        assert_eq!(app.sidebar_right, 0.);
+        assert!(app.terminal_rect.unwrap().width() > before.width());
+        assert!(ctx.read_response(egui::Id::new("sidebar-resize")).is_none());
+        let button = rect("sidebar-restore");
+        let hit = ctx
+            .read_response(egui::Id::new("sidebar-restore"))
+            .unwrap()
+            .interact_rect;
+        let first_column = app.terminal_rect.unwrap().left();
+        let icon_left = button.center().x - chrome::SIDEBAR_ICON_WIDTH * 0.5;
+        assert!(
+            (icon_left - first_column).abs() < 1.,
+            "{button:?} {first_column}"
+        );
+        assert!(
+            (hit.width() - chrome::CONTROL).abs() < 1.,
+            "{hit:?} {button:?}"
+        );
+        assert!(button.right() < before.left() && button.bottom() <= before.top());
+        click(&mut app, "sidebar-restore");
+        assert!(app.preferences.sidebar_collapsed);
+        assert_eq!(app.preferences.sidebar_width, 276.);
+        assert_eq!(app.terminal_rect.unwrap(), before);
+        assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
+    }
+
+    #[test]
     fn sidebar_switch_closes_diff_even_when_sessions_share_a_directory() {
         let directory = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
@@ -4967,6 +5237,55 @@ Send-State 'state=clear'; Wait-Step 5
             Some(app.sessions[0].spec.id.as_str())
         );
     }
+    #[test]
+    fn floating_avatars_select_the_primary_tab_and_keep_files_and_shells() {
+        use ai_terminal::{floating::Action, project_ui::TerminalAction};
+        let root = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, root.path().into(), false, false);
+        use_built_helper(&mut app);
+        app.startup_pending = false;
+        app.last_directory = Some(root.path().into());
+        app.new_shell(Agent::Cmd, &ctx);
+        let owner = app.active.clone().unwrap();
+        let primary = app.sessions[0].backend.as_ref().unwrap().pty_id();
+        app.terminal_action(0, TerminalAction::New(Agent::Cmd), &ctx);
+        let manual = app.project_view.active_terminal().unwrap();
+        let child = app.sessions[0].terminals[0].backend.pty_id();
+        app.new_shell(Agent::Cmd, &ctx);
+        let other = app.active.clone().unwrap();
+        let select = |app: &mut App| {
+            app.terminal_focus_pending = false;
+            app.floating_action(Action::Activate(owner.clone()), &ctx);
+            assert_eq!(app.active.as_ref(), Some(&owner));
+            assert!(app.terminal_focus_pending);
+            assert!(app.project_view.active_terminal().is_none());
+            assert!(!app.project_view.document_active());
+            assert!(app.project_files.file.is_none());
+            assert!(app.project_view.terminal_label(manual).is_some());
+            assert_eq!(app.sessions[0].terminals[0].backend.pty_id(), child);
+            assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), primary);
+        };
+        select(&mut app);
+        let path = std::path::Path::new("notes.md");
+        std::fs::write(root.path().join(path), "notes").unwrap();
+        for switch in [false, true] {
+            app.open_project_file(path, &ctx);
+            assert!(app.project_view.document_active());
+            if switch {
+                app.activate(other.clone(), &ctx);
+            }
+            select(&mut app);
+            app.open_project_file(path, &ctx);
+            assert!(app.close_project_document(&ctx, false));
+            assert_eq!(app.project_view.active_terminal(), Some(manual));
+            app.floating_action(Action::Activate("missing".into()), &ctx);
+            assert_eq!(app.project_view.active_terminal(), Some(manual));
+            select(&mut app);
+        }
+    }
+
     #[test]
     fn island_selection_restores_existing_pty_and_position_and_disable_are_saved() {
         use ai_terminal::floating::Action;

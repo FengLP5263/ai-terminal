@@ -4,7 +4,7 @@
 #[allow(dead_code)]
 mod platform;
 use ai_terminal::{
-    appearance,
+    appearance, chrome,
     floating::{Item, Snapshot},
     git::{
         Commit, CommitDetails, CommitFile, FileChange, GitClient, Inspection,
@@ -32,6 +32,8 @@ struct Capture {
     files_client: FileClient,
     files_view: FileView,
     files: bool,
+    remote: bool,
+    tabs: bool,
     files_started: bool,
     preview_path: &'static str,
     icons: Icons,
@@ -68,7 +70,7 @@ impl eframe::App for Capture {
             self.files_started = true;
         }
         if self.captured || self.began.elapsed() > Duration::from_secs(18) {
-            std::fs::write(self.output.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({"ok":self.captured,"version":env!("CARGO_PKG_VERSION"),"synthetic_metadata":true,"synthetic_git":true,"history":self.history,"file_diff":self.diff,"project_files":self.files,"example_paths":true,"model_requests":false,"user_profiles":false,"pty_pid":self.backend.pty_id()})).unwrap()).unwrap();
+            std::fs::write(self.output.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({"ok":self.captured,"version":env!("CARGO_PKG_VERSION"),"synthetic_metadata":true,"synthetic_git":true,"history":self.history,"file_diff":self.diff,"project_files":self.files,"remote_chat":self.remote,"session_tabs":self.tabs,"example_paths":true,"model_requests":false,"user_profiles":false,"pty_pid":self.backend.pty_id()})).unwrap()).unwrap();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ctx.request_repaint_after(Duration::from_millis(80));
@@ -148,6 +150,14 @@ impl eframe::App for Capture {
                 activity: item.activity,
                 unread: item.unread,
                 question_unread: item.question_unread,
+                remote: if self.remote && item.id == "readme-0" {
+                    vec![
+                        sidebar::RemoteChannel::Wechat,
+                        sidebar::RemoteChannel::Feishu,
+                    ]
+                } else {
+                    Vec::new()
+                },
                 hint: String::new(),
             })
             .collect();
@@ -160,7 +170,7 @@ impl eframe::App for Capture {
             &self.icons,
             &self.snapshot.groups,
         );
-        let mut open = !self.files;
+        let mut open = !(self.files || self.remote || self.tabs);
         let mut files_open = self.files;
         project_ui::panel(
             ui,
@@ -178,21 +188,46 @@ impl eframe::App for Capture {
                     .inner_margin(12),
             )
             .show(ui, |ui| {
-                git_ui::session_header(
-                    ui,
-                    git_ui::Header {
-                        name: &self.snapshot.items[0].name,
-                        directory: std::path::Path::new("C:/Workspace/web-app"),
-                        scale: 1.0,
-                        connection: Some((Agent::Codex, &self.status)),
-                    },
-                    Some(&self.git),
-                    &mut open,
-                    &mut files_open,
-                    None,
-                    &self.snapshot.items[0].id,
-                );
-                ui.add_space(if self.files || self.diff { 2.0 } else { 8.0 });
+                let mut header = |ui: &mut egui::Ui| {
+                    git_ui::session_header(
+                        ui,
+                        git_ui::Header {
+                            name: &self.snapshot.items[0].name,
+                            directory: std::path::Path::new("C:/Workspace/web-app"),
+                            scale: 1.0,
+                            connection: Some((Agent::Codex, &self.status)),
+                        },
+                        Some(&self.git),
+                        &mut open,
+                        &mut files_open,
+                        None,
+                        &self.snapshot.items[0].id,
+                    )
+                };
+                if self.remote {
+                    ui.horizontal(|ui| {
+                        let width = ui.available_width() - 64. - ui.spacing().item_spacing.x;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, chrome::CONTROL),
+                            egui::Layout::top_down(egui::Align::Min),
+                            header,
+                        );
+                        let _ = ui.add_sized(
+                            [64., chrome::CONTROL],
+                            egui::Button::new(
+                                egui::RichText::new("IM ×2").color(chrome::COMPLETED),
+                            )
+                            .frame(false),
+                        );
+                    });
+                } else {
+                    header(ui);
+                }
+                ui.add_space(if self.files || self.diff || self.tabs {
+                    2.0
+                } else {
+                    8.0
+                });
                 let session = &self.snapshot.items[0];
                 if !self.files_view.workspace(
                     ui,
@@ -234,7 +269,11 @@ impl eframe::App for Capture {
                     // fixed sample without whitespace, for both locales.
                     .filter(|ch| !ch.is_whitespace())
                     .collect::<String>()
-                    .contains(if self.snapshot.locale == Locale::En {
+                    .contains(if self.remote {
+                        "docs/sign-in.md"
+                    } else if self.tabs {
+                        "3passed"
+                    } else if self.snapshot.locale == Locale::En {
                         "Checkingthekeyboardshortcutnext."
                     } else {
                         "接下来检查按回车提交的情况。"
@@ -257,6 +296,8 @@ fn main() -> eframe::Result {
     let history = std::env::args().nth(3).as_deref() == Some("history");
     let diff = std::env::args().nth(3).as_deref() == Some("diff");
     let mode = std::env::args().nth(3).unwrap_or_default();
+    let remote = mode == "remote";
+    let tabs = mode == "tabs";
     let files = matches!(mode.as_str(), "files" | "markdown" | "image");
     let preview_path = match mode.as_str() {
         "markdown" => "docs/overview.md",
@@ -269,7 +310,11 @@ fn main() -> eframe::Result {
         eframe::NativeOptions {
             renderer: eframe::Renderer::Glow,
             viewport: egui::ViewportBuilder::default()
-                .with_inner_size([1280.0, 720.0])
+                .with_inner_size(if remote || tabs {
+                    [1060., 444.]
+                } else {
+                    [1280., 720.]
+                })
                 .with_active(false)
                 .with_transparent(true)
                 .with_icon(appearance::window_icon()),
@@ -286,7 +331,76 @@ fn main() -> eframe::Result {
                 },
             );
             ai_terminal::window_frame::apply_dark(cc);
-            let lines = if english {
+            let remote_text;
+            let lines = if remote {
+                let (first, answer, follow_up, form, tests, docs) = if english {
+                    (
+                        "Which branch am I on? What changed?",
+                        "Three files changed on feature/sign-in.",
+                        "Which three files?",
+                        "Trim the email address before signing in",
+                        "Cover whitespace, double clicks and Enter",
+                        "Update the sign-in guide",
+                    )
+                } else {
+                    (
+                        "帮我看看当前分支和工作区有哪些变化。",
+                        "当前在 feature/sign-in 分支，工作区有 3 个文件已修改。",
+                        "具体是哪三个文件？",
+                        "登录前去掉邮箱两侧的空格",
+                        "覆盖空格、重复点击和回车提交",
+                        "更新登录说明",
+                    )
+                };
+                let prompt = |text: &str| {
+                    format!("\x1b[48;2;40;40;40m\x1b[K\r\n› {text}\x1b[K\r\n\x1b[K\x1b[0m")
+                };
+                let file = |path: &str, summary: &str| {
+                    format!(
+                        "  \x1b[4;94m{path}\x1b[0m{:width$}{summary}",
+                        "",
+                        width = 29 - path.len()
+                    )
+                };
+                remote_text = vec![
+                    "  \x1b[1mOpenAI Codex\x1b[0m".into(), String::new(),
+                    prompt(first), String::new(), format!("• {answer}"), String::new(),
+                    prompt(follow_up), String::new(),
+                    file("src/components/SignIn.tsx", form),
+                    file("tests/sign-in.spec.ts", tests),
+                    file("docs/sign-in.md", docs), String::new(), String::new(),
+                    "\x1b[48;2;31;31;31m\x1b[K\r\n› \x1b[90mAsk Codex to do anything\x1b[39m\x1b[K\r\n\x1b[K\x1b[0m".into(),
+                ];
+                remote_text.iter().map(String::as_str).collect()
+            } else if tabs {
+                vec![
+                    r"PS C:\Workspace\web-app> git branch --show-current",
+                    "feature/sign-in",
+                    "",
+                    "PS C:\\Workspace\\web-app> \x1b[96mnpm test -- sign-in\x1b[0m",
+                    "",
+                    " \x1b[92mPASS\x1b[0m  tests/sign-in.spec.ts",
+                    if english {
+                        "   \x1b[92m✓\x1b[0m trims surrounding spaces"
+                    } else {
+                        "   \x1b[92m✓\x1b[0m 去掉邮箱两侧的空格"
+                    },
+                    if english {
+                        "   \x1b[92m✓\x1b[0m ignores a second click"
+                    } else {
+                        "   \x1b[92m✓\x1b[0m 连续点击只提交一次"
+                    },
+                    if english {
+                        "   \x1b[92m✓\x1b[0m submits on Enter"
+                    } else {
+                        "   \x1b[92m✓\x1b[0m 按回车键提交"
+                    },
+                    "",
+                    " Tests:  \x1b[92m3 passed\x1b[0m, 3 total",
+                    "",
+                    r"PS C:\Workspace\web-app> ",
+                ]
+            } else if english {
                 vec![
                     "› Fix sign-in when an email address has extra spaces.",
                     "  Keep the submit button disabled while signing in.",
@@ -331,6 +445,7 @@ fn main() -> eframe::Result {
             };
             let expression = lines
                 .into_iter()
+                .flat_map(|line| line.split("\r\n"))
                 .map(|line| format!("'{}'", line.replace('\'', "''")))
                 .collect::<Vec<_>>()
                 .join("+\"`r`n\"+");
@@ -433,7 +548,17 @@ fn main() -> eframe::Result {
             let icons = Icons::new(&cc.egui_ctx);
             let mut git = GitClient::new(cc.egui_ctx.clone());
             let mut files_view = FileView::default();
-            if files || diff {
+            if tabs {
+                for file in ["src/components/SignIn.tsx", "tests/sign-in.spec.ts"] {
+                    files_view.open_document(
+                        &cc.egui_ctx,
+                        &mut files_client,
+                        None,
+                        std::path::Path::new(file),
+                    );
+                }
+            }
+            if files || diff || tabs {
                 // This display-only tab needs no additional shell or user data.
                 files_view.open_terminal(
                     &cc.egui_ctx,
@@ -445,6 +570,12 @@ fn main() -> eframe::Result {
                 );
             }
             let mut fixture = git_fixture();
+            if remote || tabs {
+                fixture.files.truncate(3);
+                fixture.total_files = fixture.files.len();
+                fixture.added = fixture.files.iter().map(|f| f.added).sum();
+                fixture.deleted = fixture.files.iter().map(|f| f.deleted).sum();
+            }
             if diff {
                 let patch = file_fixture(english);
                 fixture.files[0].added = patch
@@ -503,7 +634,7 @@ fn main() -> eframe::Result {
             status.activity = Activity::Working;
             status.native_lifecycle = true;
             status.last_event = Some("UserPromptSubmit".into());
-            let snapshot = Snapshot {
+            let mut snapshot = Snapshot {
                 groups: vec![SessionGroup {
                     id: "readme-product-team".into(),
                     name: if english {
@@ -598,6 +729,17 @@ fn main() -> eframe::Result {
                 active: Some("readme-0".into()),
                 locale: if english { Locale::En } else { Locale::ZhCn },
             };
+            if remote || tabs {
+                snapshot.items.truncate(3);
+                if remote {
+                    let item = &mut snapshot.items[0];
+                    item.name = "Codex".into();
+                    item.avatar = ai_terminal::model::SessionAvatar::Agent;
+                    item.activity = Activity::Idle;
+                    status.activity = Activity::Idle;
+                    status.last_event = None;
+                }
+            }
             Ok(Box::new(Capture {
                 renderer: egui_term::TextRendererSession::new(&cc.egui_ctx),
                 _job: job,
@@ -605,6 +747,8 @@ fn main() -> eframe::Result {
                 files_client,
                 files_view,
                 files,
+                remote,
+                tabs,
                 files_started: false,
                 preview_path,
                 icons,

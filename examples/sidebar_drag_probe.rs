@@ -154,6 +154,7 @@ impl eframe::App for Probe {
                     unread: unread && id == "shell",
                     question_unread: false,
                     directory: std::path::Path::new("C:/Projects/demo"),
+                    remote: Vec::new(),
                     hint: "Synthetic fixture".into(),
                 }
             })

@@ -133,6 +133,37 @@
         32
       ],
       "transform": "Unmodified Lark (Feishu) color SVG."
+    },
+    {
+      "name": "dingtalk.svg",
+      "source": "https://raw.githubusercontent.com/ant-design/ant-design-icons/7f2516ac91226d2b41f93b35cb5197c8d94f7189/packages/icons-svg/svg/outlined/dingtalk.svg",
+      "sha256": "3d27faad2720e1e7a9493b5539dbf357e3b33f2f1d7e4c2e81bfa8f2ccc4078e",
+      "bytes": 674,
+      "repository": "https://github.com/ant-design/ant-design-icons",
+      "revision": "7f2516ac91226d2b41f93b35cb5197c8d94f7189",
+      "license": "MIT",
+      "license_file": "LICENSE-ant-design-icons",
+      "retrieved": "2026-12-23",
+      "dimensions": [
+        1024,
+        1024
+      ],
+      "transform": "Original SVG. Render with #2196FF."
+    },
+    {
+      "name": "wecom.png",
+      "source": "https://wwcdn.weixin.qq.com/node/wwnl/wwnl/style/images/independent/favicon/favicon_48h$c976bd14.png",
+      "retrieved": "2026-12-23",
+      "sha256": "5b95029b419b45aef63f876b9bb8d86705fbff36da4c51dfdd9f2d63a1de7f2a",
+      "bytes": 1823,
+      "license": "Brand asset; no standalone license stated by the official source.",
+      "verification_page": "https://work.weixin.qq.com/",
+      "dimensions": [
+        48,
+        48
+      ],
+      "transform": "Unmodified color PNG.",
+      "note": "Official WeCom icon used for integration identification. Rights remain with Tencent."
     }
   ],
   "scope": "Per-file provenance and license declarations; product names and marks remain with their respective owners."

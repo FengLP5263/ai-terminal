@@ -178,7 +178,7 @@ impl App {
         self.preferences_save_at = None;
         self.dirty = false;
         self.save_error = None;
-        i18n::apply(ctx, p.language);
+        apply_language(ctx, p.language, self.preview_launch.as_ref());
         ctx.set_zoom_factor(p.ui_scale);
         ctx.request_repaint_of(egui::ViewportId::ROOT);
         Ok(())

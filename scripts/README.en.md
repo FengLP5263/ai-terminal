@@ -53,6 +53,8 @@ Windows `test` and `ci` build the regular binaries before the Rust regressions s
 
 `sh scripts/posix/project.sh preview -GenerateOnly` also generates the data. Install Python, Git and an FFmpeg build with libx264 on PATH for local video and image generation. Each run creates a separate `output/preview-*/` directory and records its full paths in `preview.json`. On Windows the default builds and opens the Markdown sample. `-GenerateOnly` writes the project, isolated workspace data and sample Git repositories.
 
+Preview window titles start with `[Preview HH:MM:SS]` followed by the application name, version and local date. The launch time stays fixed when an existing instance receives focus. The generator writes `.ai-terminal-preview` in the isolated data directory, including when you use `-GenerateOnly` and launch later.
+
 Follow the README to the acceptance guide and coverage index. The fixtures and scenario mapping live in `tests/fixtures/preview/`, and `scripts/preview_project.py` generates the assets. Update the samples and guide with changes in visible behavior. The index points to dedicated probes or device-based checks for protocols, physical input, Agent behavior, installation and updates. Governance rejects unlisted top-level suites and native probes as well as stale references.
 
 ## Verification boundaries
@@ -98,6 +100,10 @@ Public README captures (Windows only; PowerShell / Git Bash):
 cargo build --offline --locked --release --example readme_capture --example island_probe
 target/release/examples/readme_capture.exe output/<unique-workspace-zh> zh
 target/release/examples/readme_capture.exe output/<unique-workspace-en> en
+target/release/examples/readme_capture.exe output/<unique-remote-zh> zh remote
+target/release/examples/readme_capture.exe output/<unique-remote-en> en remote
+target/release/examples/readme_capture.exe output/<unique-tabs-zh> zh tabs
+target/release/examples/readme_capture.exe output/<unique-tabs-en> en tabs
 target/release/examples/readme_capture.exe output/<unique-history-zh> zh history
 target/release/examples/readme_capture.exe output/<unique-history-en> en history
 target/release/examples/readme_capture.exe output/<unique-diff-zh> zh diff
@@ -227,6 +233,8 @@ Native media: build `cargo build --offline --locked --release --example media_pr
 
 
 ## Management CLI and Skill
+
+In a managed session, use `ai-terminal-cli im current` to check bindings and `ai-terminal-cli im attachment "reports/sample.txt"` to prepare a reply marker. Both commands are read-only.
 
 build/release produce ai-terminal.exe, ai-terminal-hook.exe and the console ai-terminal-cli.exe. See [CLI documentation](../docs/cli.en.md); no user/system PATH configuration is written.
 

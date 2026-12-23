@@ -20,6 +20,8 @@ Windows 系统字体只在运行时读取，不随包复制。项目 LICENSE 适
 - winit 0.30.13：本地 Windows 拖动 DPI 兼容补丁，Apache-2.0。见 [补丁来源](vendor/winit/UPSTREAM.zh.md) 和原始 LICENSE；制品依赖清单收集该本地依赖及许可证。
 
 - 微信和飞书图标来自 [Arco Design](https://github.com/arco-design/arco-design/tree/f8cc4be8ad838902f14df4ca53892dcaf0343068/icon/_svgs/logo)（MIT），许可原文见 `assets/icons/LICENSE-arco-design`。
+- 钉钉图标来自 [Ant Design Icons](https://github.com/ant-design/ant-design-icons/tree/7f2516ac91226d2b41f93b35cb5197c8d94f7189)，采用 MIT 许可，渲染时指定颜色。随包提供 `agent-icons/LICENSE-ant-design-icons`。
+- 企业微信使用[企业微信官网](https://work.weixin.qq.com/)的原始彩色图标，仅用于标识对应渠道。相关权利归腾讯所有。
 - OpenAI／Claude／Qoder 图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，MIT；原文为 assets/icons/LICENSE-lobe-icons。
 - Kimi Code 图标为 [MoonshotAI/kimi-code](https://github.com/MoonshotAI/kimi-code) 官方文档使用的 PNG，固定提交并保留原始字节；仓库声明 MIT，原文为 assets/icons/LICENSE-kimi-code。
 - ZCode 图标为 [zai-org/ZCode](https://github.com/zai-org/ZCode) 官方 README 使用的应用 PNG，固定提交并保留原始字节；仓库声明 Apache-2.0，原文为 assets/icons/LICENSE-zcode。

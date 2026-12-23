@@ -335,38 +335,70 @@ impl App {
             save_error: self.save_error.is_some(),
         };
         let width = (ctx.content_rect().width() - 68.0).clamp(200.0, 440.0);
-        dialogs::window(egui::Id::new("runtime-diagnostics"), tr(ctx, "运行诊断", "Runtime diagnostics"), &mut self.diagnostics.open, width)
-            .show(ctx, |ui| {
-                ui.label(format!("AI Terminal {} · {}", report.version, report.renderer));
-                ui.label(tr(ctx, "仅统计管理器，不含 Agent 子进程", "Manager only, excluding Agent child processes"));
-                ui.separator();
-                show_metrics(ui, &report, width);
-                ui.separator();
-                ui.label(egui::RichText::new(tr(ctx, "报告不包含名称、项目路径、账号、终端输入或输出；只在明确复制时写入剪贴板。", "The report excludes names, paths, accounts and terminal input/output. It is copied only on request.")).small());
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(tr(ctx, "复制脱敏诊断报告", "Copy diagnostics report")).clicked() {
-                        // Unlike Context::copy_text's queued command, arboard reports
-                        // whether the native clipboard actually accepted the write.
-                        self.diagnostics.copy_feedback = Some(copy_report(&report, |json| {
-                            arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(json)).is_ok()
-                        }, Instant::now()));
-                    }
-                    if let Some(feedback) = self.diagnostics.copy_feedback {
-                        if let Some(remaining) = feedback.expires.checked_duration_since(Instant::now())
-                            && !remaining.is_zero() {
-                            let (text, color) = if feedback.success {
-                                (tr(ctx, "已复制到剪贴板", "Copied to clipboard"), chrome::COMPLETED)
-                            } else {
-                                (tr(ctx, "复制失败，请重试", "Copy failed, try again"), chrome::FAILED)
-                            };
-                            ui.colored_label(color, text);
-                            ctx.request_repaint_after(remaining);
+        dialogs::window(
+            egui::Id::new("runtime-diagnostics"),
+            tr(ctx, "运行诊断", "Runtime diagnostics"),
+            &mut self.diagnostics.open,
+            width,
+        )
+        .show(ctx, |ui| {
+            ui.label(format!(
+                "AI Terminal {} · {}",
+                report.version, report.renderer
+            ));
+            ui.label(tr(
+                ctx,
+                "仅统计管理器，不含 Agent 子进程",
+                "Manager only, excluding Agent child processes",
+            ));
+            ui.separator();
+            show_metrics(ui, &report, width);
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(tr(ctx, "复制脱敏诊断报告", "Copy diagnostics report"))
+                    .on_hover_text(tr(
+                        ctx,
+                        "不含名称、路径、账号和终端内容。",
+                        "Excludes names, paths, accounts and terminal content.",
+                    ))
+                    .clicked()
+                {
+                    // Unlike Context::copy_text's queued command, arboard reports
+                    // whether the native clipboard actually accepted the write.
+                    self.diagnostics.copy_feedback = Some(copy_report(
+                        &report,
+                        |json| {
+                            arboard::Clipboard::new()
+                                .and_then(|mut clipboard| clipboard.set_text(json))
+                                .is_ok()
+                        },
+                        Instant::now(),
+                    ));
+                }
+                if let Some(feedback) = self.diagnostics.copy_feedback {
+                    if let Some(remaining) = feedback.expires.checked_duration_since(Instant::now())
+                        && !remaining.is_zero()
+                    {
+                        let (text, color) = if feedback.success {
+                            (
+                                tr(ctx, "已复制到剪贴板", "Copied to clipboard"),
+                                chrome::COMPLETED,
+                            )
                         } else {
-                            self.diagnostics.copy_feedback = None;
-                        }
+                            (
+                                tr(ctx, "复制失败，请重试", "Copy failed, try again"),
+                                chrome::FAILED,
+                            )
+                        };
+                        ui.colored_label(color, text);
+                        ctx.request_repaint_after(remaining);
+                    } else {
+                        self.diagnostics.copy_feedback = None;
                     }
-                });
+                }
             });
+        });
         if self.diagnostics.open {
             ctx.request_repaint_after(Duration::from_secs(1));
         } else {

@@ -116,18 +116,15 @@ impl Search {
                 egui::Id::new("quick-session-query"),
                 width,
             )
-            .response;
+            .response
+            .response
+            .on_hover_text(locale.text(
+                "搜索名称、项目、分组或 Agent",
+                "Search by name, project, group or agent",
+            ));
             if std::mem::take(&mut self.focus) {
                 input.request_focus();
             }
-            ui.label(
-                egui::RichText::new(locale.text(
-                    "搜索名称、项目、分组或 Agent",
-                    "Search name, project, group or Agent",
-                ))
-                .small()
-                .color(chrome::SECONDARY),
-            );
             let prior_filter = self.filter;
             ui.horizontal_wrapped(|ui| {
                 for (filter, label) in [
@@ -240,14 +237,6 @@ impl Search {
                     }
                 }
             });
-            ui.label(
-                egui::RichText::new(locale.text(
-                    "↑ ↓ 选择 · Enter 切换 · Esc 取消",
-                    "↑ ↓ Select · Enter Switch · Esc Cancel",
-                ))
-                .small()
-                .color(chrome::SECONDARY),
-            );
         });
         self.open &= open && choice.is_none();
         choice

@@ -24,6 +24,7 @@ struct Exchange {
     session: String,
     digest: Vec<u8>,
     state: Mutex<State>,
+    follow: Mutex<std::collections::VecDeque<Vec<u8>>>,
 }
 
 enum State {
@@ -59,6 +60,7 @@ impl super::Bridge {
             session: session.into(),
             digest: fingerprint(prompt.as_bytes()).ok()?,
             state: Mutex::new(State::Armed),
+            follow: Default::default(),
         }));
         *self.replies.0.lock().ok()? = Arc::downgrade(&pending.0);
         Some(pending)
@@ -66,6 +68,26 @@ impl super::Bridge {
 }
 
 impl Pending {
+    pub fn expect_follow_up(&self, text: &str) -> bool {
+        let Ok(digest) = fingerprint(text.as_bytes()) else {
+            return false;
+        };
+        let Ok(state) = self.0.state.lock() else {
+            return false;
+        };
+        if !matches!(*state, State::Started { .. }) {
+            return false;
+        }
+        let Ok(mut queue) = self.0.follow.lock() else {
+            return false;
+        };
+        if queue.len() >= 128 {
+            return false;
+        }
+        queue.push_back(digest);
+        true
+    }
+
     pub fn matches_prompt(&self, id: &str) -> bool {
         self.0.state.lock().is_ok_and(|state| {
             matches!(&*state, State::Started { prompt, .. } | State::Done { prompt, .. } if prompt == id)
@@ -107,28 +129,57 @@ impl Replies {
         }
         // The listener is serial. Never hold a lock across socket I/O. Treat
         // missing data and partial exchanges as a permanent cancellation.
-        let action = {
+        let (action, digest) = {
             let Ok(mut state) = slot.state.lock() else {
                 return Ok(());
             };
-            let action = match (&*state, event.name.as_str()) {
+            match (&*state, event.name.as_str()) {
                 (
                     State::Started { prompt, .. } | State::Done { prompt, .. },
                     "UserPromptSubmit",
                 ) if prompt == &event.event_id => return Ok(()),
                 (State::Done { .. }, _) | (State::Closed, _) => return Ok(()),
-                (State::Armed, "UserPromptSubmit") if capable => None,
+                (State::Armed, "UserPromptSubmit") if capable => (None, slot.digest.clone()),
+                (State::Started { .. }, "UserPromptSubmit") if capable => {
+                    let Some(digest) = slot.follow.lock().ok().and_then(|mut q| q.pop_front())
+                    else {
+                        *state = State::Closed;
+                        return Ok(());
+                    };
+                    (None, digest)
+                }
                 (State::Started { prompt, turn }, "Stop") if capable && turn == &event.turn_id => {
-                    Some(prompt.clone())
+                    (Some(prompt.clone()), Vec::new())
                 }
                 _ => {
                     *state = State::Closed;
                     return Ok(());
                 }
-            };
-            *state = State::Closed;
-            action
+            }
         };
+        // The UI may still be consuming UserPromptSubmit while Stop arrives.
+        // Keep the verified prompt visible until the body is fully received.
+        let result = Self::exchange(stream, key, event, &digest, action);
+        let Ok(mut state) = slot.state.lock() else {
+            return Ok(());
+        };
+        match result {
+            Ok(next) => *state = next,
+            Err(error) => {
+                *state = State::Closed;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn exchange(
+        stream: &mut TcpStream,
+        key: &str,
+        event: &HookEvent,
+        digest: &[u8],
+        action: Option<String>,
+    ) -> io::Result<State> {
         let next = if let Some(prompt) = action {
             stream.write_all(RESULT)?;
             stream.write_all(key.as_bytes())?;
@@ -151,7 +202,7 @@ impl Replies {
         } else {
             stream.write_all(VERIFY)?;
             stream.write_all(key.as_bytes())?;
-            stream.write_all(&slot.digest)?;
+            stream.write_all(digest)?;
             let mut verified = [0];
             stream.read_exact(&mut verified)?;
             if verified == [1] {
@@ -163,10 +214,7 @@ impl Replies {
                 State::Closed
             }
         };
-        if let Ok(mut state) = slot.state.lock() {
-            *state = next;
-        }
-        Ok(())
+        Ok(next)
     }
 }
 
@@ -298,6 +346,37 @@ mod tests {
             stop(&bridge, turn);
             assert!(pending.take("end").is_none());
         }
+    }
+
+    #[test]
+    fn verified_prompt_stays_visible_while_stop_body_is_in_flight() {
+        let bridge = Bridge::start(Arc::new(|| {})).unwrap();
+        let pending = arm(&bridge);
+        start(&bridge, Some("current"));
+        let mut stream = TcpStream::connect(&bridge.endpoint).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let envelope = json!({
+            "token": bridge.token, "reply_capable": true,
+            "event": {
+                "event_id":"end", "name":"Stop", "local_id":"local", "generation":"launch",
+                "invocation":"call", "session_id":"bound", "turn_id":"current","background_running":false
+            }
+        });
+        writeln!(stream, "{envelope}").unwrap();
+        let mut request = [0; 3];
+        stream.read_exact(&mut request).unwrap();
+        assert_eq!(&request, RESULT);
+        // Simulate the UI consuming the queued submit event before the helper
+        // has finished sending its reply. No sleeps or timing assumptions.
+        assert!(pending.matches_prompt("phone"));
+        assert!(!pending.matches_prompt("other"));
+        let body = json!({"hook_event_name":"Stop","last_assistant_message":"private"});
+        respond(&mut stream, &bridge.reply_key, &body, &request).unwrap();
+        stream.read_exact(&mut request).unwrap();
+        assert_eq!(&request, b"OK\n");
+        assert_eq!(pending.take("end").as_deref(), Some("private"));
     }
 
     #[test]

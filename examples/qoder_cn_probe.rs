@@ -212,6 +212,7 @@ impl eframe::App for Probe {
             activity: self.status.activity,
             unread: self.status.unread,
             question_unread: self.status.question_unread,
+            remote: Vec::new(),
             hint: "Native startup".into(),
         }];
         sidebar::show(

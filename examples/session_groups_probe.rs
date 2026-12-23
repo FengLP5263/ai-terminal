@@ -398,6 +398,7 @@ mod native {
                     activity: item.activity,
                     unread: item.unread,
                     question_unread: item.question_unread,
+                    remote: Vec::new(),
                     hint: String::new(),
                 })
                 .collect();

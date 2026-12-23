@@ -41,21 +41,58 @@ pub(super) struct Request {
     result: SyncSender<Result<String>>,
 }
 
-pub(super) fn ask(worker: &Worker, guard: &Guard, text: &str) -> Result<String> {
-    let text = literal(text)?;
+fn submit(
+    worker: &Worker,
+    guard: &Guard,
+    text: &str,
+    steer: bool,
+) -> Result<mpsc::Receiver<Result<String>>> {
     let (result, response) = mpsc::sync_channel(1);
-    worker.update(Stage::Message(
-        guard.clone(),
-        Request {
-            text,
-            created: Instant::now(),
-            result,
-        },
-    ))?;
-    // Revoking the connection drops the pending request and wakes this receiver.
-    let answer = response.recv().map_err(|_| Error::Stopped)?;
-    worker.guard.check()?;
-    answer
+    let request = Request {
+        text: literal(text)?,
+        created: Instant::now(),
+        result,
+    };
+    worker.update(if steer {
+        Stage::Steer(guard.clone(), request)
+    } else {
+        Stage::Message(guard.clone(), request)
+    })?;
+    Ok(response)
+}
+
+pub(super) fn ask(
+    worker: &Worker,
+    guard: &Guard,
+    text: &str,
+    inbox: &mut super::routing::Inbox<'_>,
+) -> Result<String> {
+    let response = submit(worker, guard, text, false)?;
+    loop {
+        guard.check()?;
+        worker.guard.check()?;
+        match response.recv_timeout(POLL) {
+            Ok(answer) => return answer,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::Stopped),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if inbox.wait(guard, Duration::ZERO)? {
+            inbox.steer(guard, |text, _| {
+                let ack = submit(worker, guard, text, true)?;
+                loop {
+                    guard.check()?;
+                    worker.guard.check()?;
+                    match ack.recv_timeout(POLL) {
+                        Ok(answer) => return answer.map(|_| ()),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            return Err(Error::Unconfirmed);
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                }
+            })?;
+        }
+    }
 }
 
 fn literal(text: &str) -> Result<String> {
@@ -88,6 +125,8 @@ enum Phase {
 pub(super) struct Turn {
     request: Request,
     kimi: bool,
+    follow: Option<Box<Turn>>,
+    last_prompt: Option<String>,
     input_revision: Option<u64>,
     previous_turn: Option<u64>,
     pending: Option<Pending>,
@@ -104,12 +143,20 @@ impl Turn {
             deadline: request.created + RENDER,
             request,
             kimi: agent == Agent::Kimi,
+            follow: None,
+            last_prompt: None,
             input_revision: None,
             previous_turn: None,
             pending: None,
             answer: None,
             phase: Phase::Ready,
             check_at: now,
+        }
+    }
+
+    pub(super) fn steer(&mut self, request: Request, agent: Agent) {
+        if self.follow.is_none() && !matches!(self.phase, Phase::Complete | Phase::Aborted) {
+            self.follow = Some(Box::new(Self::new(request, agent)));
         }
     }
 
@@ -126,6 +173,10 @@ impl Turn {
                 .is_some_and(|p| p.matches_prompt(&event.event_id))
         {
             self.phase = Phase::Aborted;
+            return;
+        }
+        // A second prompt is accepted only after the hook verified its digest.
+        if self.phase == Phase::Running && prompt && activity == Activity::Working {
             return;
         }
         if self.phase == Phase::Running && event.name == "Stop" {
@@ -172,6 +223,38 @@ impl Turn {
         ctx: &egui::Context,
         bridge: Option<&Bridge>,
     ) -> Option<Result<String>> {
+        let result = self.step(s, ctx, bridge, None);
+        if result.is_none()
+            && self.phase == Phase::Running
+            && let Some(mut follow) = self.follow.take()
+        {
+            let changed = self
+                .input_revision
+                .is_some_and(|r| s.backend.as_ref().is_none_or(|b| b.input_revision() != r));
+            let ack = if changed {
+                Some(Err(Error::Draft))
+            } else {
+                follow.step(s, ctx, bridge, Some(self))
+            };
+            if !changed && let Some(revision) = follow.input_revision {
+                self.input_revision = Some(revision);
+            }
+            if let Some(result) = ack {
+                follow.finish(result)
+            } else {
+                self.follow = Some(follow);
+            }
+        }
+        result
+    }
+
+    fn step(
+        &mut self,
+        s: &mut Session,
+        ctx: &egui::Context,
+        bridge: Option<&Bridge>,
+        owner: Option<&mut Turn>,
+    ) -> Option<Result<String>> {
         use Phase::*;
         let now = Instant::now();
         if !connected(s) {
@@ -205,11 +288,25 @@ impl Turn {
                 return Some(self.answer.take().ok_or(Error::Unconfirmed));
             }
             let rows = backend.recent_rows();
-            let result = kimi::reply(&rows, &self.request.text, self.previous_turn);
+            let result = self
+                .last_prompt
+                .as_deref()
+                .and_then(|text| kimi::reply(&rows, text, self.previous_turn))
+                .or_else(|| kimi::reply(&rows, &self.request.text, self.previous_turn));
             return Some(result.ok_or(Error::Unconfirmed));
         }
-        if !matches!(s.status.activity, Activity::Idle | Activity::Completed) {
-            return Some(Err(Error::Busy));
+        let ready = if owner.is_some() {
+            s.status.activity == Activity::Working
+        } else {
+            matches!(s.status.activity, Activity::Idle | Activity::Completed)
+        };
+        if !ready {
+            return Some(Err(match s.status.activity {
+                Activity::Waiting => Error::Waiting,
+                Activity::Working => Error::Occupied,
+                Activity::Failed => Error::TaskFailed,
+                _ => Error::Busy,
+            }));
         }
         if !self.kimi && bridge.is_none() {
             return Some(Err(Error::Target));
@@ -243,6 +340,23 @@ impl Turn {
         } else if !can_paste || view.display_offset != 0 {
             return Some(Err(Error::PasteMismatch));
         } else if composer_matches(agent, view, &self.request.text) {
+            if let Some(owner) = owner {
+                if self.kimi {
+                    owner.last_prompt = Some(self.request.text.clone());
+                } else if !owner
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.expect_follow_up(&self.request.text))
+                {
+                    return Some(Err(Error::Unconfirmed));
+                }
+                // Kimi's running composer uses Ctrl+S to steer. Other CLIs
+                // own the semantics of Enter while a request is in progress.
+                let key = if self.kimi { 0x13 } else { b'\r' };
+                backend.process_command(BackendCommand::Write(vec![key]));
+                self.input_revision = Some(backend.input_revision());
+                return Some(Ok(String::new()));
+            }
             if self.kimi {
                 self.previous_turn = kimi::last_turn(&backend.recent_rows());
             } else {

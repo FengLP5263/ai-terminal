@@ -15,6 +15,8 @@ struct Harness {
     activity: Activity,
     unread: bool,
     question_unread: bool,
+    remote: Vec<sidebar::RemoteChannel>,
+    directory: &'static str,
     extra: Vec<String>,
     width: f32,
     height: f32,
@@ -42,6 +44,7 @@ fn session_tooltips_keep_multiline_unicode_and_use_native_color_emoji() {
                 activity: Activity::Idle,
                 unread: false,
                 question_unread: false,
+                remote: Vec::new(),
                 hint: "就绪 · 最近事件 OSC701".into(),
             }];
             let groups = [ai_terminal::model::SessionGroup {
@@ -216,6 +219,8 @@ impl Harness {
             activity: Activity::Idle,
             unread: false,
             question_unread: false,
+            remote: Vec::new(),
+            directory: "C:/项目",
             extra: Vec::new(),
             width: 238.0,
             height: 600.0,
@@ -244,7 +249,7 @@ impl Harness {
             avatar: Default::default(),
             id,
             name,
-            directory: std::path::Path::new("C:/项目"),
+            directory: std::path::Path::new(self.directory),
             agent,
             color: if id == "b" { self.color } else { None },
             activity: if id == "a" {
@@ -254,6 +259,11 @@ impl Harness {
             },
             unread: id == "a" && self.unread,
             question_unread: id == "a" && self.question_unread,
+            remote: if id == "b" {
+                self.remote.clone()
+            } else {
+                Vec::new()
+            },
             hint: String::new(),
         })
         .collect();
@@ -267,6 +277,7 @@ impl Harness {
             activity: Activity::Idle,
             unread: false,
             question_unread: false,
+            remote: Vec::new(),
             hint: String::new(),
         }));
         let mut actions = Actions::default();
@@ -307,6 +318,208 @@ impl Harness {
     fn click(&mut self, pos: Pos2, collapsed: bool) -> Actions {
         self.frame(Self::pointer(pos, true), collapsed);
         self.frame(Self::pointer(pos, false), collapsed)
+    }
+}
+
+#[test]
+fn channel_badge_belongs_to_one_row_without_moving_or_stealing_its_click() {
+    use ai_terminal::i18n::{self, Language};
+    for (language, zoom) in [(Language::ZhCn, 0.94), (Language::En, 1.25)] {
+        for (collapsed, grouped) in [(false, true), (false, false), (true, true)] {
+            let mut h = Harness::new();
+            i18n::apply(&h.ctx, language);
+            h.ctx.set_zoom_factor(zoom);
+            h.width = ai_terminal::model::UiSettings::MIN_SIDEBAR_WIDTH;
+            h.directory = "C:/很长的项目目录名-long-project-directory";
+            if grouped {
+                h.groups.push(ai_terminal::model::SessionGroup {
+                    id: "team".into(),
+                    name: "远程对话".into(),
+                    members: vec!["b".into()],
+                });
+            }
+            for _ in 0..5 {
+                h.frame(vec![], collapsed);
+            }
+            let rows = |h: &Harness| [h.row("a"), h.row("b"), h.row("c")];
+            let before = rows(&h);
+            for channel in sidebar::RemoteChannel::ALL {
+                h.remote = vec![channel];
+                let (image, _) = channel.item(&h.ctx);
+                let egui::ImageSource::Texture(texture) = image.source(&h.ctx) else {
+                    panic!()
+                };
+                let badges = |h: &Harness| {
+                    h.output
+                        .as_ref()
+                        .unwrap()
+                        .shapes
+                        .iter()
+                        .filter(|s| s.shape.texture_id() == texture.id)
+                        .map(|s| s.shape.visual_bounding_rect())
+                        .collect::<Vec<_>>()
+                };
+                h.frame(vec![], collapsed);
+                let marks = badges(&h);
+                assert_eq!(marks.len(), 1);
+                let pos = marks[0].center();
+                let row = before[1];
+                assert!(row.contains(pos));
+                if collapsed {
+                    assert!(pos.x < row.center().x && pos.y > row.center().y);
+                } else {
+                    let output = h.output.as_ref().unwrap();
+                    let group = output.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r)
+                            if r.fill == egui::Color32::WHITE && row.contains(r.rect.center()) =>
+                        {
+                            Some(r.rect)
+                        }
+                        _ => None,
+                    });
+                    assert_eq!(group.is_some(), grouped);
+                    let right = group.map_or(row.right() - 8., |badge| badge.left() - 6.);
+                    assert!((pos.x + 9. - right).abs() < 1.);
+                    assert!((pos.y - row.center().y - 12.).abs() < 1.);
+                    let project = output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t)
+                                if row.contains(t.pos)
+                                    && t.galley.job.text.contains("long-project") =>
+                            {
+                                Some(t)
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                    assert!(project.galley.elided);
+                    assert!(project.pos.x + project.galley.size().x <= pos.x - 9.);
+                }
+                for (step, events) in [
+                    vec![Event::PointerMoved(pos)],
+                    Harness::pointer(pos, true),
+                    Harness::pointer(pos, false),
+                    vec![Event::PointerGone],
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let action = h.frame(events, collapsed);
+                    assert!(action.rename.is_none());
+                    assert_eq!(action.select.as_deref(), (step == 2).then_some("b"));
+                    if !collapsed && step == 0 {
+                        let edit = h
+                            .ctx
+                            .read_response(egui::Id::new(("edit-session", "b")))
+                            .unwrap();
+                        assert!(!edit.rect.intersects(marks[0]));
+                    }
+                    assert_eq!(rows(&h), before);
+                    assert_eq!(badges(&h), marks);
+                }
+                h.remote.clear();
+                h.frame(vec![], collapsed);
+                assert!(badges(&h).is_empty());
+            }
+            for count in [2, 3, 4] {
+                h.remote = sidebar::RemoteChannel::ALL[..count].to_vec();
+                for width in [
+                    ai_terminal::model::UiSettings::MIN_SIDEBAR_WIDTH,
+                    238.,
+                    320.,
+                ] {
+                    h.width = width;
+                    for _ in 0..5 {
+                        h.frame(vec![], collapsed);
+                    }
+                    let before = rows(&h);
+                    let icons = |h: &Harness| {
+                        h.remote
+                            .iter()
+                            .filter_map(|c| {
+                                let (image, _) = c.item(&h.ctx);
+                                let egui::ImageSource::Texture(texture) = image.source(&h.ctx)
+                                else {
+                                    panic!()
+                                };
+                                h.output
+                                    .as_ref()
+                                    .unwrap()
+                                    .shapes
+                                    .iter()
+                                    .find(|s| s.shape.texture_id() == texture.id)
+                                    .map(|s| s.shape.visual_bounding_rect())
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let marks = icons(&h);
+                    let pos = if collapsed {
+                        assert!(marks.is_empty());
+                        h.output
+                            .as_ref()
+                            .unwrap()
+                            .shapes
+                            .iter()
+                            .find_map(|s| match &s.shape {
+                                egui::Shape::Text(t)
+                                    if t.galley.job.text == count.to_string()
+                                        && before[1].contains(t.pos) =>
+                                {
+                                    Some(t.pos)
+                                }
+                                _ => None,
+                            })
+                            .unwrap()
+                    } else {
+                        let expected = if grouped && width < 238. && count > 2 {
+                            1
+                        } else {
+                            2
+                        };
+                        assert_eq!(marks.len(), expected);
+                        let extra =
+                            |h: &Harness| {
+                                h.output.as_ref().unwrap().shapes.iter().find_map(|s| {
+                                    match &s.shape {
+                                        egui::Shape::Text(t)
+                                            if t.galley.job.text.starts_with('+')
+                                                && before[1].contains(t.pos) =>
+                                        {
+                                            Some((t.galley.job.text.clone(), t.pos))
+                                        }
+                                        _ => None,
+                                    }
+                                })
+                            };
+                        let summary = extra(&h);
+                        assert_eq!(
+                            summary.as_ref().map(|(label, _)| label.clone()),
+                            (count > expected).then(|| format!("+{}", count - expected))
+                        );
+
+                        assert!(marks.windows(2).all(|p| p[0].right() < p[1].left()));
+                        assert!(marks.iter().all(|r| before[1].contains_rect(*r)));
+                        summary.map_or(marks[0].center(), |(_, pos)| pos)
+                    };
+                    for (step, events) in [
+                        vec![Event::PointerMoved(pos)],
+                        Harness::pointer(pos, true),
+                        Harness::pointer(pos, false),
+                        vec![Event::PointerGone],
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let action = h.frame(events, collapsed);
+                        assert_eq!(rows(&h), before);
+                        assert_eq!(action.select.as_deref(), (step == 2).then_some("b"));
+                        assert_eq!(icons(&h), marks);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -546,6 +759,27 @@ fn sidebar_divider_uses_panel_strokes_and_drags_between_both_layouts() {
         assert_eq!(updated.resize_width, collapsed.then_some(300.0));
         assert_eq!(h.width, if collapsed { 300.0 } else { 238.0 });
     }
+}
+
+#[test]
+fn sidebar_rail_drag_hides_only_on_release_at_the_left_edge() {
+    let mut h = Harness::new();
+    h.frame(vec![], true);
+    let edge = h
+        .ctx
+        .read_response(egui::Id::new("sidebar-resize"))
+        .unwrap()
+        .rect
+        .center();
+    let left = egui::pos2(4., edge.y);
+    h.frame(Harness::pointer(edge, true), true);
+    assert!(!h.frame(vec![Event::PointerMoved(left)], true).hide);
+    assert!(!h.frame(vec![Event::PointerMoved(edge)], true).hide);
+    assert!(!h.frame(Harness::pointer(edge, false), true).hide);
+    h.frame(Harness::pointer(edge, true), true);
+    h.frame(vec![Event::PointerMoved(left)], true);
+    let actions = h.frame(Harness::pointer(left, false), true);
+    assert!(actions.hide && !actions.toggle && actions.resize_width.is_none());
 }
 
 #[test]
@@ -1146,6 +1380,26 @@ fn drag_can_move_up_or_cancel_without_opening_a_session() {
 }
 
 #[test]
+fn held_card_released_over_the_rail_footer_does_not_hide_or_reorder() {
+    let mut h = Harness::new();
+    h.extra = (0..30).map(|i| format!("extra-{i}")).collect();
+    h.frame(vec![], true);
+    let card = h.row("a").center();
+    let footer = h
+        .ctx
+        .read_response(egui::Id::new("sidebar-hide"))
+        .unwrap()
+        .rect
+        .center();
+    h.frame(Harness::pointer(card, true), true);
+    h.frame(vec![Event::PointerMoved(card + egui::vec2(0., 15.))], true);
+    h.frame(vec![Event::PointerMoved(footer)], true);
+    let result = h.frame(Harness::pointer(footer, false), true);
+    assert!(!result.hide && result.reorder.is_none());
+    assert!(h.click(footer, true).hide);
+}
+
+#[test]
 fn held_card_scrolls_long_lists_at_the_edge_and_stops_after_cancel() {
     for collapsed in [false, true] {
         let mut h = Harness::new();
@@ -1206,6 +1460,8 @@ fn remote_chat_submenu_targets_the_clicked_agent_and_channel() {
         for (id, choice) in [
             ("b", Some(RemoteChannel::Wechat)),
             ("b", Some(RemoteChannel::Feishu)),
+            ("b", Some(RemoteChannel::DingTalk)),
+            ("b", Some(RemoteChannel::WeCom)),
             ("a", None),
             ("c", None),
         ] {

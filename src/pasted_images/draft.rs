@@ -367,6 +367,8 @@ fn fenced_composer(
         Agent::Claude => &[
             "shortcuts",
             "bypass permissions",
+            "auto mode on",
+            "plan mode on",
             "accept edits",
             "Shift+Tab",
             "shift+tab",
@@ -595,8 +597,11 @@ fn read_region(rows: &[&[RenderCell]], width: usize, cursor: usize) -> Option<Dr
 
 fn row_contains(row: &[RenderCell], needle: &str) -> bool {
     let chars: Vec<_> = needle.chars().collect();
-    row.windows(chars.len())
-        .any(|span| span.iter().zip(&chars).all(|(c, &ch)| c.cell.c == ch))
+    row.windows(chars.len()).any(|span| {
+        span.iter()
+            .zip(&chars)
+            .all(|(c, &ch)| c.cell.c == ch || (ch == ' ' && c.cell.c == '\u{a0}'))
+    })
 }
 
 fn qoder_composer(content: &RenderableContent, width: usize) -> Option<Draft> {
@@ -758,6 +763,34 @@ fn kimi_body_matches(body: &[&[RenderCell]], content: &RenderableContent, expect
     remaining.is_empty()
 }
 
+// Claude renders both startup hints and generated follow-up suggestions in
+// dim text. The first glyph can instead be an inverse (including wide) caret.
+// A draft with the cursor at Home can also have that first inverse glyph.
+fn claude_suggestion(row: &[RenderCell]) -> bool {
+    use egui_term::TerminalCellFlags as Flags;
+    let [prompt, space, first, tail @ ..] = row else {
+        return false;
+    };
+    if prompt.cell.c != '❯'
+        || !space.cell.c.is_whitespace()
+        || first.cell.c.is_whitespace()
+        || !first.cell.flags.intersects(Flags::INVERSE | Flags::DIM)
+    {
+        return false;
+    }
+    let mut dim = first.cell.flags.contains(Flags::DIM);
+    for c in tail {
+        if c.cell.c.is_whitespace() || c.cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        if !c.cell.flags.contains(Flags::DIM) || c.cell.flags.contains(Flags::INVERSE) {
+            return false;
+        }
+        dim = true;
+    }
+    dim
+}
+
 /// Check only the trailing, unscrolled native editor. A positive match for an
 /// empty editor never authorizes submission. The *entire* paste must match again.
 pub fn composer_matches(agent: Agent, content: &RenderableContent, expected: &str) -> bool {
@@ -797,8 +830,8 @@ pub fn composer_matches(agent: Agent, content: &RenderableContent, expected: &st
         {
             row = row.strip_prefix(['❯', '›', '>']).unwrap().trim_start();
         }
-        // An unfocused or blinking editor may lose inverse video. Only
-        // accept its exact native hint when the cursor and footer agree.
+        // An unfocused or blinking editor may lose inverse video. Check
+        // native hint styling and cursor position inside the verified editor.
         if index == 0 && draft.rows.len() == 1 {
             let caret = cells[..end]
                 .iter()
@@ -828,18 +861,7 @@ pub fn composer_matches(agent: Agent, content: &RenderableContent, expected: &st
             {
                 return expected.is_empty();
             }
-            if agent == Agent::Claude
-                && hint.starts_with("Try ")
-                && hint[4..].starts_with(['"', '“'])
-                && hint.ends_with(['"', '”'])
-                && (caret.is_some_and(|c| c.cell.c == 'T' && c.point.column.0 <= 4)
-                    || (caret.is_none()
-                        && at_start(2)
-                        && footer_has("shortcuts")
-                        && cells
-                            .get(2)
-                            .is_some_and(|c| c.cell.flags.contains(Flags::DIM))))
-            {
+            if agent == Agent::Claude && at_start(2) && claude_suggestion(&cells[..end]) {
                 return expected.is_empty();
             }
         }
@@ -1086,6 +1108,12 @@ mod tests {
                 .cell
                 .flags
                 .insert(egui_term::TerminalCellFlags::INVERSE);
+            if agent == Agent::Claude {
+                assert!(!composer_matches(agent, &view, ""));
+                for c in &mut view.cells[3 * 80 + col + 1..3 * 80 + hint.chars().count()] {
+                    c.cell.flags.insert(egui_term::TerminalCellFlags::DIM);
+                }
+            }
             assert!(composer_matches(agent, &view, ""));
             assert!(!composer_matches(agent, &view, "message"));
         }
@@ -1121,10 +1149,9 @@ mod tests {
             (1, 2),
             true,
         );
-        view.cells[82]
-            .cell
-            .flags
-            .insert(egui_term::TerminalCellFlags::DIM);
+        for c in &mut view.cells[82..160] {
+            c.cell.flags.insert(egui_term::TerminalCellFlags::DIM);
+        }
         assert!(composer_matches(Agent::Claude, &view, ""));
         view.cursor_point.column.0 = 12;
         assert!(!composer_matches(Agent::Claude, &view, ""));
@@ -1194,6 +1221,117 @@ mod tests {
         ));
         for bad in ["", &head, &format!("{head}end"), &format!("{head}│end│!")] {
             assert!(!composer_matches(Agent::Kimi, &view, bad));
+        }
+    }
+
+    #[test]
+    fn claude_auto_mode_dim_hint_is_not_a_draft_during_cursor_blink() {
+        let rule = "─".repeat(80);
+        let hint = "❯\u{a0}Try \"write a test for <filepath>\"";
+        let footer = "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents";
+        for hidden in [false, true] {
+            for status in [
+                footer,
+                "  ⏵⏵ auto mode on · ← 1 agent",
+                "Allow this action?",
+            ] {
+                let mut view = grid(&[&rule, hint, &rule, status], (1, 2), hidden);
+                // A user can type the same words. Only accept the styled hint.
+                assert!(!composer_matches(Agent::Claude, &view, ""));
+                for cell in &mut view.cells[82..80 + hint.chars().count()] {
+                    cell.cell.flags.insert(egui_term::TerminalCellFlags::DIM);
+                }
+                assert_eq!(
+                    composer_matches(Agent::Claude, &view, ""),
+                    status.contains("auto mode")
+                );
+                assert!(!composer_matches(Agent::Claude, &view, "好的"));
+                view.cursor_point.column.0 = 4;
+                assert!(!composer_matches(Agent::Claude, &view, ""));
+            }
+        }
+    }
+
+    #[test]
+    fn claude_generated_suggestions_require_a_dim_tail_and_the_start_caret() {
+        use egui_term::TerminalCellFlags as Flags;
+        let rule = "─".repeat(80);
+        let footer = "  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent";
+        for hidden in [false, true] {
+            for hint in ["重新发图片", "Send another image", "继续运行 tests"] {
+                let mut view = grid(&[&rule, "❯\u{a0}", &rule, footer], (1, 2), hidden);
+                let mut pos = 82;
+                for ch in hint.chars() {
+                    view.cells[pos].cell.c = ch;
+                    view.cells[pos].cell.flags = if hidden && pos == 82 {
+                        Flags::INVERSE
+                    } else {
+                        Flags::DIM
+                    };
+                    if !ch.is_ascii() {
+                        view.cells[pos].cell.flags.insert(Flags::WIDE_CHAR);
+                        let flags = view.cells[pos].cell.flags - Flags::WIDE_CHAR;
+                        pos += 1;
+                        view.cells[pos].cell.flags = flags | Flags::WIDE_CHAR_SPACER;
+                    }
+                    pos += 1;
+                }
+                assert!(composer_matches(Agent::Claude, &view, ""), "{hint}");
+                assert!(!composer_matches(Agent::Claude, &view, hint));
+                view.cursor_point.column.0 = 4;
+                assert!(!composer_matches(Agent::Claude, &view, ""));
+                view.cursor_point.column.0 = 2;
+                // A real draft with a dim completion or a cursor at Home must stay intact.
+                view.cells[82].cell.flags.remove(Flags::DIM);
+                view.cells[84].cell.flags.remove(Flags::DIM);
+                assert!(!composer_matches(Agent::Claude, &view, ""));
+                for c in &mut view.cells[82..pos] {
+                    c.cell.flags.remove(Flags::DIM);
+                }
+                assert!(!composer_matches(Agent::Claude, &view, ""));
+                assert!(composer_matches(Agent::Claude, &view, hint));
+            }
+        }
+    }
+
+    #[test]
+    fn claude_compact_auto_mode_has_no_shortcut_hint() {
+        let rule = "─".repeat(80);
+        for footer in [
+            "  ⏵⏵ auto mode on · ← 1 agent",
+            "  ⏵⏵ auto\u{a0}mode\u{a0}on (shift+tab to cycle) · ← 1 agent",
+            "  ⏵⏵ auto mode on",
+            "  ⏸ plan mode on",
+        ] {
+            for hidden in [true, false] {
+                let view = |text: &str| {
+                    grid(
+                        &[
+                            "✓ Update installed · Restart to update",
+                            &rule,
+                            &format!("❯\u{a0}{text}"),
+                            &rule,
+                            footer,
+                        ],
+                        if hidden { (4, 0) } else { (2, 2) },
+                        hidden,
+                    )
+                };
+                assert!(composer_matches(Agent::Claude, &view(""), ""));
+                assert!(composer_matches(Agent::Claude, &view("好的"), "好的"));
+                for draft in ["草稿", "[Image #1]", "好的，继续", "1. Allow"] {
+                    assert!(!composer_matches(Agent::Claude, &view(draft), ""));
+                    assert!(!composer_matches(Agent::Claude, &view(draft), "好的"));
+                }
+            }
+        }
+        for footer in [
+            "← 1 agent",
+            "Do you trust this folder?",
+            "Allow this action?",
+        ] {
+            let view = grid(&[&rule, "❯\u{a0}", &rule, footer], (1, 2), true);
+            assert!(!composer_matches(Agent::Claude, &view, ""));
         }
     }
 

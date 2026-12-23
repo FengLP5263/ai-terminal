@@ -11,10 +11,14 @@ ai-terminal-cli floating set --enabled true --transparency 50 --border true
 ai-terminal-cli floating set --scale 142
 ai-terminal-cli floating center
 ai-terminal-cli sidebar hide
+ai-terminal-cli settings set --sidebar-hidden true
+ai-terminal-cli settings set --sidebar-hidden false
 ai-terminal-cli sidebar show
 ai-terminal-cli sidebar set --width 220
 ai-terminal-cli settings set --language zh_cn --font jetbrains_mono --scale 114
 ```
+
+`sidebar hide` 收起为头像栏，`sidebar show` 展开完整侧栏。仅在 `settings show` 包含 `sidebar_hidden` 时使用 `--sidebar-hidden`。设为 true 完全隐藏侧栏，设为 false 恢复隐藏前的布局。
 
 百分数均为人类百分数：透明度 50 表示背景半透明；0 完全不透明、100 背景全透明，头像仍不透明。主窗口与浮窗的缩放独立，均为 50–250%。侧栏宽度为 190–420 egui 点。`floating show/hide/status` 分别开启、关闭、查询；`floating set --x X --y Y` 用屏幕物理像素，必须成对指定，程序会约束到可用屏幕。
 
@@ -26,7 +30,7 @@ ai-terminal-cli settings set --language zh_cn --font jetbrains_mono --scale 114
 {"floating_enabled":true,"floating_transparency_percent":50,"floating_border":true,"ui_scale_percent":114,"terminal_font":"jetbrains_mono","language":"zh_cn"}
 ```
 
-其他字段为 sidebar_collapsed、sidebar_width、floating_scale_percent、floating_position_pixels（双元素数组）、floating_center；后两者互斥。整份补丁校验、保存成功后立即应用，保留会话与进程。`settings reset` 重置全部界面偏好，应只在用户要求恢复默认时使用；不会删除会话或重做桌面快捷方式。
+其他字段为 sidebar_collapsed、sidebar_hidden、sidebar_width、floating_scale_percent、floating_position_pixels（双元素数组）、floating_center；后两者互斥。整份补丁校验、保存成功后立即应用，保留会话与进程。`settings reset` 重置全部界面偏好，应只在用户要求恢复默认时使用；不会删除会话或重做桌面快捷方式。
 
 ```powershell
 ai-terminal-cli window show

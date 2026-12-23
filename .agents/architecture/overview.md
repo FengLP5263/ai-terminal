@@ -112,6 +112,6 @@ src/bin/ai-terminal-cli.rs 是独立控制台入口，不初始化 GUI／字体�
 
 0.14.0-preview.2：src/control/actions.rs 与 cli/native.rs 定义原生控制命令，src/app/control/native.rs 在 App::logic 执行设置、窗口／浮窗、面板、文件／Git 只读查看、媒体及显式终端 I/O。设置完整校验并原子保存后应用，不重启 PTY。文件／Git 复用有界后台读取，返回 loading、error 与分页；媒体复用当前文档拥有的原生引擎。终端读取仅当前 viewport；输入最多 64 KiB，只有显式请求才传递，不作为状态推断来源。回执保存 SHA-256 请求指纹与无正文确认，读取响应不缓存。截图只捕获本实例主窗口，PNG 编码在后台执行，不覆盖已有文件；输出是显式请求的制品而非自动日志。能力由 instance capabilities 发现；旧管理器通过 Info 预检明确拒绝新命令。
 
-## 可选的微信和飞书对话
+## 可选远程对话
 
-AI Terminal 使用应用级消息网关和可撤销的会话路由。src/app/wechat.rs 的 Gateway 管理两个独立的渠道工作线程。微信和飞书适配器负责配对、私聊身份、去重和媒体传输。routing.rs 为当前任务取得会话绑定并调用 Codex App Server 或经有界队列使用已有的受管终端。状态队列只传元数据。src/bridge/reply.rs 只在远程提交时登记一次性回复请求。Kimi 使用原生完成通知与有界终端文本。普通 Shell 不能作为目标。
+AI Terminal 使用应用级消息网关和可撤销的会话路由。src/app/wechat.rs 的 Gateway 按需管理四个独立渠道。同一会话可以接收多个渠道的输入，回传只走请求来源渠道。微信、飞书、钉钉和企业微信适配器负责配对、私聊身份、去重和媒体传输。routing.rs 为当前任务取得会话绑定并调用 Codex App Server 或经有界队列使用已有的受管终端。状态队列只传元数据。src/bridge/reply.rs 只在远程提交时登记一次性回复请求。Kimi 使用原生完成通知与有界终端文本。普通 Shell 不能作为目标。

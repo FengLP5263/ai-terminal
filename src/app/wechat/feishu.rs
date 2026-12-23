@@ -131,6 +131,15 @@ struct Subscription {
     events: Receiver<Value>,
 }
 
+// lark-cli event consume reports network/internal failures as 4/5.
+// Configuration, permission and login errors need user action.
+fn subscription_error(code: Option<i32>) -> Error {
+    match code {
+        Some(1..=3) => Error::Feishu,
+        _ => Error::Network,
+    }
+}
+
 impl Subscription {
     fn open(exe: &Path, dir: &Path, guard: &Guard) -> Result<Self> {
         guard.check()?;
@@ -178,9 +187,20 @@ impl Subscription {
             match rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(()) => return Ok(Self { process, events }),
                 Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
-                _ => return Err(Error::Feishu),
+                _ => return Err(Self::failure(&mut process, guard)?),
             }
         }
+    }
+    fn failure(process: &mut Process, guard: &Guard) -> Result<Error> {
+        // EOF can precede the Windows process exit by a few milliseconds.
+        for _ in 0..10 {
+            guard.check()?;
+            if let Some(exit) = process.0.try_wait().map_err(|_| Error::Feishu)? {
+                return Ok(subscription_error(exit.code()));
+            }
+            guard.sleep(Duration::from_millis(25))?;
+        }
+        Ok(Error::Network)
     }
     fn next(&mut self, guard: &Guard, until: Option<Instant>) -> Result<Value> {
         loop {
@@ -188,19 +208,13 @@ impl Subscription {
             if until.is_some_and(|deadline| Instant::now() >= deadline) {
                 return Err(Error::PairTimeout);
             }
-            if self
-                .process
-                .0
-                .try_wait()
-                .map_err(|_| Error::Feishu)?
-                .is_some()
-            {
-                return Err(Error::Feishu);
+            if let Some(exit) = self.process.0.try_wait().map_err(|_| Error::Feishu)? {
+                return Err(subscription_error(exit.code()));
             }
             match self.events.recv_timeout(Duration::from_millis(250)) {
                 Ok(v) => return Ok(v),
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => return Err(Error::Feishu),
+                Err(_) => return Err(Self::failure(&mut self.process, guard)?),
             }
         }
     }
@@ -217,20 +231,21 @@ fn id<'a>(v: &'a Value, key: &str, prefix: &str) -> Option<&'a str> {
     v[key].as_str().filter(|s| valid_id(s, prefix))
 }
 
-#[derive(PartialEq, Debug)]
+#[derive(PartialEq, Debug, Clone)]
 struct Peer {
     sender: String,
     chat: String,
 }
-struct Message<'a> {
+#[derive(Clone)]
+struct Message {
     peer: Peer,
-    id: &'a str,
+    id: String,
     created: u64,
-    text: &'a str,
+    text: String,
     kind: Option<Kind>,
 }
 
-fn parse(v: &Value, since: u64, now: u64) -> Option<Message<'_>> {
+fn parse(v: &Value, since: u64, now: u64) -> Option<Message> {
     if v["type"] != EVENT || v["chat_type"] != "p2p" {
         return None;
     }
@@ -254,9 +269,9 @@ fn parse(v: &Value, since: u64, now: u64) -> Option<Message<'_>> {
             sender: id(v, "sender_id", "ou_")?.into(),
             chat: id(v, "chat_id", "oc_")?.into(),
         },
-        id: id(v, "message_id", "om_")?,
+        id: id(v, "message_id", "om_")?.into(),
         created,
-        text,
+        text: text.into(),
         kind,
     })
 }
@@ -266,9 +281,9 @@ struct Inbox {
     seen: VecDeque<(String, u64)>,
 }
 impl Inbox {
-    fn take<'a>(&mut self, v: &'a Value, now: u64) -> Option<Message<'a>> {
+    fn take(&mut self, v: &Value, now: u64) -> Option<Message> {
         let msg = parse(v, self.since, now)?;
-        if msg.peer != self.peer || self.seen.iter().any(|(id, _)| id == msg.id) {
+        if msg.peer != self.peer || self.seen.iter().any(|(id, _)| id == &msg.id) {
             return None;
         }
         if self.seen.len() >= 256
@@ -276,7 +291,7 @@ impl Inbox {
         {
             self.since = self.since.max(time + 1)
         }
-        self.seen.push_back((msg.id.into(), msg.created));
+        self.seen.push_back((msg.id.clone(), msg.created));
         Some(msg)
     }
 }
@@ -286,7 +301,7 @@ struct Bot {
     dir: tempfile::TempDir,
 }
 impl Bot {
-    fn text(&self, msg: &Message<'_>, text: &str, guard: &Guard) -> Result<()> {
+    fn text(&self, msg: &Message, text: &str, guard: &Guard) -> Result<()> {
         let path = format!("/open-apis/im/v1/messages/{}/reply", msg.id);
         let body = json!({"msg_type":"text","content":json!({"text":text}).to_string(),"uuid":uuid::Uuid::new_v4().to_string()});
         // Send message content through stdin, never in the process command line.
@@ -303,12 +318,7 @@ impl Bot {
         Ok(())
     }
 
-    fn send_attachment(
-        &self,
-        msg: &Message<'_>,
-        a: &media::Attachment,
-        guard: &Guard,
-    ) -> Result<()> {
+    fn send_attachment(&self, msg: &Message, a: &media::Attachment, guard: &Guard) -> Result<()> {
         let dir = tempfile::tempdir().map_err(|_| Error::Media)?;
         fs::write(dir.path().join(&a.name), &a.data).map_err(|_| Error::Media)?;
         let path = format!("./{}", a.name);
@@ -317,7 +327,7 @@ impl Bot {
             "im",
             "+messages-reply",
             "--message-id",
-            msg.id,
+            &msg.id,
             "--idempotency-key",
             &key,
         ];
@@ -335,7 +345,7 @@ impl Bot {
         Ok(())
     }
 
-    fn download(&self, msg: &Message<'_>, guard: &Guard) -> Result<media::Attachment> {
+    fn download(&self, msg: &Message, guard: &Guard) -> Result<media::Attachment> {
         let kind = msg.kind.ok_or(Error::Attachment)?;
         let path = format!("/open-apis/im/v1/messages/{}", msg.id);
         let v = call(
@@ -355,7 +365,7 @@ impl Bot {
                 "im",
                 "+messages-resources-download",
                 "--message-id",
-                msg.id,
+                &msg.id,
                 "--file-key",
                 &key,
                 "--type",
@@ -391,7 +401,7 @@ fn upload_flag(a: &media::Attachment) -> &'static str {
     }
 }
 
-fn resource(v: &Value, msg: &Message<'_>) -> Result<(String, String)> {
+fn resource(v: &Value, msg: &Message) -> Result<(String, String)> {
     let item = &v["data"]["items"][0];
     let kind = msg.kind.ok_or(Error::Media)?;
     let (typ, key, prefix, name) = match kind {
@@ -430,7 +440,7 @@ fn resource(v: &Value, msg: &Message<'_>) -> Result<(String, String)> {
 }
 pub(super) fn run(worker: &Worker) -> Result<()> {
     let guard = &worker.guard;
-    let bot = Bot {
+    let bot = &Bot {
         exe: cli().map_err(|_| Error::FeishuCli)?,
         dir: tempfile::tempdir().map_err(|_| Error::Feishu)?,
     };
@@ -445,61 +455,75 @@ pub(super) fn run(worker: &Worker) -> Result<()> {
             && message.kind.is_none()
             && message.text == code
         {
-            break (message.peer, message.id.to_owned());
+            break (message.peer, message.id);
         }
     };
-    worker.update(Stage::Confirm(
-        peer.sender[peer.sender.len().saturating_sub(6)..].to_owned(),
-    ))?;
-    if worker.input(Instant::now() + Duration::from_secs(120))? != "connect" {
-        return Err(Error::Stopped);
-    }
+    worker.confirm(peer.sender[peer.sender.len().saturating_sub(6)..].to_owned())?;
     let mut inbox = Inbox {
         peer,
         since: routing::now_ms(),
         seen: VecDeque::new(),
     };
     worker.update(Stage::Online)?;
-    loop {
-        let v = sub.next(guard, None)?;
-        let Some(msg) = inbox.take(&v, routing::now_ms()) else {
-            continue;
-        };
-        if msg.id == pair_id || msg.text == code {
-            continue;
-        }
-        worker.exchange(
-            msg.created,
-            msg.text,
-            |guard| {
-                msg.kind
-                    .map(|kind| {
-                        bot.download(&msg, guard).map_err(|_| {
-                            if kind == Kind::Image {
-                                Error::Media
-                            } else {
-                                Error::Attachment
-                            }
+    let notify = worker.notifier();
+    worker.listen(move |dispatch| {
+        loop {
+            let v = match sub.next(guard, None) {
+                Err(Error::Network) => {
+                    // Retire the old consumer before opening another subscription.
+                    drop(sub);
+                    sub = super::reconnect(
+                        guard,
+                        &notify,
+                        || Subscription::open(&bot.exe, bot.dir.path(), guard),
+                        |delay| guard.sleep(delay),
+                    )?;
+                    continue;
+                }
+                result => result?,
+            };
+            let Some(mut msg) = inbox.take(&v, routing::now_ms()) else {
+                continue;
+            };
+            if msg.id == pair_id || msg.text == code {
+                continue;
+            }
+            let text = std::mem::take(&mut msg.text);
+            let download = msg.clone();
+            dispatch.push(
+                msg.created,
+                &text,
+                move |guard| {
+                    download
+                        .kind
+                        .map(|kind| {
+                            bot.download(&download, guard).map_err(|_| {
+                                if kind == Kind::Image {
+                                    Error::Media
+                                } else {
+                                    Error::Attachment
+                                }
+                            })
                         })
-                    })
-                    .transpose()
-            },
-            |reply, guard| {
-                for chunk in routing::chunks(&reply.text) {
-                    guard.check()?;
-                    bot.text(&msg, &chunk, guard)?;
-                }
-                for a in reply.attachments {
-                    guard.check()?;
-                    if bot.send_attachment(&msg, &a, guard).is_err() {
+                        .transpose()
+                },
+                move |reply, guard| {
+                    for chunk in routing::chunks(&reply.text) {
                         guard.check()?;
-                        bot.text(&msg, "附件发送失败，请在电脑上查看。", guard)?;
+                        bot.text(&msg, &chunk, guard)?;
                     }
-                }
-                Ok(())
-            },
-        )?;
-    }
+                    for a in reply.attachments {
+                        guard.check()?;
+                        if bot.send_attachment(&msg, &a, guard).is_err() {
+                            guard.check()?;
+                            bot.text(&msg, "附件发送失败，请在电脑上查看。", guard)?;
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+    })
 }
 
 #[cfg(test)]
@@ -509,6 +533,27 @@ mod tests {
         json!({"type":EVENT,"chat_type":"p2p","sender_id":"ou_a","chat_id":"oc_b","message_id":"om_c",
             "create_time":"100","message_type":"text","content":"你好"})
     }
+    #[test]
+    fn subscription_exit_retries_network_failures_but_not_auth_or_setup_errors() {
+        for code in [1, 2, 3, 4, 5] {
+            let child = Command::new("cmd.exe")
+                .creation_flags(0x08000000)
+                .args(["/d", "/c", "exit", &code.to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let (_, events) = mpsc::sync_channel(1);
+            let mut sub = Subscription {
+                process: Process(child),
+                events,
+            };
+            let error = sub.next(&Guard::default(), None).unwrap_err();
+            assert_eq!(matches!(error, Error::Network), code >= 4);
+        }
+    }
+
     #[test]
     fn only_paired_direct_messages_after_confirmation_once() {
         let v = sample();

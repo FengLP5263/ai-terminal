@@ -10,21 +10,50 @@ impl Gateway {
         ctx: &egui::Context,
     ) -> ApiResult<Value> {
         let channel = match cmd {
+            ImCommand::Session { .. } => {
+                let s =
+                    session.ok_or_else(|| ApiError::new("not_found", "Missing caller session"))?;
+                // Use the same live lease checks as the sidebar. A paired or
+                // paused channel is not a destination for this session.
+                let channels = self.channels_for(s);
+                let working = channels.iter().find(|&&channel| {
+                    matches!(self.channels[Self::index(channel)].stage, Stage::Working)
+                });
+                return Ok(json!({
+                    "session_id": s.spec.id,
+                    "bound": !channels.is_empty(),
+                    "channels":channels,
+                    "working_channel":working,
+                    "attachments":{
+                        "command":"ai-terminal-cli im attachment RELATIVE_PATH",
+                        "instructions":"For requested project files or images, paste reply_markdown verbatim in the final answer outside code. Only replies to incoming IM tasks go to the originating chat. Binding alone does not send a desktop reply.",
+                        "max_items":media::MAX_FILES,"max_total_bytes":media::MAX_TOTAL,
+                        "max_attachment_bytes":media::MAX_ATTACHMENT,"max_image_bytes":media::MAX_IMAGE
+                    }
+                }));
+            }
             ImCommand::Status => {
                 let channels = Channel::ALL.map(|channel| {
                     let chat = &self.channels[Self::index(channel)];
                     let route = chat.routing.current();
                     let state = match chat.stage {
-                        Stage::Setup => "disconnected",
+                        Stage::Setup if chat.waiting_since.is_none() => "disconnected",
                         Stage::Failed(_) => "failed",
                         _ if !chat.online() => "pairing",
-                        _ if chat.pending.is_some() => "validating",
-                        _ if route.is_none() => "paused",
+                        _ if chat.reconnecting => "reconnecting",
+                        _ if chat.pending.is_some()
+                            || route
+                                .as_ref()
+                                .is_some_and(|r| r.checking_title.load(Ordering::Acquire)) =>
+                        {
+                            "validating"
+                        }
+                        _ if route.as_ref().is_none_or(|r| !r.active()) => "paused",
                         Stage::Working => "working",
                         _ => "forwarding",
                     };
-                    json!({"channel":channel,"state":state,"connected":chat.online(),
-                        "session_id":route.map(|r|r.binding.id.clone())})
+                    json!({"channel":channel,"state":state,"connected":chat.online() && !chat.reconnecting,
+                        "session_id":route.filter(|r|r.active()).map(|r|r.binding.id.clone())})
                 });
                 return Ok(
                     json!({"channels":channels,"media":["image","file","voice","video"],"max_attachment_bytes":media::MAX_ATTACHMENT,"max_image_bytes":media::MAX_IMAGE}),
@@ -37,7 +66,16 @@ impl Gateway {
                         "Use a supported project-relative attachment path",
                     )
                 })?;
-                return Ok(json!({"markdown":marker,"sent":false}));
+                // Preserve the original file marker for existing CLI callers.
+                let reply_markdown = if media::image_name(path) {
+                    format!("!{marker}")
+                } else {
+                    marker.clone()
+                };
+                return Ok(
+                    json!({"markdown":marker,"reply_markdown":reply_markdown,"sent":false,
+                    "instructions":"Paste reply_markdown verbatim in the final answer outside code. The gateway validates the file and sends it only for the originating IM task. Check bindings with ai-terminal-cli im current."}),
+                );
             }
             ImCommand::Connect { channel }
             | ImCommand::Route { channel, .. }
@@ -63,32 +101,32 @@ impl Gateway {
                         "Agent is not running or not connected",
                     ));
                 }
-                let other = &self.channels[1 - i];
-                if other
-                    .routing
-                    .current()
-                    .is_some_and(|r| r.binding.id == binding.id)
-                    || other
-                        .pending
-                        .as_ref()
-                        .is_some_and(|p| p.binding.id == binding.id)
-                {
+                if self.occupied(i, &binding) {
                     return Err(ApiError::new(
                         "busy",
-                        "Session is routed to another channel",
+                        "Conversation belongs to a different terminal",
                     ));
                 }
-                if let Some(id) = thread
-                    && (binding.agent != Agent::Codex || binding.target(id).is_none())
-                {
-                    return Err(ApiError::new(
-                        "invalid_argument",
-                        "Expected a matching Codex thread UUID",
-                    ));
-                }
+                let pinned = if let Some(id) = thread {
+                    let Some(Target::Codex(target)) = binding.target(id) else {
+                        return Err(ApiError::new(
+                            "invalid_argument",
+                            "Expected a matching Codex thread UUID",
+                        ));
+                    };
+                    if self.thread_conflict(i, &binding.id, &target.thread) {
+                        return Err(ApiError::new(
+                            "busy",
+                            "Codex thread does not match the linked terminal",
+                        ));
+                    }
+                    Some(target.thread)
+                } else {
+                    None
+                };
                 self.select(s, channel);
-                if let Some(id) = thread {
-                    self.thread = id.clone()
+                if let Some(id) = pinned {
+                    self.threads = threads::Picker::pinned(id);
                 }
                 "confirmation_required"
             }

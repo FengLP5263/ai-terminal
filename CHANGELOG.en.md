@@ -4,6 +4,26 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.36.0] - 2026-12-23
+
+### Added
+
+- Remote chat now supports DingTalk Stream and WeCom AI bots. WeChat, Feishu, DingTalk and WeCom can use separate sessions or share one. Channel icons appear beside the group badge in the sidebar.
+- Send follow-up text, images or files from the same private chat while a task runs. Codex steers the active turn. Other agents handle follow-ups according to their CLI. You can take over at the desktop.
+- Agents can use `ai-terminal-cli im current` to check session bindings and attachment delivery instructions. The bundled Skill is now 0.18.0.
+
+### Improvements and fixes
+
+- Close the dialog after approving WeChat on your phone. Channels stay paired without a running session and retry after temporary network interruptions. Forwarding still requires desktop approval.
+- Select a running conversation without typing an ID. Codex matching now handles cross-folder `/resume` more reliably. Claude Code accepts messages over dim suggestions while preserving local drafts.
+- Forwarded prompts keep the original wording. The gateway can deliver eligible project image and file download links from the final answer as attachments to the originating chat. Ordinary source references and bare paths stay local.
+- Hide the sidebar fully and restore it beside the session title. Click a floating avatar to return to the main agent tab. Open project-relative image paths from the terminal in a session tab.
+
+### Usage notes
+
+- Channels sharing a session share agent context. Connect only trusted accounts. Replies go to the originating chat. Retry requests from other channels when idle. Pair again after restarting the app.
+- Live bot delivery on DingTalk, WeCom and Feishu and platform-specific media limits still need verification with real accounts.
+
 ## [0.35.0] - 2026-12-22
 
 ### Added

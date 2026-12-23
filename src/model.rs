@@ -120,6 +120,7 @@ pub struct SessionSpec {
 #[serde(default)]
 pub struct UiSettings {
     pub sidebar_collapsed: bool,
+    pub sidebar_hidden: bool,
     pub sidebar_width: f32,
     pub terminal_font_size: f32,
     pub terminal_font: crate::font_choice::FontChoice,
@@ -142,6 +143,7 @@ impl Default for UiSettings {
     fn default() -> Self {
         Self {
             sidebar_collapsed: false,
+            sidebar_hidden: false,
             sidebar_width: 238.0,
             terminal_font_size: 14.0,
             terminal_font: crate::font_choice::FontChoice::default(),

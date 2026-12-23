@@ -1,4 +1,4 @@
-//! Small, synchronous WinHTTP client used only on the WeChat worker.
+//! Small, synchronous WinHTTP client used only on remote chat workers.
 //! No cookies, automatic redirects, credentials in diagnostic strings or logs.
 use super::{Error, Guard, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -92,7 +92,7 @@ pub(super) fn upload(guard: &Guard, host: &str, path: &str, body: &[u8]) -> Resu
     .ok_or(Error::Media)
 }
 
-fn exchange(
+pub(super) fn exchange(
     guard: &Guard,
     host: &str,
     path: &str,
@@ -167,7 +167,11 @@ fn exchange(
             ptr::null_mut(),
         ))?;
         if status != 200 {
-            return Err(Error::Network);
+            // Retrying a receive must not mask a rejected login or a bad request.
+            return Err(match status {
+                408 | 429 | 500..=599 => Error::Network,
+                _ => Error::Rejected,
+            });
         }
         let param = if upload {
             let name = wide("x-encrypted-param");

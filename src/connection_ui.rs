@@ -31,7 +31,6 @@ pub fn show(ui: &mut egui::Ui, agent: Agent, status: &Status) -> egui::Response 
                 } else {
                     crate::i18n::tr(ui.ctx(),"已连接 Agent 的任务通知","Connected to agent task events")
                 });
-                ui.label(crate::i18n::tr(ui.ctx(),"进行中、需要处理、失败与完成随任务通知更新。","Working, attention, failure and completion follow task events."));
             } else {
                 ui.label(match locale {crate::i18n::Locale::ZhCn=>format!("已识别 {}，尚未收到任务通知。",agent.label()),crate::i18n::Locale::En=>format!("Recognized {}. No task event received yet.",agent.label())});
                 if agent==Agent::Codex {
@@ -50,12 +49,10 @@ pub fn show(ui: &mut egui::Ui, agent: Agent, status: &Status) -> egui::Response 
                     ui.label(crate::i18n::tr(ui.ctx(),"在当前 Claude 输入 /hooks，检查状态钩子是否加载。手动指定配置文件时，请确认其中包含状态钩子。","Use /hooks in Claude to check the status hooks. Custom settings files must include them."));
                 }
             }
-            if matches!(agent, Agent::Codex | Agent::Claude | Agent::QoderCn | Agent::Qoder | Agent::Trae) {
-                if ui.button(crate::i18n::tr(ui.ctx(),"复制 /hooks","Copy /hooks")).clicked() {
-                    ui.ctx().copy_text("/hooks".into());
-                    ui.close();
-                }
-                ui.small(crate::i18n::tr(ui.ctx(),"仅复制查看命令；信任操作由你在 Agent 内确认。","Copies the view command only. You review trust within the agent."));
+            if matches!(agent, Agent::Codex | Agent::Claude | Agent::QoderCn | Agent::Qoder | Agent::Trae)
+                && ui.button(crate::i18n::tr(ui.ctx(),"复制 /hooks","Copy /hooks")).clicked() {
+                ui.ctx().copy_text("/hooks".into());
+                ui.close();
             }
         });
     });

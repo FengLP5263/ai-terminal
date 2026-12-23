@@ -191,6 +191,7 @@ impl eframe::App for Probe {
             activity: Activity::Idle,
             unread: false,
             question_unread: false,
+            remote: Vec::new(),
             hint: String::new(),
         }];
         if self.avatars {
@@ -224,6 +225,7 @@ impl eframe::App for Probe {
                     activity: Activity::Idle,
                     unread: false,
                     question_unread: false,
+                    remote: Vec::new(),
                     hint: String::new(),
                 },
             ));

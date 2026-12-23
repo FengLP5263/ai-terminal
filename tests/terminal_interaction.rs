@@ -915,6 +915,7 @@ fn terminal_links_open_only_on_click_and_keep_tui_drag_selection_local() {
     for (row, expected) in [
         (1.5, "output/im-menu/preview/Start-Preview.cmd"),
         (2.5, "docs/中文 指南.md"),
+        (3.5, "output/im-brand/narrow-wecom.png"),
     ] {
         let ctx = egui::Context::default();
         let mut backend = mouse_terminal(&ctx, "links");

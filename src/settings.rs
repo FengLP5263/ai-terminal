@@ -5,7 +5,7 @@ use crate::{
     i18n::{self, Language},
     model::UiSettings,
 };
-use egui::{Align, Color32, Layout, Response, RichText};
+use egui::{Align, Layout, Response, RichText};
 
 fn section(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
     ui.label(RichText::new(title).strong());
@@ -146,11 +146,11 @@ pub fn show_with_diagnostics(
         section(ui, locale.text("HTML 交互预览", "Interactive HTML preview"), |ui| {
             row(ui, locale.text("网络访问", "Network access"), |ui, _| {
                 ui.checkbox(&mut preferences.html_network_access, locale.text("允许联网", "Allow network access"))
+                    .on_hover_text(locale.text(
+                        "网页可加载外部资源并发送数据。更改后将结束当前交互预览。",
+                        "Pages can load remote resources and send data. Changing this ends the current preview.",
+                    ))
             });
-            ui.label(RichText::new(locale.text(
-                "开启后，网页可加载外部资源、向服务器发送数据。更改此项会结束当前交互预览。",
-                "Pages can load external resources and send data to servers. Changing this setting ends the current interactive preview.",
-            )).size(dialogs::SMALL_SIZE).color(Color32::from_gray(178)));
         });
         ui.add(egui::Separator::default().spacing(12.0));
         section(ui, locale.text("浮窗", "Floating bar"), |ui| {
@@ -204,14 +204,7 @@ pub fn show_with_diagnostics(
                 if response.changed() { preferences.floating_opacity = UiSettings::normalize_floating_opacity(1.0 - transparency / 100.0); }
                 response
             });
-            ui.label(
-                RichText::new(locale.text(
-                    "与主窗口独立 · Ctrl + 滚轮调整",
-                    "Independent of the main window · Ctrl+wheel",
-                ))
-                .size(dialogs::SMALL_SIZE)
-                .color(Color32::from_gray(178)),
-            );
+
         });
         if let Some(diagnostics) = diagnostics {
             ui.add(egui::Separator::default().spacing(12.0));

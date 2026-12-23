@@ -18,12 +18,14 @@ Usage: ai-terminal-cli [--data-dir PATH] [--json] COMMAND
 
   instance info                           Manager identity and caller session
   im status                               Paired channels and active session IDs
-  im connect --channel wechat|feishu       Open desktop pairing
-  im route ID|current --channel wechat|feishu [--thread CODEX_UUID]
+  im current                              My active IM bindings and reply instructions
+  im status ID|current                    Check bindings for a specific session
+  im connect --channel wechat|feishu|dingtalk|wecom       Open desktop pairing
+  im route ID|current --channel wechat|feishu|dingtalk|wecom [--thread CODEX_UUID]
                                           Propose a target for desktop confirmation
-  im pause --channel wechat|feishu         Revoke the route, keep pairing
-  im disconnect --channel wechat|feishu    End this channel
-  im attachment RELATIVE_PATH              Format a reply marker, never send directly
+  im pause --channel wechat|feishu|dingtalk|wecom         Revoke the route, keep pairing
+  im disconnect --channel wechat|feishu|dingtalk|wecom    End this channel
+  im attachment RELATIVE_PATH              Put reply_markdown in the final answer for the requesting chat
   workspace show                          Navigation metadata and live status
   workspace apply --file PATH|-            Validate and apply a team plan
       [--dry-run] [--if-revision STAMP]
@@ -229,6 +231,13 @@ pub fn parse(arguments: Vec<OsString>) -> ApiResult<Parsed> {
             use super::ImCommand;
             use crate::sidebar::RemoteChannel;
             let action = match op {
+                "current" => ImCommand::Session {
+                    id: "current".into(),
+                },
+                "status" if args.words.len() == 3 => {
+                    count = 3;
+                    ImCommand::Session { id: args.id()? }
+                }
                 "status" => ImCommand::Status,
                 "attachment" => {
                     count = 3;
@@ -238,7 +247,11 @@ pub fn parse(arguments: Vec<OsString>) -> ApiResult<Parsed> {
                     let channel = match args.required("channel")?.as_str() {
                         "wechat" => RemoteChannel::Wechat,
                         "feishu" => RemoteChannel::Feishu,
-                        _ => return Err(invalid("Use --channel wechat or feishu")),
+                        "dingtalk" => RemoteChannel::DingTalk,
+                        "wecom" => RemoteChannel::WeCom,
+                        _ => {
+                            return Err(invalid("Use --channel wechat, feishu, dingtalk or wecom"));
+                        }
                     };
                     match op {
                         "connect" => ImCommand::Connect { channel },
@@ -481,6 +494,27 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                     action: Command::Info,
                 },
             )?;
+            use super::ImCommand;
+            use crate::sidebar::RemoteChannel;
+            if let Command::Im {
+                action:
+                    ImCommand::Connect { channel }
+                    | ImCommand::Route { channel, .. }
+                    | ImCommand::Disconnect { channel }
+                    | ImCommand::Pause { channel },
+            } = &parsed.command
+                && matches!(channel, RemoteChannel::DingTalk | RemoteChannel::WeCom)
+                && !check
+                    .result
+                    .as_ref()
+                    .and_then(|v| v["capabilities"]["im_channels"].as_array())
+                    .is_some_and(|channels| channels.contains(&serde_json::json!(channel)))
+            {
+                return Err(ApiError::new(
+                    "unsupported_command",
+                    "This manager does not support the selected remote chat channel. Check im status and select a compatible instance.",
+                ));
+            }
             let capability = if matches!(parsed.command, Command::Im { .. }) {
                 "im_gateway"
             } else if matches!(parsed.command, Command::Resume { .. }) {

@@ -11,10 +11,14 @@ ai-terminal-cli floating set --enabled true --transparency 50 --border true
 ai-terminal-cli floating set --scale 142
 ai-terminal-cli floating center
 ai-terminal-cli sidebar hide
+ai-terminal-cli settings set --sidebar-hidden true
+ai-terminal-cli settings set --sidebar-hidden false
 ai-terminal-cli sidebar show
 ai-terminal-cli sidebar set --width 220
 ai-terminal-cli settings set --language en --font jetbrains_mono --scale 114
 ```
+
+`sidebar hide` collapses to the avatar rail. `sidebar show` expands the sidebar. Use `--sidebar-hidden` only if `settings show` includes `sidebar_hidden`. Set it to true to hide the entire sidebar or false to restore its previous layout.
 
 Percentages are human percentages: transparency 50 is half-transparent; 0 is opaque, 100 makes only the background fully transparent. Avatars remain opaque. Main and floating zoom are independent, each 50–250%. Sidebar width is 190–420 egui points. `floating show/hide/status` enables, disables or queries the bar. `floating set --x X --y Y` uses physical screen pixels; supply both coordinates, which are constrained to available screens.
 
@@ -26,7 +30,7 @@ Use `settings set --file patch.json` for a UTF-8/UTF-8 BOM patch up to 16 KiB. C
 {"floating_enabled":true,"floating_transparency_percent":50,"floating_border":true,"ui_scale_percent":114,"terminal_font":"jetbrains_mono","language":"en"}
 ```
 
-Other fields: sidebar_collapsed, sidebar_width, floating_scale_percent, floating_position_pixels (two-element array), floating_center. The last two are mutually exclusive. The complete patch validates and saves before immediate application, preserving sessions/processes. `settings reset` restores all UI defaults, only when requested; it neither deletes sessions nor recreates desktop shortcuts.
+Other fields: sidebar_collapsed, sidebar_hidden, sidebar_width, floating_scale_percent, floating_position_pixels (two-element array), floating_center. The last two are mutually exclusive. The complete patch validates and saves before immediate application, preserving sessions/processes. `settings reset` restores all UI defaults, only when requested; it neither deletes sessions nor recreates desktop shortcuts.
 
 ```powershell
 ai-terminal-cli window show

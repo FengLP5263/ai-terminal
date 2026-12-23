@@ -11,6 +11,8 @@ pub struct SettingsPatch {
     pub terminal_font: Option<String>,
     pub ui_scale_percent: Option<f32>,
     pub sidebar_collapsed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_hidden: Option<bool>,
     pub sidebar_width: Option<f32>,
     pub floating_enabled: Option<bool>,
     pub floating_border: Option<bool>,
@@ -54,6 +56,10 @@ impl SettingsPatch {
         }
         if let Some(v) = self.sidebar_collapsed {
             p.sidebar_collapsed = v;
+            p.sidebar_hidden = false;
+        }
+        if let Some(v) = self.sidebar_hidden {
+            p.sidebar_hidden = v;
         }
         if let Some(v) = self.sidebar_width {
             p.sidebar_width = range(

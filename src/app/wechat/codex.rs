@@ -1,15 +1,16 @@
 //! Talk only to the existing, local Codex app-server. Never start/resume a
 //! thread or write into the PTY (which might already be back in a shell).
-use super::{Error, Guard, Result, media::Reply};
+use super::{Error, Guard, Result, media::Reply, routing::Inbox};
 use serde_json::{Value, json};
 use std::{
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     time::{Duration, Instant},
 };
 use tungstenite::{Message, WebSocket, client::client_with_config, protocol::WebSocketConfig};
 use uds_windows::UnixStream;
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub(super) struct Target {
     pub directory: PathBuf,
     pub thread: String,
@@ -28,6 +29,7 @@ fn socket() -> Result<PathBuf> {
 struct Client {
     ws: WebSocket<UnixStream>,
     seq: u64,
+    blocked: bool,
 }
 
 impl Client {
@@ -43,7 +45,11 @@ impl Client {
         // The handshake uses the already connected local socket, never TCP.
         let (ws, _) =
             client_with_config("ws://localhost/", pipe, Some(config)).map_err(|_| Error::Codex)?;
-        let mut client = Self { ws, seq: 0 };
+        let mut client = Self {
+            ws,
+            seq: 0,
+            blocked: false,
+        };
         client.rpc(
             "initialize",
             json!({"clientInfo":{"name":"ai_terminal","version":env!("CARGO_PKG_VERSION")}}),
@@ -83,7 +89,7 @@ impl Client {
         Err(Error::Codex)
     }
 
-    fn state(&mut self, target: &Target, guard: &Guard) -> Result<bool> {
+    fn state(&mut self, target: &Target, guard: &Guard, name: Option<&str>) -> Result<bool> {
         let result = self.rpc(
             "thread/read",
             json!({"threadId":target.thread,"includeTurns":false}),
@@ -91,9 +97,18 @@ impl Client {
         )?;
         let thread = &result["thread"];
         let cwd = thread["cwd"].as_str().ok_or(Error::Target)?;
-        if thread["id"] != target.thread || !same_directory(&target.directory, Path::new(cwd)) {
+        if thread["id"] != target.thread
+            || !title_matches(name, thread["name"].as_str())
+            || !same_directory(&target.directory, Path::new(cwd))
+            || thread["canAcceptDirectInput"] == false
+            || !thread["parentThreadId"].is_null()
+            || !thread["attachedToThreadId"].is_null()
+        {
             return Err(Error::Target);
         }
+        self.blocked = thread["status"]["activeFlags"]
+            .as_array()
+            .is_some_and(|flags| !flags.is_empty());
         match thread["status"]["type"].as_str() {
             Some("idle") => Ok(true),
             Some("active") => Ok(false),
@@ -102,14 +117,152 @@ impl Client {
     }
 }
 
+// The native title is only negative evidence. It cannot authorize a thread,
+// replace the ID/folder checks or trigger a resume.
+pub(super) fn title_matches(expected: Option<&str>, actual: Option<&str>) -> bool {
+    expected.is_none_or(|name| {
+        actual.is_some_and(|title| name.split_whitespace().eq(title.split_whitespace()))
+    })
+}
+
 fn same_directory(a: &Path, b: &Path) -> bool {
     a.is_absolute()
         && b.is_absolute()
         && (a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x),Ok(y)) if x==y))
 }
 
-pub(super) fn validate(target: &Target, guard: &Guard) -> Result<()> {
-    Client::connect(&socket()?, guard)?.state(target, guard)?;
+pub(super) struct Candidate {
+    pub id: String,
+    pub name: Option<String>,
+    // A TUI /resume may keep the loaded thread's original project. Keep it
+    // separate from the terminal launch directory used to identify the PTY.
+    pub resumed_in: Option<PathBuf>,
+}
+
+// A fresh TUI thread can be loaded before it has any indexed history.
+// Never use the latest historical thread, the preview text, or the session tree ID.
+fn candidate(directory: &Path, id: &str, thread: &Value, title: Option<&str>) -> Option<Candidate> {
+    let cwd = Path::new(thread["cwd"].as_str()?);
+    if thread["id"] != id
+        || !matches!(thread["status"]["type"].as_str(), Some("active" | "idle"))
+        || thread["canAcceptDirectInput"] == false
+        || !thread["parentThreadId"].is_null()
+        || !thread["attachedToThreadId"].is_null()
+        || !(thread["source"] == "cli" || thread["originator"] == "codex-tui")
+        || !cwd.is_absolute()
+    {
+        return None;
+    }
+    let name: Option<String> = thread["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .map(|s| s.chars().take(512).collect());
+    // Only a matching native title can expose an alternate project for
+    // manual selection. Do not offer network or device paths as new roots.
+    let local = |p: &Path| {
+        matches!(p.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+    };
+    if cwd != directory && !local(cwd) {
+        return None;
+    }
+    let resumed_in = if same_directory(directory, cwd) {
+        None
+    } else {
+        if title.is_none()
+            || !title_matches(title, name.as_deref())
+            || !cwd.is_dir()
+            || !local(&cwd.canonicalize().ok()?)
+        {
+            return None;
+        }
+        Some(cwd.to_owned())
+    };
+    Some(Candidate {
+        id: id.to_owned(),
+        name,
+        resumed_in,
+    })
+}
+
+fn loaded_ids(client: &mut Client, guard: &Guard, deadline: Instant) -> Result<Vec<Uuid>> {
+    const MAX_LOADED: usize = 64;
+    let mut ids = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = client.rpc(
+            "thread/loaded/list",
+            json!({"limit":MAX_LOADED, "cursor":cursor}),
+            guard,
+        )?;
+        let data = page["data"].as_array().ok_or(Error::Codex)?;
+        if ids.len() + data.len() > MAX_LOADED || Instant::now() >= deadline {
+            return Err(Error::Codex);
+        }
+        for id in data {
+            let id = Uuid::parse_str(id.as_str().ok_or(Error::Codex)?).map_err(|_| Error::Codex)?;
+            if ids.contains(&id) {
+                return Err(Error::Codex);
+            }
+            ids.push(id);
+        }
+        if page["nextCursor"].is_null() {
+            break;
+        }
+        // A truncated result must never turn an ambiguous choice into an automatic match.
+        if data.is_empty() || ids.len() == MAX_LOADED {
+            return Err(Error::Codex);
+        }
+        cursor = Some(page["nextCursor"].as_str().ok_or(Error::Codex)?.to_owned());
+    }
+    Ok(ids)
+}
+
+pub(super) fn discover(
+    directory: &Path,
+    pin: Option<&str>,
+    title: Option<&str>,
+    guard: &Guard,
+) -> Result<Vec<Candidate>> {
+    discover_at(&socket()?, directory, pin, title, guard)
+}
+
+fn discover_at(
+    path: &Path,
+    directory: &Path,
+    pin: Option<&str>,
+    title: Option<&str>,
+    guard: &Guard,
+) -> Result<Vec<Candidate>> {
+    let mut client = Client::connect(path, guard)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let ids = if let Some(id) = pin {
+        // Reuse an exact hook/CLI/channel ID without enumerating other threads.
+        vec![Uuid::parse_str(id).map_err(|_| Error::Target)?]
+    } else {
+        loaded_ids(&mut client, guard, deadline)?
+    };
+    let mut options = Vec::new();
+    for id in ids {
+        if Instant::now() >= deadline {
+            return Err(Error::Codex);
+        }
+        let id = id.to_string();
+        let result = client.rpc(
+            "thread/read",
+            json!({"threadId":id,"includeTurns":false}),
+            guard,
+        )?;
+        if let Some(item) = candidate(directory, &id, &result["thread"], title) {
+            options.push(item);
+        }
+    }
+    Ok(options)
+}
+
+pub(super) fn validate(target: &Target, guard: &Guard, name: Option<&str>) -> Result<()> {
+    Client::connect(&socket()?, guard)?.state(target, guard, name)?;
     Ok(())
 }
 
@@ -118,8 +271,9 @@ pub(super) fn ask(
     text: &str,
     image: Option<&Path>,
     guard: &Guard,
+    inbox: &mut Inbox<'_>,
 ) -> Result<Reply> {
-    ask_at(&socket()?, target, text, image, guard)
+    run_turn(&socket()?, target, text, image, guard, inbox)
 }
 
 fn inputs(text: &str, image: Option<&Path>) -> Result<Vec<Value>> {
@@ -136,6 +290,7 @@ fn inputs(text: &str, image: Option<&Path>) -> Result<Vec<Value>> {
     Ok(items)
 }
 
+#[cfg(test)]
 fn ask_at(
     path: &Path,
     target: &Target,
@@ -143,8 +298,19 @@ fn ask_at(
     image: Option<&Path>,
     guard: &Guard,
 ) -> Result<Reply> {
+    run_turn(path, target, text, image, guard, &mut Inbox::default())
+}
+
+fn run_turn(
+    path: &Path,
+    target: &Target,
+    text: &str,
+    image: Option<&Path>,
+    guard: &Guard,
+    inbox: &mut Inbox<'_>,
+) -> Result<Reply> {
     let mut c = Client::connect(path, guard)?;
-    if !c.state(target, guard)? {
+    if !c.state(target, guard, None)? {
         return Err(Error::Busy);
     }
     let request = Uuid::new_v4().to_string();
@@ -161,52 +327,79 @@ fn ask_at(
         .filter(|s| !s.is_empty())
         .ok_or(Error::Codex)?;
     let deadline = Instant::now() + Duration::from_secs(1800);
-    // A second client does not own the TUI's subscription. Read only the
-    // latest summary when idle, never subscribe to unrelated conversations.
+    // The desktop owns the subscription and can start its next turn before
+    // we collect ours. Only a completed turn with both IDs can be returned.
+    let mut requests = vec![request];
+    // turn/start can acknowledge before thread/read and the turn index
+    // agree. Keep a burst in the inbox during this transition.
+    let starting = Instant::now() + Duration::from_secs(2);
+    let mut active = false;
     let mut wait = Duration::from_millis(600);
     while Instant::now() < deadline {
-        guard.sleep(wait)?;
+        let follow = inbox.wait(guard, wait)?;
+        let idle = c.state(target, guard, None)?;
+        active |= !idle;
+        if follow && idle && !active && Instant::now() < starting {
+            guard.sleep(Duration::from_millis(50))?;
+            continue;
+        }
+        if follow && !idle {
+            inbox.steer(guard, |text, image| {
+                if c.blocked {
+                    return Err(Error::Busy);
+                }
+                let id = Uuid::new_v4().to_string();
+                // expectedTurnId is the atomic precondition. Never retry a failed steer
+                // as a new turn or unconditionally inject it into the next task.
+                let accepted = c
+                    .rpc(
+                        "turn/steer",
+                        json!({
+                            "threadId":target.thread,"expectedTurnId":turn,
+                            "clientUserMessageId":id,"input":inputs(text,image)?
+                        }),
+                        guard,
+                    )
+                    .map_err(|_| Error::Unconfirmed)?;
+                if accepted["turnId"] != turn {
+                    return Err(Error::Unconfirmed);
+                }
+                requests.push(id);
+                Ok(())
+            })?;
+            wait = Duration::from_millis(600);
+            continue;
+        }
         wait = (wait * 2).min(Duration::from_secs(3));
-        if !c.state(target, guard)? {
-            continue;
-        }
-        let summary = c.rpc(
-            "thread/turns/list",
-            json!({
-                "threadId":target.thread, "limit":1,"sortDirection":"desc","itemsView":"summary"
-            }),
-            guard,
-        )?;
-        let item = &summary["data"][0];
-        if item["id"] == turn && item["status"] == "inProgress" {
-            continue;
-        }
-        // A summary may omit imageGeneration entirely. Only after proving
-        // ownership may we look for image metadata on this exact turn.
-        let items = confirmed_items(item, turn, &request)?;
-        let mut paths = generated_images(items.iter());
-        if paths.is_empty() {
-            let page = c.rpc(
-                "thread/items/list",
+        let mut page = |cursor: Option<&str>, view: &str| {
+            c.rpc(
+                "thread/turns/list",
                 json!({
-                    "threadId":target.thread,"turnId":turn,"limit":12,"sortDirection":"desc"
+                    "threadId": target.thread, "cursor": cursor, "limit": 1,
+                    "sortDirection": "desc", "itemsView": view
                 }),
                 guard,
-            );
-            guard.check()?;
-            // Older servers may not expose this method. Keep a verified text answer.
-            if let Ok(page) = page
-                && let Some(entries) = page["data"].as_array()
-            {
-                paths = generated_images(
-                    entries
-                        .iter()
-                        .filter(|entry| entry["turnId"] == turn)
-                        .map(|entry| &entry["item"]),
-                );
-                paths.reverse();
-            }
+            )
+        };
+        let mut summary = page(None, if idle { "summary" } else { "notLoaded" })?;
+        let latest = &summary["data"][0];
+        if !idle && (latest["id"] == turn || latest["id"].is_null()) {
+            continue;
         }
+        if latest["id"] != turn {
+            // One immediate follow-up only. Never scan the session history.
+            let cursor = summary["nextCursor"].as_str().ok_or(Error::Unconfirmed)?;
+            summary = page(Some(cursor), "summary")?;
+        }
+        let item = &summary["data"][0];
+        if item["id"] == turn && item["status"] == "inProgress" {
+            if follow {
+                guard.sleep(Duration::from_millis(100))?;
+            }
+            continue;
+        }
+        let items = confirmed_items(item, turn, &requests)?;
+        let paths = verify_inputs(&mut c, target, turn, &requests, guard)?;
         let (text, paths) = answer_parts(items, paths)?;
         let generated = path
             .parent()
@@ -217,13 +410,64 @@ fn ask_at(
     Err(Error::Unconfirmed)
 }
 
-fn confirmed_items<'a>(turn: &'a Value, id: &str, request: &str) -> Result<&'a [Value]> {
+// Summaries can omit all steers, including a local user's. Inspect only the
+// completed turn, discard each page after verifying its IDs and image paths.
+fn verify_inputs(
+    c: &mut Client,
+    target: &Target,
+    turn: &str,
+    requests: &[String],
+    guard: &Guard,
+) -> Result<Vec<PathBuf>> {
+    let mut expected = requests.iter();
+    let mut paths = Vec::new();
+    let mut cursor = None::<String>;
+    for _ in 0..32 {
+        let page=c.rpc("thread/items/list",json!({
+            "threadId":target.thread,"turnId":turn,"limit":32,"sortDirection":"asc","cursor":cursor
+        }),guard).map_err(|_|Error::Unconfirmed)?;
+        let items = page["data"].as_array().ok_or(Error::Unconfirmed)?;
+        let entries = items
+            .iter()
+            .filter(|entry| entry["turnId"] == turn)
+            .map(|entry| &entry["item"]);
+        for message in entries.clone().filter(|i| i["type"] == "userMessage") {
+            if !expected
+                .next()
+                .is_some_and(|id| message["clientId"] == id.as_str())
+            {
+                return Err(Error::Unconfirmed);
+            }
+        }
+        paths.extend(generated_images(entries).into_iter().take(4 - paths.len()));
+        if page["nextCursor"].is_null() {
+            return if expected.next().is_none() {
+                Ok(paths)
+            } else {
+                Err(Error::Unconfirmed)
+            };
+        }
+        let next = page["nextCursor"].as_str().ok_or(Error::Unconfirmed)?;
+        if items.is_empty() || cursor.as_deref() == Some(next) {
+            break;
+        }
+        cursor = Some(next.to_owned());
+    }
+    Err(Error::Unconfirmed)
+}
+
+fn confirmed_items<'a>(turn: &'a Value, id: &str, requests: &[String]) -> Result<&'a [Value]> {
     if turn["id"] != id || turn["status"] != "completed" {
         return Err(Error::Unconfirmed);
     }
     let items = turn["items"].as_array().ok_or(Error::Unconfirmed)?;
     let mut users = items.iter().filter(|i| i["type"] == "userMessage");
-    if !users.next().is_some_and(|i| i["clientId"] == request) || users.next().is_some() {
+    if !users.next().is_some_and(|i| {
+        requests
+            .first()
+            .is_some_and(|r| i["clientId"] == r.as_str())
+    }) || users.any(|i| !requests.iter().any(|r| i["clientId"] == r.as_str()))
+    {
         return Err(Error::Unconfirmed);
     }
     Ok(items)
@@ -257,12 +501,218 @@ mod tests {
     use super::*;
 
     fn final_answer(turn: &Value, id: &str, request: &str) -> Result<(String, Vec<PathBuf>)> {
-        let items = confirmed_items(turn, id, request)?;
+        let items = confirmed_items(turn, id, &[request.to_owned()])?;
         answer_parts(items, generated_images(items.iter()))
     }
 
     #[test]
+    fn discovery_reads_only_loaded_metadata_including_fresh_tui_threads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let socket = tmp.path().join("discovery.sock");
+        let listener = uds_windows::UnixListener::bind(&socket).unwrap();
+        let dir = tmp.path().to_owned();
+        let ids = [
+            Uuid::new_v4().to_string(),
+            Uuid::new_v4().to_string(),
+            Uuid::new_v4().to_string(),
+        ];
+        let expected = ids.clone();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(6)))
+                .unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            let mut reads = 0;
+            while reads < 3 {
+                let request: Value =
+                    serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+                let params = &request["params"];
+                let reply = match request["method"].as_str().unwrap() {
+                    "initialize" => json!({}),
+                    "initialized" => continue,
+                    "thread/loaded/list" if params["cursor"].is_null() => {
+                        json!({"data":[ids[0]],"nextCursor":"next"})
+                    }
+                    "thread/loaded/list" => {
+                        assert_eq!(params["cursor"], "next");
+                        json!({"data":[ids[1],ids[2]],"nextCursor":null})
+                    }
+                    "thread/read" => {
+                        assert_eq!(params, &json!({"threadId":ids[reads],"includeTurns":false}));
+                        let mut thread = json!({"id":ids[reads],"source":"vscode","originator":"codex-tui","cwd":dir,
+                            "status":{"type":"idle"},"preview":"not a title","canAcceptDirectInput":true});
+                        if reads == 1 {
+                            thread["cwd"] = json!(dir.join("other"));
+                        }
+                        if reads == 2 {
+                            thread["status"]["type"] = json!("active");
+                            thread["name"] = json!("Second");
+                        }
+                        reads += 1;
+                        json!({"thread":thread})
+                    }
+                    method => panic!("unexpected request {method}"),
+                };
+                ws.send(Message::text(
+                    json!({"id":request["id"],"result":reply}).to_string(),
+                ))
+                .unwrap();
+            }
+        });
+        let items = discover_at(&socket, tmp.path(), None, None, &Guard::default()).unwrap();
+        server.join().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, expected[0]);
+        assert_eq!(items[0].name, None);
+        assert_eq!(items[1].id, expected[2]);
+        assert_eq!(items[1].name.as_deref(), Some("Second"));
+    }
+
+    #[test]
+    fn resumed_thread_needs_matching_native_title_and_a_live_local_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let launch = tmp.path().join("new");
+        let original = tmp.path().join("original");
+        std::fs::create_dir(&launch).unwrap();
+        std::fs::create_dir(&original).unwrap();
+        let mut thread = json!({"id":"resumed", "name":"回应问候","source":"vscode",
+            "originator":"codex-tui","cwd":original,"status":{"type":"idle"},
+            "canAcceptDirectInput":true});
+        for name in [None, Some("different")] {
+            assert!(candidate(&launch, "resumed", &thread, name).is_none());
+        }
+        let name = Some("回应问候");
+        let item = candidate(&launch, "resumed", &thread, name).unwrap();
+        assert_eq!(item.resumed_in.as_ref(), Some(&original));
+        assert!(
+            candidate(&original, "resumed", &thread, name)
+                .unwrap()
+                .resumed_in
+                .is_none()
+        );
+        for (field, invalid) in [
+            ("id", json!("other")),
+            ("name", Value::Null),
+            ("cwd", json!("relative")),
+            ("cwd", json!(tmp.path().join("missing"))),
+            ("cwd", json!(r"\\server\share\project")),
+            ("parentThreadId", json!("parent")),
+            ("attachedToThreadId", json!("owner")),
+            ("canAcceptDirectInput", json!(false)),
+            ("status", json!({"type":"notLoaded"})),
+        ] {
+            let saved = thread[field].take();
+            thread[field] = invalid;
+            assert!(
+                candidate(&launch, "resumed", &thread, name).is_none(),
+                "{field}"
+            );
+            thread[field] = saved;
+        }
+    }
+
+    #[test]
+    fn resume_rechecks_the_same_id_and_actual_directory_including_pinned_channels() {
+        let tmp = tempfile::tempdir().unwrap();
+        let socket = tmp.path().join("resume.sock");
+        let listener = uds_windows::UnixListener::bind(&socket).unwrap();
+        let launch = tmp.path().join("new");
+        let cwd = tmp.path().to_owned();
+        let thread = Uuid::new_v4().to_string();
+        let expected = thread.clone();
+        let server = std::thread::spawn(move || {
+            for read in 0..3 {
+                let (stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(6)))
+                    .unwrap();
+                let mut ws = tungstenite::accept(stream).unwrap();
+                loop {
+                    let req: Value =
+                        serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+                    let method = req["method"].as_str().unwrap();
+                    let result = match method {
+                        "initialize" => json!({}),
+                        "initialized" => continue,
+                        "thread/read" => {
+                            assert_eq!(
+                                req["params"],
+                                json!({"threadId":expected,"includeTurns":false})
+                            );
+                            let dir = if read == 2 {
+                                cwd.join("changed")
+                            } else {
+                                cwd.clone()
+                            };
+                            json!({"thread":{"id":expected,"name":"resumed","source":"cli","cwd":dir,
+                                "status":{"type":"active"},"canAcceptDirectInput":true}})
+                        }
+                        _ => panic!("unexpected call {method}"),
+                    };
+                    ws.send(Message::text(
+                        json!({"id":req["id"],"result":result}).to_string(),
+                    ))
+                    .unwrap();
+                    if method == "thread/read" {
+                        break;
+                    }
+                }
+            }
+        });
+        let guard = Guard::default();
+        let name = Some("resumed");
+        let mut items = discover_at(&socket, &launch, Some(&thread), name, &guard).unwrap();
+        let item = items.pop().unwrap();
+        let target = Target {
+            thread: item.id,
+            directory: item.resumed_in.unwrap(),
+        };
+        assert_eq!(target.thread, thread);
+        assert_eq!(target.directory, tmp.path());
+        let check = || {
+            Client::connect(&socket, &guard)
+                .unwrap()
+                .state(&target, &guard, name)
+        };
+        assert!(matches!(check(), Ok(false)));
+        assert!(matches!(check(), Err(Error::Target)));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn discovery_excludes_wrong_identity_history_children_and_non_interactive_clients() {
+        let dir = std::env::current_dir().unwrap();
+        let mut item = json!({"id":"current","cwd":dir,"source":"cli","status":{"type":"active"}});
+        assert!(candidate(&dir, "current", &item, None).is_some());
+        for (field, value) in [
+            ("id", json!("other")),
+            ("status", json!({"type":"notLoaded"})),
+            ("parentThreadId", json!("parent")),
+            ("attachedToThreadId", json!("owner")),
+            ("source", json!("exec")),
+            ("source", json!("vscode")),
+            ("canAcceptDirectInput", json!(false)),
+        ] {
+            let saved = item[field].take();
+            item[field] = value;
+            assert!(candidate(&dir, "current", &item, None).is_none(), "{field}");
+            item[field] = saved;
+        }
+    }
+
+    #[test]
     fn image_task_round_trip_uses_only_the_matched_turn() {
+        image_round_trip(None);
+    }
+
+    #[test]
+    fn desktop_follow_up_cannot_displace_the_remote_reply() {
+        image_round_trip(Some("active"));
+        image_round_trip(Some("idle"));
+    }
+
+    fn image_round_trip(follow_up: Option<&'static str>) {
         use uds_windows::UnixListener;
         let tmp = tempfile::tempdir().unwrap();
         let socket = tmp.path().join("test.sock");
@@ -291,16 +741,34 @@ mod tests {
                     "initialize" => json!({}),
                     "initialized" => continue,
                     "thread/read" => {
-                        json!({"thread":{"id":"thread","cwd":dir,"status":{"type":"idle"}}})
+                        let status = if client_id.is_null() {
+                            "idle"
+                        } else {
+                            follow_up.unwrap_or("idle")
+                        };
+                        json!({"thread":{"id":"thread","cwd":dir,"status":{"type":status}}})
                     }
                     "turn/start" => {
+                        assert!(client_id.is_null(), "must not submit twice");
+                        assert_eq!(params["threadId"], "thread");
                         client_id = params["clientUserMessageId"].clone();
                         assert_eq!(params["input"][0]["type"], "localImage");
                         let path = params["input"][0]["path"].as_str().unwrap();
                         assert_eq!(image::image_dimensions(path).unwrap(), (4, 3));
                         json!({"turn":{"id":"turn"}})
                     }
+                    "thread/turns/list" if follow_up.is_some() && params["cursor"].is_null() => {
+                        assert_eq!(params["limit"], 1);
+                        if follow_up == Some("active") {
+                            assert_eq!(params["itemsView"], "notLoaded");
+                        }
+                        json!({"nextCursor":"previous","data":[{"id":"desktop","items":[
+                            {"type":"userMessage","clientId":"desktop-input"},
+                            {"type":"agentMessage","phase":"final_answer","text":"local only"}]}]})
+                    }
                     "thread/turns/list" => {
+                        assert_eq!(params["cursor"].as_str(), follow_up.map(|_| "previous"));
+                        assert_eq!(params["itemsView"], "summary");
                         json!({"data":[{"id":"turn","status":"completed","items":[
                         {"type":"userMessage","clientId":client_id},
                         {"type":"agentMessage","phase":"commentary","text":"unrelated"}]}]})
@@ -309,6 +777,7 @@ mod tests {
                         assert_eq!(params["turnId"], "turn");
                         assert_eq!(params["threadId"], "thread");
                         json!({"data":[
+                            {"turnId":"turn","item":{"type":"userMessage","clientId":client_id}},
                             {"turnId":"other","item":{"type":"imageGeneration","status":"completed","savedPath":"not-ours.png"}},
                             {"turnId":"turn","item":{"type":"imageGeneration","status":"completed","savedPath":source}}
                         ]})
@@ -342,6 +811,137 @@ mod tests {
             4
         );
     }
+    fn burst(socket: &Path, target: &Target) -> Result<Reply> {
+        use super::super::{routing, tests::session};
+        let routing = routing::Routing::default();
+        routing.bind(
+            &session("sample"),
+            super::super::Target::Codex(target.clone()),
+        );
+        let guard = routing.current().unwrap().guard.clone();
+        let (tx, mut inbox) = routing.test_inbox();
+        for text in ["input 2", "input 3"] {
+            tx.push(
+                routing::now_ms() + 1,
+                text,
+                |_| Ok(None),
+                |_, _| panic!("follow-up rejected"),
+            )?;
+        }
+        run_turn(socket, target, "input 1", None, &guard, &mut inbox)
+    }
+
+    #[test]
+    fn burst_steers_the_same_turn_and_rejects_unrelated_desktop_input() {
+        for desktop in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let socket = tmp.path().join("test.sock");
+            let listener = uds_windows::UnixListener::bind(&socket).unwrap();
+            let target = Target {
+                directory: tmp.path().to_owned(),
+                thread: "thread".into(),
+            };
+            let dir = target.directory.clone();
+            std::fs::write(dir.join("第九秒.html"), b"offline story").unwrap();
+            let server = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(6)))
+                    .unwrap();
+                let mut ws = tungstenite::accept(stream).unwrap();
+                let mut ids = Vec::<Value>::new();
+                loop {
+                    let request: Value =
+                        serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+                    let method = request["method"].as_str().unwrap();
+                    let params = &request["params"];
+                    let response = match method {
+                        "initialize" => json!({}),
+                        "initialized" => continue,
+                        "thread/read" => {
+                            let status = if ids.is_empty() || ids.len() == 3 {
+                                "idle"
+                            } else {
+                                "active"
+                            };
+                            json!({"thread":{"id":"thread","cwd":dir,"status":{"type":status}}})
+                        }
+                        "turn/start" | "turn/steer" => {
+                            assert_eq!(params["threadId"], "thread");
+                            assert_eq!(
+                                params["input"][0]["text"],
+                                format!("input {}", ids.len() + 1)
+                            );
+                            assert!(!ids.contains(&params["clientUserMessageId"]));
+                            ids.push(params["clientUserMessageId"].clone());
+                            if ids.len() == 1 {
+                                assert_eq!(method, "turn/start");
+                                json!({"turn":{"id":"active-id"}})
+                            } else {
+                                assert_eq!(method, "turn/steer");
+                                assert_eq!(params["expectedTurnId"], "active-id");
+                                json!({"turnId":"active-id"})
+                            }
+                        }
+                        "thread/turns/list" => {
+                            json!({"data":[{"id":"active-id","status":"completed","items":[
+                            {"type":"userMessage","clientId":ids[0]},
+                            {"type":"agentMessage","phase":"final_answer","text":"📄 [第九秒.html](第九秒.html)\n\nall received"}]}]})
+                        }
+                        "thread/items/list" => {
+                            assert_eq!(ids.len(), 3);
+                            if desktop {
+                                ids.push(json!("desktop"));
+                            }
+                            let data:Vec<_>=ids.iter().map(|id|json!({"turnId":"active-id","item":{"type":"userMessage","clientId":id}})).collect();
+                            json!({"data":data})
+                        }
+                        _ => panic!("unexpected {method}"),
+                    };
+                    ws.send(Message::text(
+                        json!({"id":request["id"],"result":response}).to_string(),
+                    ))
+                    .unwrap();
+                    if method == "thread/items/list" {
+                        break;
+                    }
+                }
+            });
+            let result = burst(&socket, &target);
+            server.join().unwrap();
+            if desktop {
+                assert!(matches!(result, Err(Error::Unconfirmed)));
+            } else {
+                let reply = result.unwrap();
+                assert_eq!(reply.text, "all received");
+                assert_eq!(reply.attachments.len(), 1);
+                assert_eq!(reply.attachments[0].name, "第九秒.html");
+                assert_eq!(reply.attachments[0].data, b"offline story");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires isolated Codex app-server with a delayed local mock Responses endpoint"]
+    fn isolated_steer() {
+        let socket = socket().unwrap();
+        assert!(
+            socket
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .canonicalize()
+                .unwrap()
+                .starts_with(Path::new("output").canonicalize().unwrap())
+        );
+        let target = Target {
+            directory: std::env::current_dir().unwrap(),
+            thread: std::env::var("AI_TERMINAL_TEST_CODEX_THREAD").unwrap(),
+        };
+        assert_eq!(burst(&socket, &target).unwrap().text, "all received");
+    }
+
     #[test]
     fn native_image_inputs_and_generated_images_are_turn_scoped() {
         let path = Path::new("received.png");

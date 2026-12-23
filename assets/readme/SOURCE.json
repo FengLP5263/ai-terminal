@@ -1,6 +1,6 @@
 {
   "description": "Native Release captures with fixed synthetic content and production sidebar, group, header, Git, file, floating and settings components. Per-file versions identify captures. No private data, user repositories or real model requests.",
-  "version": "0.33.0",
+  "version": "0.35.0",
   "profile": "release",
   "model_requests": false,
   "user_profiles": false,
@@ -295,6 +295,54 @@
       "version": "0.20.1",
       "language": "en",
       "unmodified_native_capture": true,
+      "development_capture": true
+    },
+    "remote-chat.png": {
+      "sha256": "48adc6e48c34c2402d7f1ec8d193e838dc7198849c9502f6da6a6bfd04f4c83f",
+      "bytes": 111612,
+      "width": 1590,
+      "height": 666,
+      "source": "examples/readme_capture.rs zh remote",
+      "version": "0.35.0",
+      "language": "zh-CN",
+      "unmodified_native_capture": true,
+      "synthetic_git": true,
+      "development_capture": true
+    },
+    "remote-chat.en.png": {
+      "sha256": "3d0e6d6b89a28e67c747eba91b7a82af941254ddaa57761b339b375b74f11e01",
+      "bytes": 109442,
+      "width": 1590,
+      "height": 666,
+      "source": "examples/readme_capture.rs en remote",
+      "version": "0.35.0",
+      "language": "en",
+      "unmodified_native_capture": true,
+      "synthetic_git": true,
+      "development_capture": true
+    },
+    "session-tabs.png": {
+      "sha256": "a659046c4a9c31198c7d1d8424fb08e6a380173e7352897b1dd148781e78a4dc",
+      "bytes": 122674,
+      "width": 1590,
+      "height": 666,
+      "source": "examples/readme_capture.rs zh tabs",
+      "version": "0.35.0",
+      "language": "zh-CN",
+      "unmodified_native_capture": true,
+      "synthetic_git": true,
+      "development_capture": true
+    },
+    "session-tabs.en.png": {
+      "sha256": "36589450bc8a0eff9a94b9d8663abc6f4a3451d5e6b0d96d786a3beaf36660af",
+      "bytes": 120304,
+      "width": 1590,
+      "height": 666,
+      "source": "examples/readme_capture.rs en tabs",
+      "version": "0.35.0",
+      "language": "en",
+      "unmodified_native_capture": true,
+      "synthetic_git": true,
       "development_capture": true
     }
   }

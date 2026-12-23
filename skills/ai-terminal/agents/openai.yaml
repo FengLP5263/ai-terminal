@@ -1,4 +1,4 @@
 interface:
   display_name: "AI Terminal"
-  short_description: "管理原生会话与团队、管理远程对话与附件、查看文件，并按任务显式操作终端"
+  short_description: "管理原生终端、团队、微信、飞书、钉钉与企业微信远程对话和附件"
   default_prompt: "使用 $ai-terminal 为当前主会话创建并分组一个协作团队。"

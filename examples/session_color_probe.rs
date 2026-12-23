@@ -89,6 +89,7 @@ impl eframe::App for Probe {
                 unread: false,
                 question_unread: false,
                 directory: std::path::Path::new("C:/Projects/demo"),
+                remote: Vec::new(),
                 hint: "Local fixture".into(),
             })
             .collect();

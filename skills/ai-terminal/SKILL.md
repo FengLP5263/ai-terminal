@@ -1,6 +1,6 @@
 ---
 name: ai-terminal
-description: "使用 ai-terminal-cli 控制运行中的 AI Terminal：微信和飞书远程对话、会话路由、附件回传、团队分组排序、设置、浮窗、文件及 Git 只读查看、媒体和显式终端交互；不代理模型或自动处理信任授权。"
+description: "使用 ai-terminal-cli 控制运行中的 AI Terminal：微信、飞书、钉钉和企业微信远程对话、会话路由、附件回传、团队分组排序、设置、浮窗、文件及 Git 只读查看、媒体和显式终端交互；不代理模型或自动处理信任授权。"
 ---
 
 # AI Terminal 会话与团队
@@ -24,7 +24,7 @@ description: "使用 ai-terminal-cli 控制运行中的 AI Terminal：微信和�
 - 批量建队伍、引用当前主会话、预演及启动成员：读 [团队编排](references/teams.md)。
 - 语言／字体／缩放、窗口、侧栏与浮窗：读 [原生设置](references/settings.md)。
 - 文件树、Markdown、图片、只读 Git 和媒体播放：读 [查看命令](references/viewing.md)。
-- 微信、飞书、切换远程目标或回传文件请读 [远程对话与附件](references/terminal.md#远程对话与附件)。
+- 收到「发个文件」「再来一张图」等交付请求时，即使用户没提渠道，也先用 `ai-terminal-cli im current` 查本会话绑定。当前为远程任务时，核对文件适合交给该私聊，再用 `ai-terminal-cli im attachment "项目相对路径"` 生成标记。将 `reply_markdown` 原样放进最终答复，网关只对本轮来源私聊投递。`sent=false` 表示只生成了标记，不能宣称送达。切换渠道、旧版本和详细规则请读 [远程对话与附件](references/terminal.md#远程对话与附件)。
 - 明确需要终端输入／读取或停止／重启时：读 [终端交互](references/terminal.md)。
 - JSON、退出码、冲突、超时与回执：读 [协议与排错](references/protocol.md)。
 

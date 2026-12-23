@@ -70,19 +70,49 @@ pub(super) fn upload_checksum(input: &[u8]) -> Result<[u8; 16]> {
 }
 
 pub(super) fn crypt(key: &[u8; 16], input: &[u8], encrypt: bool) -> Result<Vec<u8>> {
+    aes(key, input, encrypt, None)
+}
+
+/// WeCom long-connection downloads use AES-256-CBC and 32-byte PKCS#7 padding.
+pub(super) fn wecom_file(key: &[u8; 32], input: &[u8]) -> Result<Vec<u8>> {
+    let mut iv = [0u8; 16];
+    iv.copy_from_slice(&key[..16]);
+    let mut data = aes(key, input, false, Some(&mut iv))?;
+    let n = *data.last().ok_or(Error::Media)? as usize;
+    if !(1..=32).contains(&n)
+        || n > data.len()
+        || !data[data.len() - n..].iter().all(|b| usize::from(*b) == n)
+    {
+        return Err(Error::Media);
+    }
+    data.truncate(data.len() - n);
+    Ok(data)
+}
+
+fn aes(key: &[u8], input: &[u8], encrypt: bool, iv: Option<&mut [u8; 16]>) -> Result<Vec<u8>> {
+    let (mode, iv, iv_len, flags) = if let Some(iv) = iv {
+        (BCRYPT_CHAIN_MODE_CBC, iv.as_mut_ptr(), 16, 0)
+    } else {
+        (
+            BCRYPT_CHAIN_MODE_ECB,
+            ptr::null_mut(),
+            0,
+            BCRYPT_BLOCK_PADDING,
+        )
+    };
     let alg = Algorithm::open(BCRYPT_AES_ALGORITHM)?;
     let mut handle = ptr::null_mut();
     let len = u32::try_from(input.len()).map_err(|_| Error::Media)?;
     let cap = len.checked_add(16).ok_or(Error::Media)?;
     let mut output = vec![0; cap as usize];
     let mut written = 0;
-    // SAFETY: CNG owns the key object until DestroyKey. ECB needs no IV and
+    // SAFETY: CNG owns the key object until DestroyKey. CBC uses a live 16-byte IV and
     // the output includes room for one complete PKCS#7 block.
     unsafe {
         check(BCryptSetProperty(
             alg.0,
             BCRYPT_CHAINING_MODE,
-            BCRYPT_CHAIN_MODE_ECB.cast(),
+            mode.cast(),
             (("ChainingModeECB".len() + 1) * 2) as u32,
             0,
         ))?;
@@ -92,7 +122,7 @@ pub(super) fn crypt(key: &[u8; 16], input: &[u8], encrypt: bool) -> Result<Vec<u
             ptr::null_mut(),
             0,
             key.as_ptr(),
-            16,
+            key.len() as u32,
             0,
         ))?;
         let op = if encrypt {
@@ -105,12 +135,12 @@ pub(super) fn crypt(key: &[u8; 16], input: &[u8], encrypt: bool) -> Result<Vec<u
             input.as_ptr(),
             len,
             ptr::null(),
-            ptr::null_mut(),
-            0,
+            iv,
+            iv_len,
             output.as_mut_ptr(),
             cap,
             &mut written,
-            BCRYPT_BLOCK_PADDING,
+            flags,
         );
         BCryptDestroyKey(handle);
         check(result)?;
@@ -122,6 +152,15 @@ pub(super) fn crypt(key: &[u8; 16], input: &[u8], encrypt: bool) -> Result<Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wecom_download_uses_32_byte_padding() {
+        let key = [7; 32];
+        let mut iv = [7; 16];
+        let mut input = b"sample".to_vec();
+        input.resize(32, 26);
+        let wire = aes(&key, &input, true, Some(&mut iv)).unwrap();
+        assert_eq!(wecom_file(&key, &wire).unwrap(), b"sample");
+    }
     #[test]
     fn cdn_padding_and_metadata() {
         assert_eq!(

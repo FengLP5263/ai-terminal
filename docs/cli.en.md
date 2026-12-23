@@ -49,7 +49,7 @@ ai-terminal-cli panel open files
 ai-terminal-cli file open --path README.md
 ```
 
-- [Settings/windows](../skills/ai-terminal/references/settings.en.md): all visible settings, floating enable/transparency/border/zoom/position, sidebar, window state and capture.
+- [Settings/windows](../skills/ai-terminal/references/settings.en.md): all visible settings, floating enable/transparency/border/zoom/position, collapsing, hiding and restoring the sidebar, window state and capture.
 - [Files/Git/media](../skills/ai-terminal/references/viewing.en.md): lazy tree, paginated reads, read-only PDF previews, static HTML previews, rendered Markdown, image zoom, media playback and read-only Git.
 - [Terminal interaction](../skills/ai-terminal/references/terminal.en.md): explicit viewport reads, text/keys/local scrolling, stop/restart and unread acknowledgement.
 
@@ -63,11 +63,13 @@ Codex 0.167 Auto notifications may use only a bell for unrecognized terminals, c
 
 ## Remote chat and attachments
 
-Check for `capabilities.im_gateway=true` in `instance info`. Choose individual commands as needed. Channels are `wechat` and `feishu`.
+Check for `capabilities.im_gateway=true` in `instance info`. Choose individual commands as needed. Check `im status` for the available channels. Newer builds also return `capabilities.im_channels`. Version 0.35.0 supports `wechat` and `feishu`. Version 0.36.0 adds `dingtalk` and `wecom`.
 
 ```powershell
 ai-terminal-cli instance info
 ai-terminal-cli im status
+ai-terminal-cli im current
+ai-terminal-cli im status current
 ai-terminal-cli im connect --channel wechat
 ai-terminal-cli session list
 ai-terminal-cli im route current --channel wechat
@@ -76,11 +78,13 @@ ai-terminal-cli im pause --channel wechat
 ai-terminal-cli im disconnect --channel wechat
 ```
 
-- `im status` reports channel state, target manager UUID and media limits. Pairing is independent of routing. Each channel can have one target. A target can serve only one channel at a time.
-- `connect` opens desktop pairing. Let the user scan or pair privately and confirm on the computer. Never read or relay QR codes, pairing codes, private identities or credentials.
-- `route` proposes a target. Replace `current` with a verified manager UUID if needed. Only Codex accepts `--thread <conversation UUID>` from its own `/status`. After `confirmation_required`, wait for desktop approval and verify `session_id` with state `forwarding` or `working`. A `paused` channel can be routed again without pairing.
+- `im status` reports channel state, target manager UUID and media limits. Pairing is independent of routing. Starting with 0.36.0, `paused` with `connected=true` means paired without forwarding. Wait for `reconnecting` to finish before attempting to pair again. Each channel has at most one target. Starting with 0.36.0, several channels can share a session. Confirm each separately and check for the same `session_id` in `im status`. The originating private chat can add instructions and receives the reply. Retry competing requests from other channels when idle.
+- With `capabilities.im_current`, run `im current` (equivalent to `im status current`) in the calling session or `im status ID` with its manager ID externally. Check `bound`, `channels`, `working_channel` and `attachments`. Paused channels are excluded. A working channel does not establish the origin of a desktop request. On older builds match `caller_session` from `instance info` against `session_id` from `im status`. Never infer the caller from the selected tab.
+- Use `ai-terminal-cli im connect --channel dingtalk` or `ai-terminal-cli im connect --channel wecom` only when the instance lists that channel. Let the user enter credentials on the desktop. Never pass them via CLI, environment or chat.
+- `connect` opens desktop pairing. Starting with 0.36.0, the user confirms WeChat on their phone and may dismiss the dialog immediately. Authorize forwarding to a specific session on the desktop. Confirm private bot pairing on the computer. Check im status first. Skip route if the desired target is already forwarding. Never read or relay QR codes, pairing codes, private identities or credentials.
+- `route` proposes a target. Replace `current` with a verified manager UUID if needed. For Codex, the desktop detects loaded conversations in that folder. After a cross-folder `/resume`, check the folder and select a match for the native title on the desktop. The optional `--thread <conversation UUID>` is for an already verified Codex conversation. After `confirmation_required`, wait for desktop approval and verify `session_id` with state `forwarding` or `working`. A `paused` channel can be routed again without pairing.
 - `pause` revokes routing and retains pairing. `disconnect` ends the channel. Submitted tasks may continue. Make changes only on request.
-- Only when asked to return a file, check that it can be shared with this chat, then paste the `markdown` result from `im attachment` directly into the final reply, e.g. `[attachment](architecture.en.md)`. The command only formats a marker and returns `sent=false`. The sender checks the file path and size at delivery. Avoid code blocks. For images use `![Result](images/rendering-0.4.9/after.png)`. Local desktop turns never relay replies.
+- Only when asked to return a file, check that it can be shared with this chat, then pass the project-relative path to `im attachment` and paste `reply_markdown` verbatim into the final reply (automatic image or file format, fall back to `markdown` on older versions), e.g. `[attachment](architecture.en.md)`. The command only formats a marker and returns `sent=false`. The sender checks the file path and size at delivery. Avoid code blocks. For images use `![Result](images/rendering-0.4.9/after.png)`. Local desktop turns never relay replies.
 - Project files are limited to 20 MiB each, images to 8 MiB, with up to four items and 32 MiB per reply. WeChat prefers a voice transcript when available. Other recordings, videos and files arrive as temporary paths. WeChat SILK replies await live testing. Feishu uses Ogg Opus. Other audio travels as files. Never auto-run attachments or use a temporary input path for outgoing files.
 
 ## Build and verify

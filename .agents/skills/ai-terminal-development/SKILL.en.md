@@ -14,6 +14,8 @@ Add [interaction layout tests](../ai-terminal-testing/SKILL.en.md#interaction-la
 
 When user-visible behavior changes, update the sample and coverage mapping in `tests/fixtures/preview/`. Run `.\scripts\windows\project.ps1 preview` to build and open an isolated Windows acceptance project. Git Bash can delegate the launch. POSIX accepts `-GenerateOnly` for data generation.
 
+The preview workspace generator creates `data/.ai-terminal-preview`. For a custom isolated preview, create or preserve this empty file before launch and verify the main window title includes Preview and the local launch time.
+
 Read root [AGENTS.en.md](../../../AGENTS.en.md) and the architecture records. Windows x64 requires Rust stable MSVC and C++ Build Tools/SDK; governance and packaging need Python 3.11+. Prefer PATH; the ignored `.tools/env.ps1` is optional. Do not record personal tool paths in tracked files.
 
 ```powershell

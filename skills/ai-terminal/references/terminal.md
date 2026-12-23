@@ -35,11 +35,13 @@ acknowledge 只清除未读，不切换会话。stop 停止该会话拥有的进
 
 ## 远程对话与附件
 
-先确认 `instance info` 返回 `capabilities.im_gateway=true`。以下命令按需选用，渠道可填 `wechat` 或 `feishu`。
+先确认 `instance info` 返回 `capabilities.im_gateway=true`。以下命令按需选用，用 `im status` 核对当前实例提供的渠道。新版还会在 `capabilities.im_channels` 返回列表。0.35.0 支持 `wechat`、`feishu`，0.36.0 起还支持 `dingtalk` 和 `wecom`。
 
 ```powershell
 ai-terminal-cli instance info
 ai-terminal-cli im status
+ai-terminal-cli im current
+ai-terminal-cli im status current
 ai-terminal-cli im connect --channel wechat
 ai-terminal-cli session list
 ai-terminal-cli im route current --channel wechat
@@ -48,9 +50,11 @@ ai-terminal-cli im pause --channel wechat
 ai-terminal-cli im disconnect --channel wechat
 ```
 
-- `im status` 只查渠道、连接状态、目标管理器 UUID 和媒体限制。账号与会话独立。每个渠道最多一个目标，两个渠道不能共用一个目标。
-- `connect` 打开配对窗口。让用户本人扫码或私聊配对并在电脑确认。不要读取或转述二维码、验证码、私聊身份或凭据。
-- `route` 预选目标。可将 `current` 换为查到的管理器 UUID。仅 Codex 可另传 `--thread <对话 UUID>`，来源是目标终端的 `/status`。收到 `confirmation_required` 后等待用户确认，回读状态为 `forwarding` 或 `working` 并核对 `session_id`。若为 `paused`，可以重新指定会话，无需重新配对。
+- `im status` 只查渠道、连接状态、目标管理器 UUID 和媒体限制。账号与会话独立。在 0.36.0 中，`paused` 且 `connected=true` 表示已连接、未转发。`reconnecting` 表示正在恢复接收，请等待，勿重复配对。每个渠道最多一个目标。从 0.36.0 起，允许多个渠道指向同一会话，分别确认后可用 `im status` 核对相同的 `session_id`。发起任务的私聊可以继续补充消息，回复只回该私聊。其他渠道遇忙须稍后重发。
+- 支持 `capabilities.im_current` 时先用 `im current`（等同于 `im status current`）查询调用会话。外部调用用 `im status ID` 指定管理器会话。核对 `bound`、`channels`、`working_channel` 和 `attachments`。暂停的渠道不计入绑定。工作中的渠道只表示网关正在处理请求，不能据此认定电脑输入属于远程任务。旧版本可用 `instance info` 的 `caller_session` 匹配 `im status` 的 `session_id`，不要猜测界面当前选择。
+- 钉钉用 `ai-terminal-cli im connect --channel dingtalk`，企业微信用 `ai-terminal-cli im connect --channel wecom`。仅在实例列出对应渠道时使用。凭据由用户在桌面填写，禁止通过 CLI、环境变量或对话传入。
+- `connect` 打开配对窗口。从 0.36.0 起，个人微信由用户在手机扫码确认，关闭弹窗后继续连接。转发需在电脑选择目标并授权。机器人私聊配对在电脑上确认。先回读 im status，已转发到预期会话时无需再次执行 route。不要读取或转述二维码、验证码、私聊身份或凭据。
+- `route` 预选目标。可将 `current` 换为查到的管理器 UUID。Codex 默认识别同目录的运行中对话。用 `/resume` 恢复其他目录的对话时，按原生标题匹配，在桌面核对目录后选择。仅在已核对具体对话时才可选传 `--thread <对话 UUID>`。收到 `confirmation_required` 后等待用户确认，回读状态为 `forwarding` 或 `working` 并核对 `session_id`。若为 `paused`，可以重新指定会话，无需重新配对。
 - `pause` 停止转发并保留配对，`disconnect` 断开该渠道。已提交任务可能继续运行。仅按用户要求变更。
-- 仅在用户要求回传文件时，核对文件内容可交给该私聊后，将 `im attachment` 返回的 `markdown` 原样放在本轮最终答复中，例如 `[附件](sessions.md)`。命令只生成标记，`sent=false`，发送时再校验路径和内容大小。不要用代码块包裹。图片使用标准 Markdown 图片语法。电脑本地发起的任务不会回传。
+- 仅在用户要求回传文件时，核对文件内容可交给该私聊后，将项目相对路径传给 `im attachment`，将返回的 `reply_markdown` 原样放在本轮最终答复中（自动区分图片和文件，旧版用 `markdown`），例如 `[附件](sessions.md)`。命令只生成标记，`sent=false`，发送时再校验路径和内容大小。不要用代码块包裹。图片使用标准 Markdown 图片语法。电脑本地发起的任务不会回传。
 - 项目内文件每个最多 20 MiB，图片最多 8 MiB。每轮合计最多 4 件、32 MiB。微信优先使用语音转写，其他录音、视频和文件以临时路径交给 Agent。微信 SILK 语音发送待实测，飞书使用 Ogg Opus。其他音频按文件发送。不要自动运行附件或把临时路径当作可回传的项目文件。

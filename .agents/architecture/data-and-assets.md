@@ -177,8 +177,12 @@ Markdown HTML 插图以源地址和声明尺寸复用内部资源 URI；不同 a
 
 0.24.0 的 Markdown 数学预览：Cargo.lock 固定 RaTeX 0.1.15 与 ratex-katex-fonts 0.1.16；assets/math-fonts/SOURCE.json 记录 20 个原始 TTF 的字节数、SHA-256、crate 修订及 OFL/MIT 原许可，不另行复制字体文件。栅格化仅在文件后台线程进行，复用 resvg，数学图片使用同一 PreparedImages URI 及释放路径，最多 64 个不同公式、单式 2,048 字节、总原文 24 KiB 和 4 百万栅格像素。非支持／超限／错误公式保留原文。代码块、文件源码及会话保存格式不变。字体库只按需读取固定中文系统字体，不扫描目录、不安装字体；SVG 外部资源解析仍禁用。打包从 Cargo metadata 核对 crate 版本和每个字体字节，归档 KaTeX-FONT-SOURCE.json、KaTeX-FONT-LICENSE.txt、KaTeX-FONT-NOTICE.txt、RaTeX-LICENSE.txt，并使新源记录计入源码身份；旧 ZIP 的回读兼容。
 
-## 微信和飞书临时数据
+## 远程对话临时数据
 
 二维码在本地绘制。扫码凭据、验证码、上下文、游标、最近 256 条去重标识与处理中的正文只用于内存连接，不写入日志、工作区或设置。iLink 输入上限 16 KiB，终端输入框另限 2 KiB。微信提问不附加编号或格式指令。状态队列不含回复。单次匹配的 hook 答复上限 64 KiB。Kimi 提交前和完成后分别最多读取末尾 512 行和 131,072 个单元格，只返回通过本轮核对的最终答复，最多 16 KiB。回复按 UTF-8 边界分为最多 8 段，每段最多 3,500 字节，超长时最后一段包含截断提示。微信和各 Agent 的历史记录策略独立生效。
 
 飞书通过已配置的 lark-cli 接收事件，配对码和私聊身份仅供当前连接使用。文字回复经标准输入传递。各渠道的附件在匹配路由后才下载。图片转换为临时 PNG，其他文件使用随机名称和允许的扩展名，未知后缀改为 .bin。飞书资源使用独立临时目录。回合结束或撤销后清理，异常退出可能残留。路由只在内存中保存，CLI 的 im status 不暴露聊天身份或凭据。限制见[集成边界](integrations.md)。
+
+钉钉和企业微信 ID 与 Secret 仅由桌面输入，连接期间保留在内存中，不写入控制响应、日志、配置或会话。下载仅限 HTTPS 的指定域名，不跟随重定向。文件先检查路由，后按既有上限暂存。两枚图标来源与摘要见 assets/icons/SOURCE.json。钉钉使用 Ant Design Icons，归档随附 MIT 许可。企业微信使用官网 48×48 彩色 PNG 原件，保留品牌归属。
+
+examples/readme_capture.rs 的 remote 和 tabs 模式使用固定示例目录、中英文合成终端文本、正式侧栏和标签组件。Release 原生截图分别展示微信与飞书共用会话和 PowerShell 测试标签，不连接 IM 账号、Agent 或模型。原样复制 PNG 并在 assets/readme/SOURCE.json 登记。

@@ -11,6 +11,7 @@ Cargo.lock text eol=lf
 *.png binary
 assets/icons/*.svg -text
 assets/icons/LICENSE-arco-design -text
+assets/icons/LICENSE-ant-design-icons -text
 tests/fixtures/preview/reading.pdf binary
 *.ico binary
 assets/windows/conpty/x64/*.dll binary

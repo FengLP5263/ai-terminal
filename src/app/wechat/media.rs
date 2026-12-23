@@ -1,4 +1,4 @@
-//! Attachment handling shared by the two private-message transports.
+//! Attachment handling shared by all private-message transports.
 //! Never fetch reply URLs or scan a directory looking for new images.
 use super::{Error, Guard, Result};
 use image::ImageEncoder;
@@ -9,11 +9,11 @@ use std::{
 };
 
 pub(super) const MAX_IMAGE: usize = 8 * 1024 * 1024;
-const MAX_FILES: usize = 4;
+pub(super) const MAX_FILES: usize = 4;
 const EDGE: u32 = 2048;
 
 pub(super) const MAX_ATTACHMENT: usize = 20 * 1024 * 1024;
-const MAX_TOTAL: usize = 32 * 1024 * 1024;
+pub(super) const MAX_TOTAL: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(super) enum Kind {
@@ -159,9 +159,16 @@ fn allowed(ext: &str) -> bool {
             | "go"
             | "css"
             | "html"
+            | "htm"
             | "yaml"
             | "yml"
             | "toml"
+    )
+}
+pub(super) fn image_name(name: &str) -> bool {
+    matches!(
+        extension(name).as_deref(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif")
     )
 }
 pub(super) fn marker(input: &str) -> Option<String> {
@@ -301,7 +308,14 @@ fn local_path(root: &Path, reference: &str) -> Option<PathBuf> {
     if decoded.contains('\u{fffd}') || decoded.chars().any(char::is_control) {
         return None;
     }
-    let path = Path::new(&decoded);
+    // Codex may render the same local Windows link as /C:/..., file:///C:/...
+    // or C:/... . Never interpret an authority or a network share as local.
+    let decoded = decoded
+        .strip_prefix("file:///")
+        .or_else(|| decoded.strip_prefix('/'))
+        .filter(|s| matches!(s.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', b'/', ..]))
+        .unwrap_or(&decoded);
+    let path = Path::new(decoded);
     let path = if path.is_absolute() {
         path.strip_prefix(root).ok()?
     } else {
@@ -338,6 +352,67 @@ fn render(root: &Path, rel: &Path, guard: &Guard) -> Result<Vec<u8>> {
     encode(&rgba, img.pixels.width() as u32, img.pixels.height() as u32)
 }
 
+// An agent often labels an inline deliverable with its actual filename or
+// a download action. Keep incidental source/config links text-only.
+fn delivery_link(root: &Path, url: &str, label: &str, standalone: bool) -> Option<bool> {
+    if label == "附件" || label.eq_ignore_ascii_case("attachment") {
+        return Some(false);
+    }
+    let rel = local_path(root, url)?;
+    let name = rel.file_name()?.to_str()?;
+    let ext = extension(name)?;
+    let image = image_name(name);
+    if !allowed(&ext)
+        || matches!(
+            ext.as_str(),
+            "rs" | "py"
+                | "js"
+                | "ts"
+                | "java"
+                | "go"
+                | "css"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "json"
+                | "xml"
+                | "log"
+        )
+    {
+        return None;
+    }
+    let file_icon = label.trim_start().starts_with(['📄', '📎', '📥']);
+    let label = label
+        .trim_start_matches(['📄', '📎', '🖼', '\u{fe0f}', '📥', ' '])
+        .trim();
+    let action = label.starts_with("下载")
+        || label.starts_with("点击下载")
+        || label.to_ascii_lowercase().starts_with("download")
+        || (image
+            && matches!(
+                label,
+                "原图" | "查看原图" | "点击查看原图" | "查看图片" | "查看大图" | "点击查看大图"
+            ));
+    // HTML can be either a deliverable or a source reference. Only infer
+    // delivery for a dedicated file line, a file icon or a download action.
+    if matches!(ext.as_str(), "html" | "htm") && !standalone && !file_icon && !action {
+        return None;
+    }
+    (action || label.eq_ignore_ascii_case(name)).then_some(image)
+}
+
+// Include the optional icon outside a Markdown link in a standalone file row.
+fn file_line(text: &str, span: &std::ops::Range<usize>) -> Option<std::ops::Range<usize>> {
+    let before = text[..span.start].trim_end_matches([' ', '\t', '📄', '📎', '📥', '\u{fe0f}']);
+    let after = text[span.end..].trim_start_matches([' ', '\t', '\r']);
+    if (!before.is_empty() && !before.ends_with('\n'))
+        || (!after.is_empty() && !after.starts_with('\n'))
+    {
+        return None;
+    }
+    Some(before.len()..text.len() - after.strip_prefix('\n').unwrap_or(after).len())
+}
+
 impl Reply {
     pub fn collect(
         text: String,
@@ -350,31 +425,66 @@ impl Reply {
         let mut loaded = Vec::new();
         let mut seen = Vec::new();
         let mut missed = false;
-        // Only a dedicated attachment label opts a file in. An ordinary
-        // Markdown link (including a link to source code) stays text.
-        let mut events = Parser::new(&text).peekable();
+        let mut events = Parser::new(&text).into_offset_iter().peekable();
+        let mut caption = String::new();
+        let mut copied = 0;
         let refs = std::iter::from_fn(|| {
             loop {
-                match events.next()? {
-                    Event::Start(Tag::Image { dest_url, .. }) => {
-                        return Some((PathBuf::from(dest_url.as_ref()), true));
-                    }
-                    Event::Start(Tag::Link { dest_url, .. })
-                        if events
-                            .next_if(|e| {
-                                matches!(e, Event::Text(label)
-                        if label.as_ref() == "附件" || label.eq_ignore_ascii_case("attachment"))
-                            })
-                            .is_some()
-                            && matches!(
-                                events.peek(),
-                                Some(Event::End(pulldown_cmark::TagEnd::Link))
-                            ) =>
-                    {
-                        return Some((PathBuf::from(dest_url.as_ref()), false));
-                    }
-                    _ => {}
+                let (event, span) = events.next()?;
+                // A Markdown image's alt text may itself contain links.
+                if span.start < copied {
+                    continue;
                 }
+                let (url, image) = match event {
+                    Event::Start(Tag::Image { dest_url, .. }) => (dest_url, true),
+                    Event::Start(Tag::Link {
+                        dest_url,
+                        link_type,
+                        ..
+                    }) => {
+                        let Some((Event::Text(label) | Event::Code(label), _)) =
+                            events.next_if(|(e, _)| matches!(e, Event::Text(_) | Event::Code(_)))
+                        else {
+                            continue;
+                        };
+                        if !matches!(
+                            events.peek(),
+                            Some((Event::End(pulldown_cmark::TagEnd::Link), _))
+                        ) {
+                            continue;
+                        }
+                        let explicit =
+                            label.as_ref() == "附件" || label.eq_ignore_ascii_case("attachment");
+                        if !explicit && link_type != pulldown_cmark::LinkType::Inline {
+                            continue;
+                        }
+                        let Some(image) = delivery_link(
+                            root,
+                            &dest_url,
+                            &label,
+                            file_line(&text, &span).is_some(),
+                        ) else {
+                            continue;
+                        };
+                        (dest_url, image)
+                    }
+                    _ => continue,
+                };
+                // Only change the IM copy. The original terminal keeps its
+                // clickable link. Never expose a local destination in its caption.
+                if let Some(rel) = local_path(root, &url)
+                    && let Some(name) = rel.file_name().and_then(|n| n.to_str())
+                {
+                    if let Some(line) = file_line(&text, &span) {
+                        caption.push_str(&text[copied..line.start]);
+                        copied = line.end;
+                    } else {
+                        caption.push_str(&text[copied..span.start]);
+                        caption.push_str(name);
+                        copied = span.end;
+                    }
+                }
+                return Some((PathBuf::from(url.as_ref()), image));
             }
         });
         let mut remaining = MAX_TOTAL;
@@ -419,12 +529,21 @@ impl Reply {
                 _ => missed = true,
             }
         }
+        let text = if copied == 0 {
+            text
+        } else {
+            caption.push_str(&text[copied..]);
+            caption.trim_matches(['\r', '\n']).to_owned()
+        };
         let mut reply = Self {
             text,
             attachments: loaded,
         };
         if missed {
-            reply.text.push_str("\n部分附件无法发送，请在电脑上查看。")
+            if !reply.text.is_empty() {
+                reply.text.push('\n');
+            }
+            reply.text.push_str("部分附件无法发送，请在电脑上查看。")
         }
         guard.check()?;
         Ok(reply)
@@ -448,7 +567,7 @@ mod tests {
         let text = "![图](图%20+.png) ![再发](图%20+.png)".to_string();
         let reply = Reply::collect(text.clone(), root, vec![], None, &Guard::default()).unwrap();
         assert_eq!(reply.attachments.len(), 1);
-        assert_eq!(reply.text, text);
+        assert_eq!(reply.text, "图 +.png 图 +.png");
         assert!(incoming(b"not an image").is_err());
         assert!(incoming(&vec![0; MAX_IMAGE + 1]).is_err());
         let revoked = Guard::default();
@@ -521,6 +640,35 @@ mod tests {
         assert_eq!(r.attachments.len(), 4);
         assert!(r.text.contains("部分附件"));
     }
+    #[test]
+    fn html_deliveries_do_not_include_source_references_or_repeat_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("index.html"), b"source").unwrap();
+        std::fs::write(root.join("第九秒.html"), b"story").unwrap();
+        let collect = |text: &str| {
+            Reply::collect(text.into(), root, vec![], None, &Guard::default()).unwrap()
+        };
+        let source = "参考 [index.html](index.html) 的源码。\n[查看源码](index.html)\n`[下载](index.html)`\n[下载](https://example.org/index.html)\n[下载](../index.html)";
+        let r = collect(source);
+        assert!(r.attachments.is_empty());
+        assert_eq!(r.text, source);
+        let r = collect("📄 [`第九秒.html`](第九秒.html)\r\n\r\n[附件](第九秒.html)");
+        assert_eq!(r.attachments.len(), 1);
+        assert_eq!(r.attachments[0].data, b"story");
+        assert!(r.text.is_empty());
+        let r = collect("请查收 [📎 第九秒.html](第九秒.html)。");
+        assert_eq!(r.text, "请查收 第九秒.html。");
+        assert_eq!(r.attachments.len(), 1);
+        let r = collect("[下载](missing.html)");
+        assert!(r.attachments.is_empty());
+        assert!(r.text.contains("部分附件"));
+        assert!(!r.text.contains("missing.html"));
+        let r = collect("![图 [附件](index.html)](missing.png)\n正文");
+        assert!(r.attachments.is_empty());
+        assert!(r.text.starts_with("正文"));
+    }
+
     #[test]
     fn incoming_staging_discards_untrusted_names_and_cleans_up() {
         for (name, ext) in [

@@ -7,7 +7,7 @@ Native controls (require a manager with native_controls capability):
   instance capabilities                    Discover supported native domains
   settings show | fonts | reset
   settings set [--language system|zh_cn|en] [--font FONT_ID] [--scale 50..250]
-      [--sidebar-collapsed true|false] [--sidebar-width 190..420]
+      [--sidebar-collapsed true|false] [--sidebar-hidden true|false] [--sidebar-width 190..420]
       [--floating-enabled true|false] [--floating-border true|false]
       [--floating-scale 50..250] [--floating-transparency 0..100]
       [--file SETTINGS_PATCH.json]
@@ -101,6 +101,9 @@ fn settings(args: &mut Args) -> ApiResult<SettingsPatch> {
     }
     if let Some(v) = flag_bool(args, "sidebar-collapsed")? {
         p.sidebar_collapsed = Some(v);
+    }
+    if let Some(v) = flag_bool(args, "sidebar-hidden")? {
+        p.sidebar_hidden = Some(v);
     }
     if let Some(v) = flag_float(args, "sidebar-width")? {
         p.sidebar_width = Some(v);

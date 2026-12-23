@@ -56,6 +56,7 @@ class PreviewProjectTests(unittest.TestCase):
             project = root / "project"
             preview.create_text(project, preview.scenario_catalog())
             preview.create_workspace(root, project)
+            self.assertTrue((root / "data/.ai-terminal-preview").is_file())
             readme = (project / "README.md").read_text(encoding="utf-8")
             self.assertIn("👩🏽‍💻", readme)
             self.assertIn("images/透明图.png", readme)

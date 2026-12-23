@@ -91,6 +91,11 @@ pub enum TerminalAction {
 }
 
 impl DocumentTabs {
+    /// Returning from the floating bar must not briefly reopen a background file or diff.
+    pub fn select_session(&mut self) {
+        self.tabs.active = None;
+    }
+
     pub fn remove_terminal(&mut self, id: u64) {
         self.tabs.remove_terminal(id);
     }
@@ -291,6 +296,13 @@ impl Tabs {
             self.track(readers.client, git);
         } else if self.document_active() {
             self.resume(readers);
+        }
+    }
+
+    pub fn select_session(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>) {
+        self.track(readers.client, readers.git.as_deref());
+        if self.active.is_some() {
+            self.select(ctx, readers, None);
         }
     }
 

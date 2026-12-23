@@ -6,7 +6,7 @@
 
 **Manage multiple agents in one window, each with its own terminals, files and Git diffs.**
 
-AI Terminal is a native Windows terminal for Codex, Claude Code, Qoder, Qoder CN, Kimi Code, ZCode and TRAE CLI. Away from your desk, continue a specific session through WeChat or Feishu.
+AI Terminal is a native Windows terminal for Codex, Claude Code, Qoder, Qoder CN, Kimi Code, ZCode and TRAE CLI. Continue a session through WeChat or Feishu and pick up where you left off at your desk.
 
 [![GitHub Release](https://img.shields.io/github/v/release/FengLP5263/ai-terminal?label=release)](https://github.com/FengLP5263/ai-terminal/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#quick-start)
@@ -14,7 +14,7 @@ AI Terminal is a native Windows terminal for Codex, Claude Code, Qoder, Qoder CN
 
 **[Download on GitHub](https://github.com/FengLP5263/ai-terminal/releases/latest) · [Download on Gitee](https://gitee.com/fenglp5263/ai-terminal/releases)**
 
-[Quick start](#quick-start) · [Session workspace](#session-workspace) · [WeChat and Feishu](#wechat-and-feishu) · [Supported agents](#supported-agents) · [FAQ](#frequently-asked-questions) · [Changelog](CHANGELOG.en.md)
+[Quick start](#quick-start) · [Session workspace](#session-workspace) · [Remote chat](#remote-chat) · [Supported agents](#supported-agents) · [FAQ](#frequently-asked-questions) · [Changelog](CHANGELOG.en.md)
 
 [简体中文](README.md) | English
 
@@ -41,15 +41,19 @@ When a green arrow appears in the header, open it to review the release notes an
 
 Suppose Codex is fixing a sign-in form and you want to run the tests yourself. Use the **terminal +** icon just left of the zoom level to open another PowerShell, CMD or Git Bash in the session’s current directory. Your commands run in that terminal while the agent continues working.
 
+![The main terminal, sign-in form, test file and PowerShell share one session. All three sign-in tests pass.](assets/readme/session-tabs.en.png)
+
 - **The upper-left + creates a separate session** for another project. **The terminal + in the header adds a tab to this session** for tests, a development server or Git commands.
 - The main session stays on the left. Drag files, Git diffs and terminal tabs into any order. Press `Esc` to cancel a drag. The tab bar hides when you close the last extra tab.
 - Switching sessions keeps terminals running and preserves unsaved edits. Closing a manual terminal tab ends its process and child processes.
 
 ### Find tasks that need attention
 
+Collapse the sidebar to the avatar rail. Click the double chevron at the bottom to hide the rail, then use the button to the left of the session title to restore it.
+
 The sidebar shows each session’s activity. **A green dot marks a completed turn you haven’t viewed yet.** Open the session to clear it. Press `Ctrl+Shift+K` to search by name, project, group or agent. Filter by working, unread or needs attention, then press `Enter` to switch.
 
-Keep the floating bar above your editor or browser. Click an avatar to return to its terminal or hover over a group to pick a member.
+Keep the floating bar above your editor or browser. Click a session avatar or pick a group member to jump to the first tab, where the agent runs. Files and other terminals stay open.
 
 ![Session avatars and task status in the floating bar](assets/readme/floating.en.png)
 
@@ -86,18 +90,26 @@ The main window uses Rust, egui and ConPTY. Interactive HTML previews load the s
 
 [Files and editing](docs/files.en.md) · [Markdown example](assets/readme/markdown-preview.en.png) · [Image example](assets/readme/image-preview.en.png) · [Git panel](docs/git.en.md) · [Commit history example](assets/readme/git-history.en.png)
 
-## WeChat and Feishu
+## Remote chat
 
-Use **Remote chat** in the sidebar to pair WeChat or Feishu with AI Terminal. Choose a running agent and confirm forwarding. Right-click a session and choose **Remote chat → WeChat** or **Feishu** to preselect it. For Codex, copy its ID from `/status` if needed. Other agents need connected status, an empty prompt and a terminal scrolled to the bottom.
+**Ask “Which branch am I on? What changed?” in WeChat, then type “Which three files?” at your desk.** Both turns appear in the original Codex terminal.
+
+![WeChat and Feishu icons beside the group badge and both turns in one Codex terminal](assets/readme/remote-chat.en.png)
+
+WeChat, Feishu, DingTalk and WeCom can share **one session** or use different sessions. Pair each channel separately. **Replies go only to the private chat that asked.** Desktop follow-ups stay local. Send further instructions in the same chat while the task runs. Other channels wait until the session is free before sending a new request.
+
+Open **Remote chat** in the sidebar or right-click a session to specify a target. AI Terminal preselects the current eligible agent or the only available one. For personal WeChat, confirm on your phone and close the dialog. AI Terminal keeps the channel connected even with no agent running. Check the account and target before choosing **Allow forwarding**. Confirm bot pairing on the computer. Choose by title if several Codex conversations match. After `/resume` opens a conversation from another folder, check the folder before switching. Other agents need connected status, an empty prompt and a terminal scrolled to the bottom.
 
 | Channel | Pairing |
 | --- | --- |
-| Personal WeChat | Request a QR code, scan it on your phone and confirm the account on the computer. Chat privately with ClawBot. |
+| Personal WeChat | Scan the QR code and confirm on your phone. Enter a verification code if requested. Chat privately with ClawBot. |
 | Feishu | Configure `lark-cli` with persistent events and a custom bot. Send the pairing code privately within three minutes and confirm on the computer. |
+| DingTalk | Use an internal Stream bot. Enter the application credentials on the desktop, pair privately and confirm. |
+| WeCom | Use an API-mode AI bot with a long connection. Enter Bot ID and Secret on the desktop, pair privately and confirm. |
 
-**Only remote tasks return replies to the originating private chat.** WeChat and Feishu can stay connected to different sessions at the same time. When a target exits, forwarding pauses. Choose a new target without pairing again. Switching tabs leaves routing unchanged. Pair again after an app restart.
+Pause, switch or disconnect one channel without affecting the others. Switching tabs leaves routing unchanged. When a target exits, its channels pause forwarding. Choose another session to resume. Pair again after an app restart.
 
-Send text, images, files, voice and video. Use `[attachment](README.en.md)` in a final reply to return a file. Each file can be up to 20 MiB, each image up to 8 MiB. Tasks use the session’s permissions and can modify files, incur model charges or disclose project content. Handle approvals on the desktop. New media support awaits testing with live accounts.
+Send text, images, files, voice and video. Agents can check session bindings with `ai-terminal-cli im current` and use `ai-terminal-cli im attachment "reports/report.pdf"` to prepare a file. Include `reply_markdown` verbatim in the final reply for the gateway to upload it. Each file can be up to 20 MiB, each image up to 8 MiB. Tasks use the session’s permissions and can modify files, incur model charges or disclose project content. Handle approvals on the desktop. New media support awaits testing with live accounts.
 
 [Pairing, switching sessions and attachment limits](docs/remote-chat.en.md) · [Manage remote chat with the CLI and Skill](docs/cli.en.md#remote-chat-and-attachments)
 

@@ -58,6 +58,8 @@ Windows 的 `test` 和 `ci` 在运行 Rust 回归前先构建普通程序与辅�
 
 `sh scripts/posix/project.sh preview -GenerateOnly` 同样可生成数据。需要 Python、Git 和含 libx264 编码器的 FFmpeg，用于本地生成视频及图片样例。每次生成独立的 `output/preview-*/`，完整路径记录在 `preview.json`。Windows 默认构建、打开样例并定位到 README；`-GenerateOnly` 只生成项目、独立会话配置及 Git 样例。
 
+预览窗口标题以 `[预览 HH:MM:SS]` 开头，随后显示应用名、版本和本地日期。时间取自窗口启动时，重复打开同一运行实例会保留原时间。生成器在隔离数据目录写入 `.ai-terminal-preview`，使用 `-GenerateOnly` 后再启动也能识别。
+
 从 README 进入《验收指南》，再打开《覆盖清单》。样例和映射以 `tests/fixtures/preview/` 为入口，资源由 `scripts/preview_project.py` 生成。可见行为有变化时同时更新用例和指南；纯协议、真实输入、Agent 和安装更新在清单中指向对应探针或实机流程。治理检查会拒绝漏列的新测试套件、原生探针和失效引用。
 
 ## 当前 CI 边界
@@ -110,6 +112,10 @@ README 公开截图（仅 Windows；PowerShell／Git Bash）：
 cargo build --offline --locked --release --example readme_capture --example island_probe
 target/release/examples/readme_capture.exe output/<unique-workspace-zh> zh
 target/release/examples/readme_capture.exe output/<unique-workspace-en> en
+target/release/examples/readme_capture.exe output/<unique-remote-zh> zh remote
+target/release/examples/readme_capture.exe output/<unique-remote-en> en remote
+target/release/examples/readme_capture.exe output/<unique-tabs-zh> zh tabs
+target/release/examples/readme_capture.exe output/<unique-tabs-en> en tabs
 target/release/examples/readme_capture.exe output/<unique-history-zh> zh history
 target/release/examples/readme_capture.exe output/<unique-history-en> en history
 target/release/examples/readme_capture.exe output/<unique-diff-zh> zh diff
@@ -239,6 +245,8 @@ Qoder 国际版启动：构建 `cargo build --offline --locked --release --bins 
 
 
 ## 管理 CLI 与技能
+
+受管会话内用 `ai-terminal-cli im current` 核对绑定，用 `ai-terminal-cli im attachment "reports/示例.txt"` 检查文件标记。两者均不主动发消息。
 
 build/release 同时构建 ai-terminal.exe、ai-terminal-hook.exe 和控制台 ai-terminal-cli.exe。产品 CLI 见[命令文档](../docs/cli.md)，不向用户／系统 PATH 写入配置。
 

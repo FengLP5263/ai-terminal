@@ -149,9 +149,18 @@ fn gateway_cli_commands_roundtrip_and_reject_implicit_channels_or_direct_sends()
     let parse = |s: &str| control::cli::parse(s.split_whitespace().map(Into::into).collect());
     for s in [
         "im status",
+        "im current",
+        "im status current",
+        "im status session1",
         "im connect --channel wechat",
         "im route current --channel feishu",
         "im route one --channel wechat --thread a1234567-1234-4234-8234-123456789abc",
+        "im connect --channel dingtalk",
+        "im connect --channel wecom",
+        "im route current --channel dingtalk",
+        "im route one --channel wecom",
+        "im pause --channel wecom",
+        "im disconnect --channel dingtalk",
         "im pause --channel wechat",
         "im disconnect --channel feishu",
         "im attachment 报告.pdf",
@@ -165,12 +174,46 @@ fn gateway_cli_commands_roundtrip_and_reject_implicit_channels_or_direct_sends()
     for s in [
         "im route current",
         "im connect --channel unknown",
+        "im connect --channel dingtalk --secret test",
+        "im connect --channel wecom --bot-id user",
         "im route x --channel wechat --thread invalid",
         "im status --channel wechat",
+        "im current session1",
+        "im status current extra",
         "im send private.pdf",
         "im route x --channel wechat --force",
     ] {
         assert!(parse(s).is_err(), "{s}");
+    }
+}
+
+#[test]
+fn sidebar_visibility_preserves_rail_and_width_and_accepts_legacy_commands() {
+    let mut settings = ai_terminal::model::UiSettings::default();
+    for (cmd, collapsed, hidden) in [
+        ("sidebar set --width 212", false, false),
+        ("sidebar hide", true, false),
+        ("settings set --sidebar-hidden true", true, true),
+        ("settings set --sidebar-hidden false", true, false),
+        ("settings set --sidebar-hidden true", true, true),
+        ("sidebar show", false, false),
+    ] {
+        let parsed = control::cli::parse(cmd.split_whitespace().map(Into::into).collect()).unwrap();
+        let Command::Native {
+            action: control::actions::Action::SettingsSet { patch },
+        } = parsed.command
+        else {
+            panic!("expected a settings command");
+        };
+        settings = patch.apply(settings).unwrap();
+        assert_eq!(
+            (
+                settings.sidebar_collapsed,
+                settings.sidebar_hidden,
+                settings.sidebar_width
+            ),
+            (collapsed, hidden, 212.0)
+        );
     }
 }
 

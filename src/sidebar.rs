@@ -47,6 +47,7 @@ pub struct Entry<'a> {
     pub activity: Activity,
     pub unread: bool,
     pub question_unread: bool,
+    pub remote: Vec<RemoteChannel>,
     pub hint: String,
 }
 
@@ -56,6 +57,7 @@ pub struct Actions {
     pub settings: bool,
     pub search: bool,
     pub toggle: bool,
+    pub hide: bool,
     pub select: Option<String>,
     pub rename: Option<String>,
     pub gateway: bool,
@@ -515,12 +517,48 @@ fn paint_card(
         entry.question_unread,
         fill,
     );
+    let paint_channel = |channel: RemoteChannel, center: Pos2| {
+        let icon = chrome::avatar_square(center, 14., ui.pixels_per_point());
+        painter.circle_filled(icon.center(), 9., Color32::from_gray(24));
+        painter.circle_stroke(icon.center(), 9., egui::Stroke::new(1., fill));
+        let (image, _) = channel.item(ui.ctx());
+        if let egui::ImageSource::Texture(texture) = image.source(ui.ctx()) {
+            painter.image(
+                texture.id,
+                icon,
+                Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.)),
+                Color32::WHITE,
+            );
+        }
+    };
+    let paint_count = |center: Pos2, label: String| {
+        painter.circle_filled(center, 9., Color32::from_gray(24));
+        painter.circle_stroke(center, 9., Stroke::new(1., fill));
+        painter.text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(10.),
+            Color32::WHITE,
+        );
+    };
+    if collapsed && !entry.remote.is_empty() {
+        // Leave the right side of the avatar for the status dot and group initial.
+        let center = avatar.left_bottom() + egui::vec2(4., -4.);
+        if let [channel] = entry.remote.as_slice() {
+            paint_channel(*channel, center);
+        } else {
+            paint_count(center, entry.remote.len().to_string());
+        }
+    }
     if collapsed && let Some(mark) = style.group {
         paint_group_mark(painter, avatar, &mark.group.name, 1.0);
     }
     if !collapsed {
         let left = rect.left() + 52.0;
-        let badge = style.group.map(|mark| {
+        let metadata_y = rect.center().y + 12.0;
+        let mut right = rect.right() - 8.0;
+        if let Some(mark) = style.group {
             let max_width = (rect.width() * 0.38).clamp(52.0, 96.0);
             let galley = crate::ui_text::layout(
                 ui,
@@ -531,7 +569,7 @@ fn paint_card(
             );
             let width = galley.size().x + 12.0;
             let badge = Rect::from_center_size(
-                Pos2::new(rect.right() - 8.0 - width / 2.0, rect.center().y + 12.0),
+                Pos2::new(right - width / 2.0, metadata_y),
                 Vec2::new(width, 18.0),
             );
             painter.rect_filled(badge, 2, Color32::WHITE);
@@ -539,8 +577,24 @@ fn paint_card(
             let badge_painter = painter.with_clip_rect(badge.shrink(2.0));
             badge_painter.galley(origin, galley.clone(), Color32::BLACK);
             crate::ui_text::paint_emoji(&badge_painter, origin, &galley, 10.0, Color32::BLACK);
-            badge
-        });
+            right = badge.left() - 6.0;
+        }
+        if !entry.remote.is_empty() {
+            // A pair stays visible. Reserve one slot for the count on longer lists.
+            let mut visible = entry.remote.as_slice();
+            if visible.len() > 2 {
+                let icons = if right - left >= 24. + 3. * 20. { 2 } else { 1 };
+                let extra = visible.len() - icons;
+                paint_count(Pos2::new(right - 9., metadata_y), format!("+{extra}"));
+                right -= 20.;
+                visible = &visible[..icons];
+            }
+            for &channel in visible.iter().rev() {
+                paint_channel(channel, Pos2::new(right - 9., metadata_y));
+                right -= 20.;
+            }
+            right -= 4.;
+        }
         let text_rect = Rect::from_min_max(
             Pos2::new(left, rect.center().y - 18.0),
             Pos2::new(rect.right() - 40.0, rect.bottom()),
@@ -575,9 +629,7 @@ fn paint_card(
             } else {
                 chrome::SECONDARY
             },
-            badge
-                .map_or(text_rect.width(), |badge| badge.left() - left - 6.0)
-                .max(0.0),
+            (right - left).min(text_rect.width()).max(0.0),
         );
     }
 }
@@ -622,6 +674,8 @@ pub fn show_with_groups(
     let current_width = sidebar_width(ui, target_width, stay_collapsed, dragging);
     if drag.is_some_and(|(_, released)| released) {
         actions.toggle = stay_collapsed != collapsed;
+        // From the rail, a second drag to the left edge hides the panel entirely.
+        actions.hide = collapsed && drag.is_some_and(|(target, _)| target < RAIL_WIDTH / 2.0);
         actions.resize_width = (!stay_collapsed).then_some(open_width);
     }
 
@@ -749,10 +803,29 @@ pub fn show_with_groups(
         // Keep the card inset even when the floating scrollbar is hidden.
         // The scrollbar itself remains next to the divider in this gutter.
         let row_right = ui.max_rect().right() - 7.0;
+        let panel_bottom = ui.max_rect().bottom().min(ui.clip_rect().bottom());
+        let mut list_height = ui.available_height();
+        if collapsed && list_height >= chrome::RAIL_ROW + chrome::CONTROL + 4.0 {
+            // Keep the hide control reachable without scrolling through the sessions.
+            list_height -= chrome::CONTROL + 4.0;
+            let rect = Rect::from_min_size(
+                Pos2::new(ui.cursor().left(), ui.max_rect().bottom() - chrome::CONTROL),
+                Vec2::new(chrome::RAIL_ROW, chrome::CONTROL),
+            );
+            actions.hide |= chrome::icon_at(
+                ui,
+                rect,
+                egui::Id::new("sidebar-hide"),
+                chrome::ActionIcon::HideSidebar,
+                crate::i18n::tr(ui.ctx(), "完全隐藏会话面板", "Hide sidebar completely"),
+            )
+            .clicked();
+        }
         chrome::scroll(
             ui,
             egui::ScrollArea::vertical()
                 .id_salt("session-list-scroll")
+                .max_height(list_height)
                 .auto_shrink([false, false]),
             |ui| {
                 let drag = egui::DragAndDrop::payload::<DragSession>(ui.ctx());
@@ -843,7 +916,9 @@ pub fn show_with_groups(
                         let edit_rect = Rect::from_center_size(
                             Pos2::new(
                                 rect.right() - 18.0,
-                                if session_group(groups, entry.id).is_some() {
+                                if !entry.remote.is_empty()
+                                    || session_group(groups, entry.id).is_some()
+                                {
                                     rect.top() + 16.0
                                 } else {
                                     rect.center().y
@@ -896,6 +971,13 @@ pub fn show_with_groups(
                         );
                         response.clone().on_hover_ui(|ui| {
                             crate::ui_text::multiline_label(ui, &tooltip);
+                            for channel in &entry.remote {
+                                ui.label(format!(
+                                    "{} · {}",
+                                    channel.label(ui.ctx()),
+                                    crate::i18n::tr(ui.ctx(), "正在转发", "Forwarding")
+                                ));
+                            }
                         });
                     }
                     response.context_menu(|ui| {
@@ -1060,9 +1142,9 @@ pub fn show_with_groups(
                         }
                         egui::DragAndDrop::clear_payload(ui.ctx());
                     } else {
-                        // Only a held card near the viewport edge scrolls the long list.
-                        // Ordinary hovering and idle frames never start a scroll loop.
-                        if viewport.contains(pointer) {
+                        // A held card can scroll all the way to the bottom of the rail,
+                        // including over the hide button. Drops still require the list.
+                        if viewport.with_max_y(panel_bottom).contains(pointer) {
                             let edge = 24.0_f32.min(viewport.height() / 4.0);
                             let direction =
                                 if pointer.y < viewport.top() + edge && list_top < viewport.top() {

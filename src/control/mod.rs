@@ -23,6 +23,9 @@ pub const MAX_OPERATIONS: usize = 128;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ImCommand {
     Status,
+    Session {
+        id: String,
+    },
     Connect {
         channel: RemoteChannel,
     },
@@ -43,7 +46,10 @@ pub enum ImCommand {
 }
 impl ImCommand {
     pub fn changes_state(&self) -> bool {
-        !matches!(self, Self::Status | Self::Attachment { .. })
+        !matches!(
+            self,
+            Self::Status | Self::Session { .. } | Self::Attachment { .. }
+        )
     }
 }
 

@@ -1,4 +1,4 @@
-use super::super::{Binding, Chat, Connection, Guard, Target, ilink};
+use super::super::{Channel, Connection, Gateway, Guard, ilink};
 use super::*;
 use ai_terminal::model::SessionSpec;
 use egui_term::{BackendSettings, TerminalBackend};
@@ -95,7 +95,7 @@ fn explicit_completion_and_one_start_are_required() {
 // An owned, no-profile ConPTY fixture. It only echoes the fixed offline message
 // and writes a framed answer once it has received a separate Enter key.
 #[test]
-fn all_six_composers_exchange_one_message_with_the_owning_wechat_chat() {
+fn all_six_composers_accept_follow_up_before_completion() {
     let ctx = egui::Context::default();
     let bridge = Bridge::start(std::sync::Arc::new(|| {})).unwrap();
     let helper = std::env::current_exe()
@@ -118,7 +118,7 @@ fn all_six_composers_exchange_one_message_with_the_owning_wechat_chat() {
         let path = dir.path().join("fixture.ps1");
         let (prefix, footer) = match agent {
             Agent::Qoder | Agent::QoderCn => ("> ", "Qoder"),
-            Agent::Claude => ("❯ ", "? for shortcuts"),
+            Agent::Claude => ("❯\u{a0}", "⏵⏵ auto mode on · ← 1 agent"),
             Agent::Kimi => ("", "Ctrl shortcuts"),
             Agent::ZCode => ("", "model: fixture ctx 0%"),
             Agent::Trae => ("❯ ", "TRAE Ctrl shortcuts"),
@@ -129,6 +129,10 @@ fn all_six_composers_exchange_one_message_with_the_owning_wechat_chat() {
 $e=[char]27
 $rule='-'*75
 function Show-Editor([string]$value){
+    if ($env:TEST_AGENT -eq 'Claude' -and !$value) {
+        # A local suggestion is a full-width inverse caret followed by dim text.
+        $value="$e[7m重$e[0;2m新发图片$e[0m"
+    }
     if ($env:TEST_AGENT -eq 'Kimi') {
         $cols=[Console]::WindowWidth
         $rule='─'*($cols-4)
@@ -151,23 +155,46 @@ function Show-Editor([string]$value){
     }
     [Console]::Write("$e[2J$e[H$e[?2004h$rule`r`nShift+Tab`r`n$rule`r`nPREFIX$value`r`n$rule`r`nFOOTER$e[4;3H")
 }
+if ($env:TEST_AGENT -eq 'Kimi') {
+    # Native TUIs use raw input. Cooked Windows consoles consume Ctrl+S.
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class TerminalInput {
+    [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n);
+    [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint mode);
+}
+"@
+    [void][TerminalInput]::SetConsoleMode([TerminalInput]::GetStdHandle(-10), 0)
+}
+function Read-Message([string]$expected){
 Show-Editor ''
 $text=''
 while ($true) {
     $key=[Console]::ReadKey($true)
-    if ($key.Key -eq 'Enter') { break }
+    if ($key.Key -eq 'Enter' -or [int]$key.KeyChar -eq 19) {
+        $steer=($expected -eq 'add-detail' -and $env:TEST_AGENT -eq 'Kimi')
+        if ($steer -ne ([int]$key.KeyChar -eq 19) -or !$text.Contains($expected)) { exit 2 }
+        return
+    }
     $text += $key.KeyChar
-    if ($text.EndsWith('offline-ping')) {
-        if ($text -notmatch '^(?:\x1b?\[200~)?offline-ping$') {exit 1}
-        $prompt='offline-ping'
-        Show-Editor $prompt
+    if ($text.EndsWith($expected)) {
+        if ($text -notmatch ('^(?:\x1b?\[200~)?'+$expected+'$')) {exit 1}
+        Show-Editor $expected
     }
 }
+}
 $OutputEncoding=[Console]::OutputEncoding
+Read-Message 'offline-ping'
+if ($env:TEST_AGENT -ne 'Kimi') {
+    @{hook_event_name='UserPromptSubmit';session_id='fixture';prompt='offline-ping';turn_id='a'} | ConvertTo-Json -Compress | & $env:TEST_HELPER --hook | Out-Null
+}
+Read-Message 'add-detail'
+$prompt='add-detail'
 if ($env:TEST_AGENT -ne 'Kimi') {
     [Console]::Write("$e[2J$e[Hprivate desktop message")
-    @{hook_event_name='UserPromptSubmit';session_id='fixture';prompt=$prompt;turn_id='a'} | ConvertTo-Json -Compress | & $env:TEST_HELPER --hook | Out-Null
-    @{hook_event_name='Stop';session_id='fixture';last_assistant_message=('offline-ok 你好'*800);turn_id='a'} | ConvertTo-Json -Compress | & $env:TEST_HELPER --hook | Out-Null
+    @{hook_event_name='UserPromptSubmit';session_id='fixture';prompt=$prompt;turn_id='b'} | ConvertTo-Json -Compress | & $env:TEST_HELPER --hook | Out-Null
+    @{hook_event_name='Stop';session_id='fixture';last_assistant_message=('offline-ok 你好'*800);turn_id='b'} | ConvertTo-Json -Compress | & $env:TEST_HELPER --hook | Out-Null
 } else {
     [Console]::Write("$e[2J$e[Hprivate history`r`n $e[1m❯ $prompt$e[0m`r`n`r`n ● $e[3mprivate thought$e[0m`r`n`r`n ● offline-ok 你好" + ("`r`n"*90) + " Worked for 4s · done 11:46 PM`r`n ╭─────╮`r`n │ >   │`r`n ╰─────╯`r`n KIMI_DONE`r`n context: 1%")
 }
@@ -242,8 +269,13 @@ if ($env:TEST_AGENT -ne 'Kimi') {
             assert!(!connected(&session));
         }
         session.spec.agent = agent;
-        for state in [Activity::Waiting, Activity::Working, Activity::Failed] {
+        for (state, notice) in [
+            (Activity::Waiting, "等待确认"),
+            (Activity::Working, "正忙"),
+            (Activity::Failed, "任务失败"),
+        ] {
             session.status.activity = state;
+            let revision = session.backend.as_ref().unwrap().input_revision();
             let mut pending = Turn::new(
                 Request {
                     text: "must-not-reach-input".into(),
@@ -252,10 +284,14 @@ if ($env:TEST_AGENT -ne 'Kimi') {
                 },
                 agent,
             );
-            assert!(matches!(
-                pending.advance(&mut session, &ctx, Some(&bridge)),
-                Some(Err(Error::Busy))
-            ));
+            let error = pending
+                .advance(&mut session, &ctx, Some(&bridge))
+                .unwrap()
+                .unwrap_err();
+            let reply = super::super::routing::answer(Err(error)).unwrap();
+            assert!(reply.text.contains(notice));
+            assert!(!reply.text.contains("或等待"));
+            assert_eq!(session.backend.as_ref().unwrap().input_revision(), revision);
         }
         session.status.activity = Activity::Idle;
         let revision = session.backend.as_ref().unwrap().input_revision();
@@ -277,9 +313,18 @@ if ($env:TEST_AGENT -ne 'Kimi') {
             ));
             assert_eq!(session.backend.as_ref().unwrap().input_revision(), revision);
         }
-        let mut chat = Chat::default();
-        chat.routing
-            .bind(Binding::new(&session), Target::Composer(".".into()));
+        // Use the same single approval as the pairing dialog for every agent.
+        let mut gateway = Gateway::default();
+        gateway.manage(Channel::Wechat);
+        gateway.channels[0].stage = Stage::WechatOnline("123456".into());
+        if agent == Agent::Kimi {
+            session.status.session_id = None;
+        }
+        gateway.suggest(std::slice::from_ref(&session), None);
+        let binding = gateway.choice.take().expect("unique connected session");
+        assert_eq!(binding.agent, agent);
+        let target = binding.target("").unwrap();
+        let chat = &mut gateway.channels[0];
         let routing = chat.routing.clone();
         let (tx, updates) = mpsc::sync_channel(8);
         let (input, rx) = mpsc::sync_channel(1);
@@ -289,7 +334,15 @@ if ($env:TEST_AGENT -ne 'Kimi') {
             updates,
             input,
         });
-        chat.stage = Stage::Online;
+        chat.start_route(&ctx, binding, target);
+        // Phone login is complete. Starting forwarding sends no second login command.
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+        let start = Instant::now();
+        while routing.current().is_none() {
+            chat.tick(std::slice::from_mut(&mut session), &ctx, Some(&bridge));
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let worker = Worker {
             routing: routing.clone(),
             guard,
@@ -299,19 +352,7 @@ if ($env:TEST_AGENT -ne 'Kimi') {
         };
         let exchange = std::thread::spawn(move || {
             let expected = "offline-ok 你好".repeat(if agent == Agent::Kimi { 1 } else { 800 });
-            ilink::exercise_reply(&expected, |text| {
-                let mut result = None;
-                worker.exchange(
-                    super::super::routing::now_ms() + 1,
-                    text,
-                    |_| Ok(None),
-                    |reply, _| {
-                        result = Some(reply.text);
-                        Ok(())
-                    },
-                )?;
-                result.ok_or(Error::Unconfirmed)
-            });
+            ilink::exercise_reply(&expected, |text| worker.exchange_burst(text));
             worker // The polling worker stays alive across a session change.
         });
         let start = Instant::now();
@@ -322,6 +363,10 @@ if ($env:TEST_AGENT -ne 'Kimi') {
                 assert!(session.event(&event, false));
                 chat.observe(&session, Some(&event));
                 confirmed |= event.name == "Stop";
+            }
+            if agent == Agent::Kimi && chat.turn.as_ref().is_some_and(Turn::awaiting_start) {
+                session.status.activity = Activity::Working;
+                chat.observe(&session, None);
             }
             if agent == Agent::Kimi
                 && !confirmed
@@ -346,7 +391,11 @@ if ($env:TEST_AGENT -ne 'Kimi') {
                 session.status.activity = Activity::Completed;
                 chat.observe(&session, None);
             }
-            assert!(start.elapsed() < Duration::from_secs(9), "{agent:?}");
+            assert!(
+                start.elapsed() < Duration::from_secs(9),
+                "{agent:?} {:?}",
+                session.backend.as_mut().unwrap().plain_text()
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(

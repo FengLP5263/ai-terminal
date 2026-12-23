@@ -9,6 +9,7 @@ pub(crate) use navigation::{
 pub(crate) use scroll::{scroll, scroll_rows, scroll_viewport, scrollable_combo};
 pub const CONTROL: f32 = 32.0;
 pub const ACTION_ICON: f32 = 16.0;
+pub const SIDEBAR_ICON_WIDTH: f32 = 13.0;
 pub const AVATAR: f32 = 32.0;
 pub const AVATAR_ICON: f32 = 20.0;
 pub const ROW: f32 = 64.0;
@@ -70,6 +71,7 @@ pub enum ActionIcon {
     Close,
     Collapse,
     Expand,
+    HideSidebar,
     Edit,
     Search,
 }
@@ -123,10 +125,18 @@ pub fn paint_action(painter: &egui::Painter, rect: Rect, icon: ActionIcon, color
             painter.line_segment([point(2.0, -5.0), point(8.0, -5.0)], stroke);
             painter.line_segment([point(5.0, -8.0), point(5.0, -2.0)], stroke);
         }
+        ActionIcon::HideSidebar => {
+            for x in [-1.0, 4.0] {
+                painter.add(egui::Shape::line(
+                    vec![point(x, -4.0), point(x - 4.0, 0.0), point(x, 4.0)],
+                    stroke,
+                ));
+            }
+        }
         ActionIcon::Collapse | ActionIcon::Expand => {
             let outline = Stroke::new(1.2 * scale, color);
             painter.rect_stroke(
-                Rect::from_min_max(point(-6.5, -5.75), point(6.5, 5.75)),
+                Rect::from_center_size(center, Vec2::new(SIDEBAR_ICON_WIDTH, 11.5) * scale),
                 3,
                 outline,
                 egui::StrokeKind::Inside,

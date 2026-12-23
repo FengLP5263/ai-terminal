@@ -1,5 +1,47 @@
 //! Per-window native frame policy; never changes Windows personalization.
 use raw_window_handle::HasWindowHandle;
+use std::path::Path;
+
+pub const APP_TITLE: &str = concat!("ai-terminal ", env!("CARGO_PKG_VERSION"));
+
+/// Captured once for this window. Restoring it or switching languages keeps the launch time.
+pub struct PreviewLaunch {
+    time: String,
+    date: String,
+}
+
+fn is_preview(directory: &Path, prerelease: &str) -> bool {
+    prerelease.split('.').next() == Some("preview")
+        || directory.join(".ai-terminal-preview").is_file()
+}
+
+impl PreviewLaunch {
+    pub fn detect(directory: &Path) -> Option<Self> {
+        if !is_preview(directory, env!("CARGO_PKG_VERSION_PRE")) {
+            return None;
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::{
+                Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime,
+            };
+            let mut now = SYSTEMTIME::default();
+            // SAFETY: GetLocalTime writes a SYSTEMTIME into the supplied stack slot.
+            unsafe { GetLocalTime(&mut now) };
+            Some(Self {
+                time: format!("{:02}:{:02}:{:02}", now.wHour, now.wMinute, now.wSecond),
+                date: format!("{:04}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay),
+            })
+        }
+        #[cfg(not(windows))]
+        None
+    }
+
+    pub fn title(&self, locale: crate::i18n::Locale) -> String {
+        let label = locale.text("预览", "Preview");
+        format!("[{label} {}] {APP_TITLE} · {}", self.time, self.date)
+    }
+}
 
 /// Request dark non-client rendering explicitly, and reassert it after native
 /// theme notifications have passed through the window backend.
@@ -81,4 +123,38 @@ unsafe extern "system" fn theme_changed(
         set_dark_attribute(hwnd);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_requires_a_workspace_marker_or_preview_version() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("preview");
+        std::fs::create_dir(&data).unwrap();
+        assert!(!is_preview(&data, ""));
+        assert!(!is_preview(&data, "rc.1"));
+        assert!(is_preview(&data, "preview.2"));
+        std::fs::write(data.join(".ai-terminal-preview"), "").unwrap();
+        assert!(is_preview(&data, ""));
+    }
+
+    #[test]
+    fn preview_title_keeps_the_same_time_when_language_changes() {
+        use crate::i18n::Locale;
+        let launch = PreviewLaunch {
+            time: "09:08:07".into(),
+            date: "2026-01-02".into(),
+        };
+        assert_eq!(
+            launch.title(Locale::ZhCn),
+            format!("[预览 09:08:07] {APP_TITLE} · 2026-01-02")
+        );
+        assert_eq!(
+            launch.title(Locale::En),
+            format!("[Preview 09:08:07] {APP_TITLE} · 2026-01-02")
+        );
+    }
 }

@@ -173,6 +173,7 @@ impl eframe::App for Probe {
             activity: Activity::Idle,
             unread: false,
             question_unread: false,
+            remote: Vec::new(),
             hint: "就绪 · 最近事件 OSC701".into(),
         }];
         let groups = [SessionGroup {

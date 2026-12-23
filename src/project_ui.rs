@@ -1091,6 +1091,16 @@ impl FileView {
         tabs.update(&mut readers);
     }
 
+    pub fn select_session_tab(
+        &mut self,
+        ctx: &egui::Context,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+    ) {
+        let (tabs, mut readers) = self.tab_readers(client, git);
+        tabs.select_session(ctx, &mut readers);
+    }
+
     pub fn active_terminal(&self) -> Option<u64> {
         self.tabs.active_terminal()
     }
