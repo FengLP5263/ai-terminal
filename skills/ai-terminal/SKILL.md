@@ -36,6 +36,7 @@ description: "用户要求发送、回传或重发图片和文件时，通过 ai
 1. 查询现状并确定目标 UUID。以用户要求为范围，不改其他会话。
 2. 多项元数据修改用 workspace apply；先 dry-run 检查，再按需附 if_revision 提交。参数错误整批不变；预演生成的 UUID 是临时的，应使用实际提交返回的 UUID。
 3. 新会话默认未启动。用户要求启动 Agent 时，单独用 session run；只启动 Shell 则用 session start。run 只接受没有运行终端的会话，不把命令打进正在交互的 CLI。
+   Antigravity CLI 在 session run 和 session resume 中使用 `--agent agy`。恢复前核对对话 ID。仅凭空闲状态无法确认任务完成。
    用户要继续已有任务时，先确定对应的 Agent 对话 ID，再按会话参考恢复。打开空白 Agent 或收到 process_started 都不代表已经进入原对话。
 4. 检查退出码和 JSON 的 ok/error，不能只检查输出存在。启动回执仅表示进程已建立；状态继续来自原生生命周期，不代表登录、hook、模型或任务就绪。
 5. 回读会话或工作区，报告实际创建的会话、组、顺序和启动结果。

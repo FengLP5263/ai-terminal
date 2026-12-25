@@ -31,7 +31,7 @@ ai-terminal-cli session rename $id --name 'Frontend implementation' --json
 ai-terminal-cli session activate $id --json
 ```
 
-run supports codex, claude, qoder (international CLI via its public qodercli entry), qodercn, kimi, zcode and trae; qodercli, qoderclicn and traecli are aliases. It launches the real CLI through the existing session shim and does not persist an autostart command. A manager restart restores an ordinary Shell rather than automatically running an Agent.
+run supports codex, claude, qoder (international CLI via its public qodercli entry), qodercn, kimi, zcode, trae and agy (Antigravity CLI). Aliases include qodercli, qoderclicn, traecli and antigravity. It launches the real CLI through the existing session shim and does not persist an autostart command. A manager restart restores an ordinary Shell rather than automatically running an Agent.
 
 Creation defaults to PowerShell and requires an existing directory. It creates navigation metadata without starting a process or modifying project files. Names contain 1–128 non-control characters, with surrounding whitespace trimmed. Relative create directories resolve against the caller's working directory. A live session's directory cannot be rewritten through this API; users can change it inside the Shell.
 
@@ -55,7 +55,7 @@ First check that `ai-terminal-cli --help` lists `session resume` (available sinc
 ai-terminal-cli session resume <manager-session-UUID> --agent codex --conversation-id <Codex-conversation-UUID> --json
 ```
 
-Codex/TRAE receive `resume ID`; Claude/Qoder/Qoder CN receive `--resume ID`. Kimi and ZCode are unsupported. resume_requested confirms argument delivery only; readiness remains process_started and does not establish that history loaded.
+Codex/TRAE receive `resume ID`; Claude/Qoder/Qoder CN receive `--resume ID`. Antigravity uses `agy --conversation ID`. Kimi and ZCode are unsupported. resume_requested confirms argument delivery only; readiness remains process_started and does not establish that history loaded.
 
 The 0.14.0 release lacks agent_resume. For an already-running Shell, avoid first opening a blank Codex: confirm an idle Shell prompt with terminal read, then explicitly submit `codex resume <verified-conversation-UUID>` using terminal write. If its directory differs, change to the conversation's original project inside that Shell first. Never send commands into an unknown program or busy Agent, or force-stop existing work for convenience.
 

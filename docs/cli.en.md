@@ -24,6 +24,8 @@ ai-terminal-cli session run $r.result.results[0].id --agent codex --json
 
 Creation does not start a process. session start launches a Shell; session run launches a selected Agent only when no terminal is running. A restart does not automatically run Agents again. Login, trust and model tasks retain the CLI's own interaction; the manager does not submit prompts or approve permissions.
 
+For Antigravity CLI use `ai-terminal-cli session run ID --agent agy` or `ai-terminal-cli session resume ID --agent agy --conversation-id CHAT_ID`. The alias `antigravity` selects the same CLI. Check the ID with `agy conversations list`.
+
 Continuing existing work requires the Agent's historical conversation; starting its process does not restore that conversation. Unreleased changes add `session resume <manager-UUID> --agent codex --conversation-id <Codex-UUID>`. Check agent_resume capability first; the 0.14.0 release does not support it. See the [session reference](../skills/ai-terminal/references/sessions.en.md#starting-versus-resuming-a-conversation) for distinct IDs, safe restoration from an existing Shell and verification.
 
 External callers use the full executable path and, if needed, --data-dir to select manager metadata, not the project directory. User PATH is unchanged; owned child processes temporarily receive the executable path and AI_TERMINAL_CLI. current identifies the caller, not GUI selection. External callers query full UUIDs first.

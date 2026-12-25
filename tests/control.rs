@@ -450,6 +450,21 @@ fn cli_parses_unicode_and_rejects_extra_or_conflicting_options() {
             ..
         }
     ));
+    for name in ["agy", "antigravity"] {
+        assert!(matches!(
+            parse(&["session", "run", "current", "--agent", name])
+                .unwrap()
+                .command,
+            Command::Run {
+                agent: Agent::Antigravity,
+                ..
+            }
+        ));
+        assert!(
+            matches!(parse(&["session", "resume", "current", "--agent", name, "--conversation-id", "saved"]).unwrap().command,
+            Command::Resume { agent: Agent::Antigravity, conversation_id, .. } if conversation_id=="saved")
+        );
+    }
     assert!(parse(&["session", "close", "current", "--force"]).is_ok());
     for a in [
         vec!["session", "rename", "x", "--name", "一", "--name", "二"],
@@ -509,6 +524,11 @@ fn resume_keeps_manager_and_agent_ids_distinct_and_rejects_injection() {
         assert!(control::resume_arguments(Agent::Codex, id).is_err());
     }
     assert!(control::resume_arguments(Agent::Claude, &"a".repeat(257)).is_err());
+    assert_eq!(
+        control::resume_arguments(Agent::Antigravity, conversation).unwrap(),
+        ["--conversation", conversation]
+    );
+    assert!(control::resume_arguments(Agent::Antigravity, "--print").is_err());
     assert!(control::resume_arguments(Agent::Kimi, conversation).is_err());
     assert!(control::resume_arguments(Agent::ZCode, conversation).is_err());
     assert!(

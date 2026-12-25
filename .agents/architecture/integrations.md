@@ -12,6 +12,7 @@
 | Kimi Code CLI | 公开 `kimi` 入口 | CLI 自有模型、登录与配置；0.4.8 预览接入通知 | 0.4.7 仅身份识别；0.4.8 预览边界见下文 |
 | ZCode CLI | 公开 `zcode` 入口；本次实测社区 zcode-app-cli | 配置与认证归对应发行版及 CLI 管理 | 同上，区分官方与社区版验收结果 |
 | TRAE CLI | 公开 `traecli` 入口 | CLI 自有模型、登录与配置；0.4.8 预览接入通知 | 0.4.7 仅身份识别；0.4.8 预览边界见下文 |
+| Antigravity CLI | 公开 `agy` 入口 | [会话级 --settings](https://antigravity.google/docs/cli/reference/) 启用 [statusLine](https://antigravity.google/docs/cli/statusline/) | 已有自定义状态栏或显式指定 --settings 时保留原配置 |
 | PowerShell | Windows 系统组件 | 普通交互 shell，无 AI 工作状态推断 | 管理器负责本会话进程树，不修改用户 profile |
 | Git Bash | 可选的 Git for Windows 安装 | 加载系统／用户启动配置后追加本会话目录通知与入口，不修改用户文件 | 无 Git Bash 时明确提示，允许改用可用的 PowerShell／CMD；WSL 和其他 Bash 不代替 Git Bash |
 | 用户工作目录 | 用户主目录、最近目录或终端 cd 后的目录 | 被打开的项目仍归用户和其项目规范管理 | 选择目录不授权管理器／开发者修改其中代码 |
@@ -70,7 +71,9 @@ Microsoft.Windows.Console.ConPTY 是固定版本的本地运行依赖，来源�
 
 本次核查的安装版本为 Kimi Code 2.5.0、TRAE CLI 0.213.1 public，以及社区 zcode-app-cli 3.17.2-44（运行时 0.17.1）。后者是独立社区终端前端，不是 Z.ai 官方独立 CLI 发行包，不能以它的启动结果代表其他 ZCode 版本兼容。产品图标来源与已安装 CLI 的发行来源分别记录；图标逐文件身份见 assets/icons/SOURCE.json。
 
-shell_switch_probe 的 `kimi`、`zcode`、`traecli` 模式在全新管理器工作区中启动实际入口、截取启动画面，再聚焦终端空白区，只向自建 CLI 发送 Esc／Ctrl+C 并检查返回 Shell 的截图。不提交模型提示，不接受目录／hook 信任。真实启动、合成生命周期与付费模型回合保持为三类证据。
+shell_switch_probe 的 `kimi`、`zcode`、`traecli`、`agy` 模式在全新管理器工作区中启动实际入口、截取启动画面，再聚焦终端空白区，只向自建 CLI 发送 Esc／Ctrl+C 并检查返回 Shell 的截图。不提交模型提示，不接受目录／hook 信任。真实启动、合成生命周期与付费模型回合保持为三类证据。
+
+Antigravity CLI 使用 PATH 或 `%LOCALAPPDATA%/agy/bin` 下的 `agy`，不启动桌面编辑器。仅交互式会话注入临时 statusLine 命令。辅助程序只提取对话 ID、标题、状态和待确认标记，不输出文字。空闲也可能源于取消，不表示任务完成。缺少能对应当前回合的最终回复时不启用 IM 转发。
 
 ## 0.4.8 预览接入
 

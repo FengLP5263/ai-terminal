@@ -1,6 +1,20 @@
 {
   "files": [
     {
+      "name": "antigravity-color.png",
+      "source": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-png/dark/antigravity-color.png",
+      "sha256": "ac20d11802a405491048957d68c84f7303ceaf682a95cf890263452ccdd97897",
+      "bytes": 44733,
+      "repository": "https://github.com/lobehub/lobe-icons",
+      "license": "MIT",
+      "license_file": "LICENSE-lobe-icons",
+      "retrieved": "2026-12-25",
+      "dimensions": [
+        640,
+        640
+      ]
+    },
+    {
       "name": "openai.png",
       "source": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-png/dark/openai.png",
       "sha256": "375016542ebe78b63c7f36b8f6aee3058f2b706d861e5153fd74f9c27f63b8b7",

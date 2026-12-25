@@ -1,6 +1,6 @@
 //! Native application screenshots of CMD -> PowerShell -> CMD and per-level exit.
 //! Optional codex-direct mode checks absolute-path remote startup without a prompt.
-//! kimi/zcode/traecli modes capture installed CLI startup and interrupt back to shell.
+//! kimi/zcode/traecli/agy modes capture installed CLI startup and interrupt back to shell.
 //! Input is confined to this isolated window; no model request or trust approval.
 #[path = "../src/app.rs"]
 mod app;
@@ -222,16 +222,17 @@ fn main() -> eframe::Result {
     let output = PathBuf::from(
         std::env::args()
             .nth(1)
-            .expect("shell_switch_probe output-directory [codex-direct|kimi|zcode|traecli]"),
+            .expect("shell_switch_probe output-directory [codex-direct|kimi|zcode|traecli|agy]"),
     );
     let direct = std::env::args().nth(2).is_some_and(|s| s == "codex-direct");
     let agent = std::env::args()
         .nth(2)
-        .filter(|s| ["kimi", "zcode", "traecli"].contains(&s.as_str()));
+        .filter(|s| ["kimi", "zcode", "traecli", "agy"].contains(&s.as_str()));
     if let Some(name) = &agent {
         let identity = match name.as_str() {
             "kimi" => ai_terminal::model::Agent::Kimi,
             "zcode" => ai_terminal::model::Agent::ZCode,
+            "agy" => ai_terminal::model::Agent::Antigravity,
             _ => ai_terminal::model::Agent::Trae,
         };
         ai_terminal::discovery::CliSearch::current()

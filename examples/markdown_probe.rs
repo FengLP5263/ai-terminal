@@ -24,8 +24,11 @@ const CASES: &[(&str, f32, f32)] = &[
     ("emoji-and-math.md", 940.0, 1.0),
     ("emoji-and-math.md", 940.0, 1.0),
     ("emoji-and-math.md", 700.0, 1.33),
+    ("README.md", 560.0, 1.33),
+    ("README.en.md", 560.0, 1.33),
+    ("badges.md", 760.0, 1.0),
 ];
-const SOURCE_CASE: usize = CASES.len() - 2;
+const SOURCE_CASE: usize = 10;
 const EMOJI_AND_MATH: &str = r"# Markdown 对照 🧠
 
 > 引用 📋，以及 **加粗 🚀** 和 `行内代码 🛠️`。
@@ -52,6 +55,7 @@ struct Probe {
     view: View,
     stage: usize,
     frames: usize,
+    opened: Instant,
     pending: bool,
     began: Instant,
 }
@@ -108,6 +112,7 @@ impl eframe::App for Probe {
         }
         let (name, width, zoom) = CASES[self.stage];
         if self.frames == 0 {
+            self.opened = Instant::now();
             self.view.clear(ui.ctx());
             self.view.prepare(
                 ui.ctx(),
@@ -130,7 +135,12 @@ impl eframe::App for Probe {
             std::path::Path::new(name),
         );
         self.frames += 1;
-        if self.frames > 10 && !self.pending {
+        // Give the public fixtures' asynchronous image requests time to settle.
+        // An offline capture still records the fallback, without hanging the probe.
+        if self.frames > 10
+            && (!matches!(self.stage, 0 | 14) || self.opened.elapsed() > Duration::from_secs(6))
+            && !self.pending
+        {
             self.pending = true;
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
@@ -177,9 +187,20 @@ fn main() -> eframe::Result {
     .unwrap();
     std::fs::write(
         root.join("features.md"),
-        format!("## 为多会话而设计\n{}", section("## 为多会话而设计")),
+        format!("## 会话工作区\n{}", section("## 会话工作区")),
     )
     .unwrap();
+    std::fs::write(root.join("badges.md"), r#"<div align="center">
+
+# GitHub Actions · Shields.io
+
+[![CI](https://github.com/FengLP5263/ai-terminal/actions/workflows/windows-ci.yml/badge.svg)](https://github.com/FengLP5263/ai-terminal/actions)
+<img src="https://img.shields.io/github/stars/FengLP5263/ai-terminal?style=flat-square&amp;label=Stars" alt="Stars">
+![Last commit](https://img.shields.io/github/last-commit/FengLP5263/ai-terminal)
+
+[![Offline example](https://example.invalid/badge.svg)](README.md)
+
+</div>"#).unwrap();
     let documents = CASES
         .iter()
         .map(|(name, _, _)| {
@@ -190,18 +211,11 @@ fn main() -> eframe::Result {
                 // Only the native capture layout is restricted to the reported section.
                 let md = document.markdown.as_mut().unwrap();
                 assert!(md.images["assets/readme/settings.png"].is_ok());
-                let index = md
-                    .headings
-                    .iter()
-                    .position(|heading| heading.text == "设置与浮窗")
-                    .unwrap();
-                let start = md
-                    .text
-                    .find(&format!("<{}-heading-{index} />", md.code_marker))
-                    .unwrap();
-                let end = md.text[start + 1..]
-                    .find(&format!("<{}-heading-{} />", md.code_marker, index + 1))
-                    .map_or(md.text.len(), |end| start + 1 + end);
+                let image = md.text.find("assets/readme/settings.png").unwrap();
+                let start = md.text[..image].rfind("![").unwrap();
+                let end = md.text[image..]
+                    .find('\n')
+                    .map_or(md.text.len(), |n| image + n);
                 md.text = md.text[start..end].to_owned();
             }
             Arc::new(document)
@@ -231,6 +245,7 @@ fn main() -> eframe::Result {
                 view: View::default(),
                 stage: 0,
                 frames: 0,
+                opened: Instant::now(),
                 pending: false,
                 began: Instant::now(),
             }))

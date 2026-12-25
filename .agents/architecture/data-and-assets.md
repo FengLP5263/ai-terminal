@@ -10,7 +10,7 @@
 
 0.12.0-preview.5：删除新文件计数缓存、读取量／复用量记录及直接 memchr 依赖；Git 快照仅保留 Git 查询结果和过滤器遗漏数量。文件粘贴只在内存中短暂保留路径，不保存正文、附件副本或剪贴板内容；无新增用户配置或字体资产。
 
-0.12.0 预览不新增持久化字段或用户资产。Cargo.lock 固定 image 0.25.10、pulldown-cmark 0.13.6、egui_commonmark 0.24.0，并为既有 resvg 0.45.1 开启原生文字支持；许可证随既有依赖清单流程归档。当前图片编码最多 32 MiB，栅格原图最多 32 百万像素／单边 16,384，解码分配上限 256 MiB，主图缩至单边 4,096；SVG 最多 4 MiB／10,000 个标签且外部资源解析器禁用。Markdown 至多 16 张本地插图，每张缩至 2,048，合计最多 16 百万像素。正文、分页游标和纹理仅在内存中，关闭／切换后释放，无文件副本或远程图片下载。SVG 文字沿用内嵌 JetBrains Mono 和 Windows Fonts 中的系统字体，不安装字体或改变资产字节。
+0.12.0 预览不新增持久化字段或用户资产。Cargo.lock 固定 image 0.25.10、pulldown-cmark 0.13.6、egui_commonmark 0.24.0，并为既有 resvg 0.45.1 开启原生文字支持；许可证随既有依赖清单流程归档。当前图片编码最多 32 MiB，栅格原图最多 32 百万像素／单边 16,384，解码分配上限 256 MiB，主图缩至单边 4,096；SVG 最多 4 MiB／10,000 个标签且外部资源解析器禁用。Markdown 至多 16 张本地插图，每张缩至 2,048，合计最多 16 百万像素。正文、分页游标和纹理仅在内存中，关闭／切换后释放，不制作文件副本。Markdown 预览每页另外支持最多 16 张 HTTPS 图片，单张最多 2 MiB，栅格化后单边最多 1,024 像素。远程纹理仅缓存在内存中。SVG 文字沿用内嵌 JetBrains Mono 和 Windows Fonts 中的系统字体，不安装字体或改变资产字节。
 
 PDF 阅读使用 Windows 系统组件。文件上限 64 MiB、4,096 页，每页纹理最长边不超过 4,096 像素、总像素不超过 8,388,608。页面与阅读位置只保留在内存中。`tests/fixtures/preview/reading.pdf` 是项目自制的三页横竖版图文样例，使用 PDF 标准字体，无外部资源。
 
@@ -44,7 +44,7 @@ runtime/ 保存会话级 hook 配置；桥 token 只在进程环境和短消息�
 - assets/fonts/Hack-*.ttf：官方 v3.003，可选 0.4.8 字体；来源、大小和 SHA-256 在 SOURCE.json，原许可证 LICENSE.md。
 - assets/fonts/JetBrainsMono-*.ttf：官方 v2.304 的四种原始静态字形，默认英文字体；SOURCE.json 固定提交、归档和逐文件 SHA-256，原始 SIL OFL 1.1 在 LICENSE-JetBrainsMono.txt。
 - assets/branding：项目原创 B「会话叠窗」图标，SVG 与用户选定源字节相同，PNG／ICO 为固定导出；SOURCE.json 记录大小和 SHA-256，治理检查逐项核对。
-- assets/icons：OpenAI／Claude／Qoder 来自 Lobe Icons（MIT）；Kimi Code／ZCode 使用各自官方仓库的产品图标，TRAE 使用官方 CLI 文档站的图标。远程对话的微信和飞书图标使用 Arco Design（MIT）的 SVG，随应用嵌入并按需渲染。SOURCE.json 逐文件记录来源、许可声明、原始尺寸、变换、大小与 SHA-256，不跨来源套用许可证。
+- assets/icons：OpenAI／Claude／Qoder／Antigravity 来自 Lobe Icons（MIT）；Kimi Code／ZCode 使用各自官方仓库的产品图标，TRAE 使用官方 CLI 文档站的图标。远程对话的微信和飞书图标使用 Arco Design（MIT）的 SVG，随应用嵌入并按需渲染。SOURCE.json 逐文件记录来源、许可声明、原始尺寸、变换、大小与 SHA-256，不跨来源套用许可证。
 - Windows 中文／UI／emoji 字体读取系统字体。Markdown 正文优先使用 Segoe UI 和 Microsoft YaHei UI（msyh.ttc），标题和强调分别使用 seguisb.ttf 和 segoeuib.ttf，中文粗体使用 msyhbd.ttc。源码、差异与代码块的中文优先使用新宋体（simsun.ttc）。这些字体集合取索引 1，缺失时沿用原有回退字体。系统字体不复制到 Git 或交付包。
 - vendor/egui_term：MIT，上游固定 revision 和本地补丁记录在 UPSTREAM.md。
 - 其他 Cargo 依赖：见 Cargo.lock 和 THIRD_PARTY_NOTICES.md；打包生成依赖清单并收集本机可获得的许可证。

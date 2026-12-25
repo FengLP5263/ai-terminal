@@ -4,6 +4,7 @@ use pulldown_cmark::{Alignment, Event, Options, Parser, Tag, TagEnd};
 use std::cell::RefCell;
 
 mod emoji;
+mod remote;
 pub(super) use emoji::paint_labels;
 mod flow;
 
@@ -90,7 +91,7 @@ fn heading(
         response
             .scroll_to_me_animation(Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
     }
-    if heading.level <= 2 {
+    if !center && heading.level <= 2 {
         ui.add_space(size * 0.3);
         horizontal_rule(ui);
     }
@@ -292,7 +293,15 @@ fn inline_events(
     font_size: Option<f32>,
     strong: bool,
 ) -> egui::Response {
+    if center && let Some(row) = remote::row(ui, md, events, clicked) {
+        return row;
+    }
     if center {
+        if let Some(response) =
+            centered_text(ui, events, clicked, InlineStyle::new(strong, font_size))
+        {
+            return response;
+        }
         let available = ui.available_width();
         let mut measure = ui.new_child(
             egui::UiBuilder::new()
@@ -320,46 +329,16 @@ fn inline_events(
     let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 0.0), layout, |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let mut bold = strong;
-        let mut emphasis = false;
-        let mut strike = false;
+        let mut style = InlineStyle::new(strong, font_size);
         let mut link: Option<(String, String)> = None;
         let mut image: Option<(String, String)> = None;
-        let rich =
-            |ui: &egui::Ui, value: &str, bold: bool, emphasis: bool, strike: bool, code: bool| {
-                let family = match (code, bold, font_size) {
-                    (true, _, _) => crate::appearance::MARKDOWN_CODE_FAMILY,
-                    (_, true, Some(_)) => crate::appearance::MARKDOWN_STRONG_FAMILY,
-                    (_, true, None) => crate::appearance::MARKDOWN_BOLD_FAMILY,
-                    _ => crate::appearance::MARKDOWN_BODY_FAMILY,
-                };
-                let mut rich = egui::RichText::new(value)
-                    .family(inline_family(family, value))
-                    .size(font_size.unwrap_or(BODY))
-                    .line_height(Some(font_size.map_or(LINE, |size| size * 1.25)));
-                if emphasis {
-                    rich = rich.italics();
-                }
-                if strike {
-                    rich = rich.strikethrough();
-                }
-                if code {
-                    rich = rich
-                        .color(INLINE_CODE)
-                        .background_color(ui.visuals().code_bg_color);
-                }
-                rich
-            };
         for (index, event) in events.iter().cloned().enumerate() {
+            if style.format(&event) {
+                continue;
+            }
             let is_code = matches!(&event, Event::Code(_));
             let inline_math = matches!(&event, Event::InlineMath(_));
             match event {
-                Event::Start(Tag::Strong) => bold = true,
-                Event::End(TagEnd::Strong) => bold = strong,
-                Event::Start(Tag::Emphasis) => emphasis = true,
-                Event::End(TagEnd::Emphasis) => emphasis = false,
-                Event::Start(Tag::Strikethrough) => strike = true,
-                Event::End(TagEnd::Strikethrough) => strike = false,
                 Event::Start(Tag::Link { dest_url, .. }) => {
                     link = Some((dest_url.into_string(), String::new()))
                 }
@@ -368,7 +347,8 @@ fn inline_events(
                         && !title.is_empty()
                     {
                         let response = ui.link(
-                            rich(ui, &title, bold, emphasis, strike, false)
+                            style
+                                .rich(ui, &title, false)
                                 .color(ui.visuals().hyperlink_color),
                         );
                         if response.clicked() {
@@ -382,7 +362,13 @@ fn inline_events(
                 }
                 Event::End(TagEnd::Image) => {
                     if let Some((url, alt)) = image.take() {
-                        let response = if md.images.get(&url).is_some_and(Result::is_ok) {
+                        let response = if let Some(texture) = remote::image(ui.ctx(), md, &url) {
+                            ui.add(
+                                egui::Image::new(texture)
+                                    .max_width(ui.max_rect().width().max(1.0))
+                                    .sense(egui::Sense::click()),
+                            )
+                        } else if md.images.get(&url).is_some_and(Result::is_ok) {
                             ui.add(
                                 egui::Image::from_uri(&url)
                                     .fit_to_original_size(1.0)
@@ -419,11 +405,11 @@ fn inline_events(
                     } else if let Some((_, title)) = &mut link {
                         title.push_str(&value);
                     } else if is_code && font_size.is_none() {
-                        let label = rich(ui, &value, bold, emphasis, strike, true);
+                        let label = style.rich(ui, &value, true);
                         inline_code(ui, label, &value, events.get(index + 1));
                     } else {
                         ui.add(
-                            egui::Label::new(rich(ui, &value, bold, emphasis, strike, is_code))
+                            egui::Label::new(style.rich(ui, &value, is_code))
                                 .selectable(true)
                                 .wrap(),
                         );
@@ -443,7 +429,7 @@ fn inline_events(
                     ui.add_space(4.0);
                 }
                 Event::SoftBreak => {
-                    ui.label(rich(ui, " ", bold, emphasis, strike, false));
+                    ui.label(style.rich(ui, " ", false));
                 }
                 Event::HardBreak => {
                     ui.end_row();
@@ -453,6 +439,136 @@ fn inline_events(
         }
     })
     .response
+}
+
+struct InlineStyle {
+    strong: bool,
+    bold: bool,
+    emphasis: bool,
+    strike: bool,
+    font_size: Option<f32>,
+}
+impl InlineStyle {
+    fn new(strong: bool, font_size: Option<f32>) -> Self {
+        Self {
+            strong,
+            bold: strong,
+            emphasis: false,
+            strike: false,
+            font_size,
+        }
+    }
+    fn format(&mut self, event: &Event<'_>) -> bool {
+        match event {
+            Event::Start(Tag::Strong) => self.bold = true,
+            Event::End(TagEnd::Strong) => self.bold = self.strong,
+            Event::Start(Tag::Emphasis) => self.emphasis = true,
+            Event::End(TagEnd::Emphasis) => self.emphasis = false,
+            Event::Start(Tag::Strikethrough) => self.strike = true,
+            Event::End(TagEnd::Strikethrough) => self.strike = false,
+            _ => return false,
+        }
+        true
+    }
+    fn rich(&self, ui: &egui::Ui, value: &str, code: bool) -> egui::RichText {
+        let Self {
+            bold,
+            emphasis,
+            strike,
+            font_size,
+            ..
+        } = *self;
+        let family = match (code, bold, font_size) {
+            (true, _, _) => crate::appearance::MARKDOWN_CODE_FAMILY,
+            (_, true, Some(_)) => crate::appearance::MARKDOWN_STRONG_FAMILY,
+            (_, true, None) => crate::appearance::MARKDOWN_BOLD_FAMILY,
+            _ => crate::appearance::MARKDOWN_BODY_FAMILY,
+        };
+        let mut rich = egui::RichText::new(value)
+            .family(inline_family(family, value))
+            .size(font_size.unwrap_or(BODY))
+            .line_height(Some(font_size.map_or(LINE, |size| size * 1.25)));
+        if emphasis {
+            rich = rich.italics();
+        }
+        if strike {
+            rich = rich.strikethrough();
+        }
+        if code {
+            rich = rich
+                .color(INLINE_CODE)
+                .background_color(ui.visuals().code_bg_color);
+        }
+        rich
+    }
+}
+
+// A centered paragraph needs one wrapping job. Centering the bounding box of
+// left-aligned widgets leaves the final line of a wrapped paragraph off-axis.
+fn centered_text(
+    ui: &mut egui::Ui,
+    events: &[Event<'_>],
+    clicked: &RefCell<Vec<String>>,
+    mut style: InlineStyle,
+) -> Option<egui::Response> {
+    let mut job = egui::text::LayoutJob::default();
+    let mut links = Vec::new();
+    let mut link = None;
+    let mut chars = 0;
+    for event in events {
+        if style.format(event) {
+            continue;
+        }
+        let value = match event {
+            Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => continue,
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                link = Some((chars, dest_url));
+                continue;
+            }
+            Event::End(TagEnd::Link) => {
+                let (start, href) = link.take()?;
+                links.push((start..chars, href));
+                continue;
+            }
+            Event::Text(text) | Event::Code(text) => text.as_ref(),
+            Event::SoftBreak => " ",
+            Event::HardBreak => "\n",
+            // Media and math keep their own widgets and intrinsic sizes.
+            _ => return None,
+        };
+        let mut rich = style.rich(ui, value, matches!(event, Event::Code(_)));
+        if link.is_some() {
+            rich = rich.color(ui.visuals().hyperlink_color);
+        }
+        rich.append_to(
+            &mut job,
+            ui.style(),
+            egui::FontSelection::Default,
+            egui::Align::Center,
+        );
+        chars += value.chars().count();
+    }
+    job.halign = egui::Align::Center;
+    job.wrap.max_width = ui.available_width().max(1.);
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let response = ui
+        .vertical_centered(|ui| ui.add(egui::Label::new(galley.clone()).selectable(true)))
+        .inner;
+    if !links.is_empty()
+        && let Some(pos) = response.hover_pos()
+        && let Some(index) = super::text_index_at(&galley, pos - response.rect.center_top())
+        && let Some((_, href)) = links.iter().find(|(range, _)| range.contains(&index))
+    {
+        if response.clicked() {
+            clicked.borrow_mut().push(href.to_string());
+        }
+        return Some(
+            response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(href.as_ref()),
+        );
+    }
+    Some(response)
 }
 
 fn inline_family(name: &str, text: &str) -> egui::FontFamily {

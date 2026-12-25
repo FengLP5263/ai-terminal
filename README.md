@@ -6,7 +6,7 @@
 
 **在一个窗口里管理多个 Agent，随时打开对应项目的终端、文件和 Git 差异。**
 
-AI Terminal 是 Windows 原生多会话终端，支持 Codex、Claude Code、Qoder、Qoder CN、Kimi Code、ZCode 和 TRAE CLI。离开电脑后，可以在微信或飞书里继续当前会话，回到电脑直接接着聊。
+AI Terminal 是 Windows 原生多会话终端，支持 Codex、Claude Code、Qoder、Qoder CN、Kimi Code、ZCode、TRAE CLI 和 Antigravity CLI。部分 Agent 支持远程对话，离开电脑后能用微信或飞书接着聊，回来后可在原终端继续。
 
 [![GitHub Release](https://img.shields.io/github/v/release/FengLP5263/ai-terminal?label=release)](https://github.com/FengLP5263/ai-terminal/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#快速开始)
@@ -126,6 +126,7 @@ AI Terminal 使用你已安装的 Windows CLI。登录、模型、权限和对�
 | <img src="assets/readme/agent-kimi.png" width="32" height="32" alt="Kimi Code CLI"> | [Kimi Code CLI](https://www.kimi.com/code/docs/) | `kimi` | 原生事件 |
 | <img src="assets/readme/agent-zcode.png" width="32" height="32" alt="ZCode"> | [ZCode](https://zcode.z.ai/) | `zcode` | 部分事件支持 hook |
 | <img src="assets/readme/agent-trae.png" width="32" height="32" alt="TRAE CLI"> | [TRAE CLI](https://docs.trae.cn/cli_about-trae-code-cli-2) | `traecli` | 需在 CLI 内审查 hook 信任 |
+| <img src="assets/readme/agent-antigravity.png" width="32" height="32" alt="Antigravity CLI"> | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy` | 会话级状态栏通知 |
 
 状态来自 CLI 的生命周期通知、会话级 hook 和进程退出。没有收到通知时会显示「等待任务通知」。安装或升级后，请在新启动的 CLI 中检查集成，并按需审查 hook。
 
@@ -135,6 +136,7 @@ AI Terminal 使用你已安装的 Windows CLI。登录、模型、权限和对�
 - **Codex** 默认使用原生生命周期通知。旧版可在独立模式下使用兼容 hook，独立模式不支持远程对话。
 - **Kimi Code** 通过受管进程的 OSC 7501 通知报告工作、等待、完成和失败。显式设置 `PI_PROGRAM_STATUS=0` 会关闭通知。
 - **TRAE CLI** 按企业版 CLI 接入，需要相应的企业账号和 PAT。启动后在 `/hooks` 中审查信任。远端服务可能不支持本机 hook。
+- **Antigravity CLI** 用 `agy` 启动，`agy --continue` 继续最近的对话，`agy --conversation ID` 恢复指定对话。AI Terminal 通过[状态栏](https://antigravity.google/docs/cli/statusline/)接收状态，保留已有的自定义状态栏和显式 `--settings`。暂不支持远程对话。
 - **ZCode** 测试使用社区发行的 [zcode-app-cli](https://github.com/kingsword09/zcode-cli) 3.17.2-44 和运行时 0.17.1，可报告开始、工具调用、提问和完成。部分等待、中断和失败可能停留在上一次状态。已有自定义 hook、MCP 或插件配置、配置不兼容或已设置 `ZCODE_CLI_SETTINGS_FILE` 时会跳过接入。
 
 </details>

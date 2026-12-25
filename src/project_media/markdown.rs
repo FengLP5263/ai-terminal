@@ -5,6 +5,7 @@ use crate::{
     git::{PatchKind, PatchLine, syntax},
     project_files::plain_content,
 };
+pub(super) use html::ImageSpec;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::collections::BTreeSet;
 use unicode_segmentation::UnicodeSegmentation;
@@ -51,6 +52,29 @@ fn code_path(info: &str) -> String {
     )
 }
 
+fn remote_image_url(source: &str) -> Option<url::Url> {
+    if source.len() > 4096
+        || !source.get(..8)?.eq_ignore_ascii_case("https://")
+        || source.contains(['\\', '\r', '\n', '\0'])
+    {
+        return None;
+    }
+    let mut url = url::Url::parse(source).ok()?;
+    let domain = url.domain()?.trim_end_matches('.');
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || !domain.contains('.')
+        || domain.ends_with(".localhost")
+        || domain.ends_with(".local")
+        || domain.ends_with(".invalid")
+    {
+        return None;
+    }
+    url.set_fragment(None);
+    Some(url)
+}
+
 pub fn prepare_markdown(
     root: &Path,
     document: &Path,
@@ -66,6 +90,7 @@ pub fn prepare_markdown(
         has_emoji: text.graphemes(true).any(crate::ui_text::is_emoji),
         links: vec![],
         images: BTreeMap::new(),
+        remote_images: BTreeMap::new(),
         code: vec![],
         code_sources: vec![],
         code_marker: marker.clone(),
@@ -316,6 +341,16 @@ pub fn prepare_markdown(
         }
         let spec = html.images.get(&uri);
         let source = spec.map_or(uri.as_str(), |spec| spec.source.as_str());
+        // Only record the reference here. Source views, indexers and file reads
+        // do not trigger network traffic.
+        if md.remote_images.len() < MAX_INLINE_IMAGES
+            && let Some(url) = remote_image_url(source)
+        {
+            let mut image = spec.cloned().unwrap_or_default();
+            image.source = url.into();
+            md.remote_images.insert(uri, image);
+            continue;
+        }
         let image = local_target(document, source)
             .and_then(|path| {
                 if decoded_images >= MAX_INLINE_IMAGES {
@@ -355,4 +390,34 @@ pub fn prepare_markdown(
     }
     md.links = links.into_iter().collect();
     Ok(Some(md))
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+
+    #[test]
+    fn https_images_preserve_the_query_without_allowing_credentials_or_local_targets() {
+        let address = "https://example.org/badge?key=a%20b&color=blue";
+        assert_eq!(
+            remote_image_url(&format!("{address}#fragment"))
+                .unwrap()
+                .as_str(),
+            address
+        );
+        for blocked in [
+            "http://example.org/test",
+            "https://localhost/test",
+            "https://host.local/icon",
+            "https://127.0.0.1/file",
+            "https://[::1]/file",
+            "https://user:pass@example.org/a",
+            "https://example.org:8443/file",
+            "file:///c:/local",
+            "data:image/svg+xml,...",
+        ] {
+            assert!(remote_image_url(blocked).is_none(), "{blocked}");
+        }
+        assert!(decode_remote_image(b"<html>server error</html>").is_err());
+    }
 }

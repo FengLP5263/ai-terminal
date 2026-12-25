@@ -4,6 +4,12 @@
 
 # Markdown 渲染样例 🧪
 
+把预览区调窄，检查中英文段落的每一行都与图标居中对齐。Each line should remain centered after wrapping.
+
+[![GitHub Release](https://img.shields.io/github/v/release/FengLP5263/ai-terminal?label=release)](#表格)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](验收指南.md)
+[![License](https://img.shields.io/badge/license-MIT-5c8a66)](验收指南.en.md)
+
 中英文与彩色 emoji · [跳到表格](#表格) · [本地验收指南](验收指南.md)
 
 </div>

@@ -1,4 +1,3 @@
-mod http;
 mod install;
 mod package;
 mod release;

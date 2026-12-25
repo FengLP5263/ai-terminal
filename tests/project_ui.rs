@@ -2250,6 +2250,81 @@ fn cross_file_fragments_reach_markdown_and_html_sections_after_tab_switch() {
 }
 
 #[test]
+fn markdown_centers_wrapped_lines_and_keeps_fallback_links_in_the_whole_pane() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let prose = "从这里继续对话。Center each wrapped line in a narrow window. ".repeat(3);
+    let source = format!(
+        "<div align=\"center\">\n\n{prose}\n\n\
+        [![GitHub Release](https://example.invalid/missing)](https://example.org/latest)\n\
+        [![License](https://example.invalid/also-missing)](src/app.rs)\n\n\
+        </div>\n\n![Unavailable](https://example.invalid/unavailable.png)\n\n{}",
+        "More content\n\n".repeat(50)
+    );
+    std::fs::write(f.root.path().join("README.md"), source).unwrap();
+    f.client.open_file(Path::new("README.md"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    for (language, zoom) in [(Language::ZhCn, 1.0), (Language::En, 1.33)] {
+        i18n::apply(&f.ctx, language);
+        f.ctx.set_zoom_factor(zoom);
+        for width in [390., 900.] {
+            for _ in 0..3 {
+                f.frame(vec![], width);
+            }
+            let output = f.frame(vec![], width);
+            let text = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == prose.trim() => Some(t),
+                    _ => None,
+                })
+                .expect("centered prose");
+            assert!(text.galley.rows.len() > 1);
+            for row in &text.galley.rows {
+                let center = text.pos.x + row.rect().center().x;
+                assert!(
+                    (center - width / 2.).abs() < 1.,
+                    "off-center: {center} / {width}"
+                );
+            }
+            assert!(text_rect(&output, "Unavailable").is_some());
+            let release = text_rect(&output, "GitHub Release").unwrap();
+            let license = text_rect(&output, "License").unwrap();
+            let pos = release.center();
+            for pressed in [true, false] {
+                let frame = f.frame(
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                    width,
+                );
+                assert_eq!(text_rect(&frame, "GitHub Release"), Some(release));
+                assert_eq!(text_rect(&frame, "License"), Some(license));
+                assert_eq!(frame.platform_output.commands.iter().any(|cmd|matches!(cmd,egui::OutputCommand::OpenUrl(url) if url.url=="https://example.org/latest")),!pressed);
+            }
+            let after = f.frame(vec![Event::PointerGone], width);
+            assert_eq!(text_rect(&after, "GitHub Release"), Some(release));
+        }
+    }
+    // An inline galley includes the preceding widgets in its bounding box.
+    let license = text_rect(&f.frame(vec![], 900.), "License").unwrap();
+    f.click(egui::pos2(license.right() - 5., license.center().y), 900.);
+    assert_eq!(
+        f.client.file.as_ref().unwrap().path,
+        Path::new("src/app.rs")
+    );
+}
+
+#[test]
 fn markdown_centered_navigation_scrolls_to_a_generated_section_anchor() {
     let mut f = Fixture::new();
     f.files_open = false;

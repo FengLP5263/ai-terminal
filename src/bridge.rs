@@ -157,6 +157,84 @@ fn send_inner(
     Ok(())
 }
 
+/// Antigravity pipes a snapshot to statusLine. Only consume lifecycle metadata;
+/// no transcript, model data, credentials, or output goes through the reply channel.
+pub fn report_antigravity() {
+    #[derive(Deserialize)]
+    struct Snapshot {
+        agent_state: String,
+        #[serde(default)]
+        tool_confirmation_pending: bool,
+        conversation_id: Option<String>,
+        session_id: Option<String>,
+        conversation_title: Option<String>,
+    }
+    let Ok(frame) = serde_json::from_reader::<_, Snapshot>(std::io::stdin().take(1024 * 1024))
+    else {
+        return;
+    };
+    let (Ok(endpoint), Ok(token), Ok(local_id), Ok(generation)) = (
+        std::env::var("AI_TERMINAL_ENDPOINT"),
+        std::env::var("AI_TERMINAL_TOKEN"),
+        std::env::var("AI_TERMINAL_SESSION"),
+        std::env::var("AI_TERMINAL_GENERATION"),
+    ) else {
+        return;
+    };
+    let id = frame
+        .conversation_id
+        .or(frame.session_id)
+        .unwrap_or_default();
+    if !id.is_empty()
+        && crate::control::resume_arguments(crate::model::Agent::Antigravity, &id).is_err()
+    {
+        return;
+    }
+    let state = if frame.tool_confirmation_pending {
+        "confirmation"
+    } else {
+        &frame.agent_state
+    };
+    if !matches!(
+        state,
+        "working"
+            | "tool_use"
+            | "reviewing"
+            | "confirmation"
+            | "idle"
+            | "error"
+            | "authenticating"
+            | "initializing"
+    ) {
+        return;
+    }
+    let event = HookEvent {
+        invocation: std::env::var("AI_TERMINAL_INVOCATION")
+            .ok()
+            .filter(|s| !s.is_empty()),
+        process_id: None,
+        parent_invocation: None,
+        console_processes: None,
+        event_id: uuid::Uuid::new_v4().to_string(),
+        local_id,
+        generation,
+        name: "AntigravityStatus".into(),
+        session_id: id,
+        session_title: frame
+            .conversation_title
+            .filter(|s| s.chars().count() <= 128 && !s.chars().any(char::is_control)),
+        turn_id: None,
+        tool_name: None,
+        tool_use_id: None,
+        notification_type: Some(state.to_owned()),
+        permission_mode: None,
+        source: Some("agy".into()),
+        exit_code: None,
+        background_running: false,
+    };
+    let _ = send(&endpoint, &token, event);
+}
+
 /// Runs before GUI initialization. Does not load fonts, GPU, user configs or API keys.
 pub fn report_hook() {
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {

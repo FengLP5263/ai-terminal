@@ -251,9 +251,11 @@ impl Session {
         self.title_lookup_target().as_ref() == Some(target) && self.adopt_agent_title(title)
     }
     fn adopt_hook_title(&mut self, event: &HookEvent) -> bool {
-        if self.display_agent() != Agent::Claude
-            || !matches!(event.name.as_str(), "SessionStart" | "UserPromptSubmit")
-            || self.status.session_id.as_deref() != Some(event.session_id.as_str())
+        if !matches!(
+            (self.display_agent(), event.name.as_str()),
+            (Agent::Claude, "SessionStart" | "UserPromptSubmit")
+                | (Agent::Antigravity, "AntigravityStatus")
+        ) || self.status.session_id.as_deref() != Some(event.session_id.as_str())
         {
             return false;
         }
@@ -416,6 +418,7 @@ impl Session {
                     Some("kimi") => Agent::Kimi,
                     Some("zcode") => Agent::ZCode,
                     Some("traecli") => Agent::Trae,
+                    Some("agy") => Agent::Antigravity,
                     _ => return false,
                 };
                 let Some(invocation) = event.invocation.clone() else {
@@ -475,6 +478,17 @@ impl Session {
                 self.agent_ended();
                 return true;
             }
+        }
+        if self.display_agent() == Agent::Antigravity {
+            let previous = self.status.session_id.clone();
+            let accepted = self.status.apply_antigravity(event, viewing);
+            if accepted && previous.is_some() && self.status.session_id != previous {
+                self.pasted_images.clear();
+            }
+            return accepted;
+        }
+        if event.name == "AntigravityStatus" {
+            return false;
         }
         let previously_observed_conversation = self.status.last_event.is_some();
         let accepted = if matches!(self.display_agent(), Agent::QoderCn | Agent::Qoder) {
@@ -4904,6 +4918,51 @@ Send-State 'state=clear'; Wait-Step 5
     }
 
     #[test]
+    fn agy_snapshots_follow_only_the_live_invocation_and_do_not_infer_completion() {
+        let mut session = Session::new(SessionSpec {
+            id: "agy".into(),
+            name: "shell".into(),
+            directory: PathBuf::new(),
+            agent: Agent::Shell,
+            agent_session_id: None,
+            color: None,
+        });
+        session.unnamed = true;
+        assert!(session.event(&shell_metadata("ShellAgentStarted", "live", "agy"), false));
+        let mut frame = shell_metadata("AntigravityStatus", "previous", "agy");
+        frame.session_id = "first".into();
+        frame.notification_type = Some("working".into());
+        assert!(!session.event(&frame, false));
+        frame.invocation = Some("live".into());
+        frame.session_title = Some("Notebook".into());
+        assert!(session.event(&frame, false));
+        assert!(session.adopt_hook_title(&frame));
+        assert_eq!(session.spec.name, "Notebook");
+        assert_eq!(session.status.activity, Activity::Working);
+        for (name, expected) in [
+            ("tool_use", Activity::Working),
+            ("confirmation", Activity::Waiting),
+            ("idle", Activity::Idle),
+            ("error", Activity::Failed),
+        ] {
+            frame.notification_type = Some(name.into());
+            assert!(session.event(&frame, false));
+            assert_eq!(session.status.activity, expected);
+            assert_eq!(session.status.unread, expected == Activity::Failed);
+        }
+        session.status.acknowledge();
+        assert!(session.event(&frame, false));
+        assert!(!session.status.unread);
+        frame.session_id = "second".into();
+        frame.notification_type = Some("idle".into());
+        assert!(session.event(&frame, false));
+        assert_eq!(session.status.session_id.as_deref(), Some("second"));
+        assert!(session.event(&shell_metadata("ShellAgentEnded", "live", "agy"), false));
+        assert!(!session.event(&frame, false));
+        assert_eq!(session.display_agent(), Agent::Shell);
+    }
+
+    #[test]
     fn identity_only_agents_are_recognized_without_invented_status() {
         let mut session = Session::new(SessionSpec {
             id: "identity-only".into(),
@@ -4917,6 +4976,7 @@ Send-State 'state=clear'; Wait-Step 5
             ("kimi", Agent::Kimi),
             ("zcode", Agent::ZCode),
             ("traecli", Agent::Trae),
+            ("agy", Agent::Antigravity),
             ("qoder", Agent::Qoder),
         ] {
             assert!(session.event(&shell_metadata("ShellAgentStarted", source, source), false));

@@ -36,24 +36,26 @@ fn check(ok: i32) -> io::Result<()> {
     }
 }
 
-pub(super) struct ResponseLimits {
+pub(crate) struct ResponseLimits {
     bytes: usize,
     duration: Duration,
     receive_timeout_ms: i32,
     retries: usize,
+    anonymous: bool,
 }
 
 impl ResponseLimits {
-    pub(super) fn manifest(bytes: usize) -> Self {
+    pub(crate) fn manifest(bytes: usize) -> Self {
         Self {
             bytes,
             duration: Duration::from_secs(60),
             receive_timeout_ms: 15_000,
             retries: 0,
+            anonymous: false,
         }
     }
 
-    pub(super) fn archive(bytes: usize) -> Self {
+    pub(crate) fn archive(bytes: usize) -> Self {
         // A slow connection can make steady progress for several minutes.
         // WinHTTP still applies its shorter timeout to stalled network operations.
         Self {
@@ -61,10 +63,11 @@ impl ResponseLimits {
             duration: Duration::from_secs(20 * 60),
             receive_timeout_ms: 45_000,
             retries: 3,
+            anonymous: false,
         }
     }
 
-    pub(super) fn with_budget(mut self, duration: Duration, retries: usize) -> Self {
+    pub(crate) fn with_budget(mut self, duration: Duration, retries: usize) -> Self {
         self.duration = duration;
         self.retries = retries;
         self
@@ -91,7 +94,25 @@ impl ResponseLimits {
     }
 }
 
-pub(super) fn get(
+/// Public document resources never inherit credentials or follow redirects.
+pub(crate) fn image(url: &url::Url, bytes: usize) -> io::Result<Vec<u8>> {
+    let limits = ResponseLimits {
+        bytes,
+        duration: Duration::from_secs(12),
+        receive_timeout_ms: 5_000,
+        retries: 0,
+        anonymous: true,
+    };
+    let host = url.domain().ok_or(io::ErrorKind::InvalidInput)?;
+    get(
+        host,
+        &url[url::Position::BeforePath..url::Position::AfterQuery],
+        limits,
+        |_| {},
+    )
+}
+
+pub(crate) fn get(
     host: &str,
     path: &str,
     limits: ResponseLimits,
@@ -181,11 +202,23 @@ fn receive(
             ptr::null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        let redirect = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        let (option, value) = if limits.anonymous {
+            (
+                WINHTTP_OPTION_DISABLE_FEATURE,
+                WINHTTP_DISABLE_COOKIES
+                    | WINHTTP_DISABLE_REDIRECTS
+                    | WINHTTP_DISABLE_AUTHENTICATION,
+            )
+        } else {
+            (
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+            )
+        };
         check(WinHttpSetOption(
             request.0,
-            WINHTTP_OPTION_REDIRECT_POLICY,
-            (&redirect as *const u32).cast(),
+            option,
+            (&value as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         ))?;
         check(WinHttpSendRequest(

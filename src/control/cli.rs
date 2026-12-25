@@ -47,7 +47,7 @@ Usage: ai-terminal-cli [--data-dir PATH] [--json] COMMAND
   session move ID --before ID|--after ID
   session start ID [--activate]            Start its Shell, optionally switching
   session activate ID                      Open and switch to its Shell
-  session run ID --agent codex|claude|qoder|qodercn|kimi|zcode|trae [--activate]
+  session run ID --agent codex|claude|qoder|qodercn|kimi|zcode|trae|agy [--activate]
   session resume ID --agent NAME --conversation-id AGENT_ID [--activate]
   session close ID [--force]               Running sessions require --force
   group list
@@ -161,6 +161,7 @@ pub fn agent(value: &str) -> ApiResult<Agent> {
         "kimi" => Ok(Agent::Kimi),
         "zcode" => Ok(Agent::ZCode),
         "trae" | "traecli" => Ok(Agent::Trae),
+        "agy" | "antigravity" => Ok(Agent::Antigravity),
         _ => Err(invalid("Unknown Agent")),
     }
 }

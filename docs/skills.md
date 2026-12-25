@@ -29,6 +29,8 @@ python scripts/skill_bundle.py verify --path output/skills/<技能包文件名>.
 
 独立 ZIP 含 ai-terminal/、LICENSE.txt 和可回读的 SHA-256 manifest。完整 Windows 软件 ZIP 也携带 CLI 与技能目录。历史安装包没有 CLI 时，应先使用支持此接口的版本；安装 Skill 不会给旧管理器补接口。
 
+Skill 0.22.0 增加了 Antigravity CLI 的启动和历史恢复用法。请配合 AI Terminal 0.38.0 或更高版本使用 `--agent agy`。
+
 Skill 0.21.0 提供[远程对话命令](cli.md#远程对话与附件)的用法。先核对本机 CLI 帮助与 capabilities.im_routing。按需用 im targets 列出对话，用 im bind 选择目标，再用 im status 核对结果。用户要求发送文件时，先用 im current 确认本轮可回传，再用 im send-file 投递并核对结果。
 
 ## 使用场景

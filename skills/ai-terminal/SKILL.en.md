@@ -36,6 +36,7 @@ The preview CLI defaults to its own preview data directory when no instance is i
 1. Inspect existing metadata and resolve target UUIDs. Keep changes within the user's requested scope.
 2. Use workspace apply for multiple metadata changes. Preview with dry-run and optionally commit with if_revision. Validation errors change nothing. Preview UUIDs are provisional; use actual commit results.
 3. New sessions are unstarted. Use session run separately when Agent startup is requested, or session start for a Shell. run requires a session without a running terminal, preventing commands from being injected into an interactive CLI.
+   For Antigravity CLI, use `--agent agy` with session run or session resume. Check the conversation ID first. An idle snapshot alone cannot verify a completed task.
    To continue existing work, first resolve its Agent conversation ID and follow the session reference. An empty Agent or process_started receipt does not establish that the original conversation was restored.
 4. Check both exit status and JSON ok/error. A launch receipt means the process was created, not that login, hooks, the model or a task are ready. Runtime status still comes from native lifecycle events.
 5. Read back the session/workspace and report actual sessions, groups, ordering and launch results.

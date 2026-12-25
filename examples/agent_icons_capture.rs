@@ -2,13 +2,14 @@
 use ai_terminal::{appearance, model::Agent, sidebar::Icons};
 use std::path::PathBuf;
 
-const AGENTS: [(&str, Agent); 6] = [
+const AGENTS: [(&str, Agent); 7] = [
     ("codex", Agent::Codex),
     ("claude", Agent::Claude),
     ("qoder-cn", Agent::QoderCn),
     ("kimi", Agent::Kimi),
     ("zcode", Agent::ZCode),
     ("trae", Agent::Trae),
+    ("antigravity", Agent::Antigravity),
 ];
 
 struct Capture {

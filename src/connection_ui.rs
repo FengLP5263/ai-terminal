@@ -41,6 +41,8 @@ pub fn show(ui: &mut egui::Ui, agent: Agent, status: &Status) -> egui::Response 
                     ui.label(crate::i18n::tr(ui.ctx(),"Qoder / Qoder CN 通过本次启动的 --settings 接入任务 hook。请在 CLI 中自行确认目录信任，再检查 /hooks；手动传入 --settings 时沿用你的配置。","Qoder / Qoder CN uses task hooks from session-scoped --settings. Review directory trust in the CLI and check /hooks; explicit --settings preserves your configuration."));
                 } else if agent == Agent::Kimi {
                     ui.label(crate::i18n::tr(ui.ctx(),"Kimi Code 2.5.0 的受管 kimi 入口启用原生生命周期通知。登录与目录信任由你在 CLI 内处理；已有进程需退出后重新启动。","The managed kimi entry enables native lifecycle events in Kimi Code 2.5.0. Review login and workspace trust in the CLI; restart existing processes to apply integration."));
+                } else if agent == Agent::Antigravity {
+                    ui.label(crate::i18n::tr(ui.ctx(),"通过 agy 的会话级 statusLine 接收状态。已有自定义状态栏或手动传入 --settings 时保留你的设置。","Uses a session-only agy statusLine. Existing custom status lines and explicit --settings are preserved."));
                 } else if agent == Agent::Trae {
                     ui.label(crate::i18n::tr(ui.ctx(),"TRAE 通过本次启动的 -c 参数接入任务 hook。请在 /hooks 中审查信任；不修改用户或项目配置。","TRAE uses invocation-scoped -c task hooks. Review trust in /hooks; user and project files are not edited."));
                 } else if agent == Agent::ZCode {

@@ -20,6 +20,26 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+// Resolve a glyph rather than the closest insertion point, including the
+// right half of the last character of a link and excluding empty row margins.
+fn text_index_at(galley: &egui::Galley, offset: egui::Vec2) -> Option<usize> {
+    let row = galley
+        .rows
+        .iter()
+        .find(|row| row.rect().contains(offset.to_pos2()))?;
+    let cursor = galley.cursor_from_pos(offset);
+    Some(
+        if offset.x < galley.pos_from_cursor(cursor).left()
+            && cursor.index.0 > 0
+            && offset.x > row.rect().left()
+        {
+            cursor.index.0 - 1
+        } else {
+            cursor.index.0
+        },
+    )
+}
+
 type Images = BTreeMap<String, Result<Arc<egui::ColorImage>, String>>;
 #[derive(Default)]
 struct PreparedImages(Mutex<Images>);
@@ -493,10 +513,17 @@ impl View {
     }
     fn show_rich_document(&mut self, ui: &mut egui::Ui, path: &Path) {
         ui.style_mut().override_font_id = None;
-        // Reserve the scrollbar gutter only on pages that scroll, outside the text insets.
+        // The Markdown right inset can accommodate the floating scrollbar.
+        // Reserving its width again shifts the reading column off center.
+        let document = self.document.as_ref().unwrap();
+        let inset = 52.0_f32.min((ui.available_width() - 64.0).max(0.0) / 2.0);
         let scroll = &mut ui.spacing_mut().scroll;
         scroll.floating = true;
-        scroll.floating_allocated_width = 15.0;
+        scroll.floating_allocated_width = if document.html.is_some() {
+            15.0
+        } else {
+            (15.0 - inset).max(0.0)
+        };
         // Inherit the thin resting width from the editor style, keeping the full grab zone.
         scroll.bar_width = 9.0;
         scroll.dormant_handle_opacity = 0.15;
@@ -505,7 +532,6 @@ impl View {
         scroll.active_background_opacity = 0.0;
         scroll.bar_inner_margin = 6.0;
         scroll.bar_outer_margin = 0.0;
-        let document = self.document.as_ref().unwrap();
         let target = self.pending_anchor.take();
         let mut links = vec![];
         chrome::scroll(
@@ -521,7 +547,6 @@ impl View {
                 // Qoder's bundled Code-OSS markdown.css applies 26px on both html and body.
                 // Shrink only when the pane cannot fit the two insets and a word.
                 let available = ui.available_width();
-                let inset = 52.0_f32.min((available - 64.0).max(0.0) / 2.0);
                 let width = (available - 2.0 * inset).max(1.0);
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                 ui.horizontal_top(|ui| {

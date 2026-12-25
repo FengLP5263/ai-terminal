@@ -12,6 +12,7 @@
 | Kimi Code CLI | Public `kimi` entry. CLI owns models, login and configuration. Stable 0.4.7 has identity only; 0.4.8 preview adds task events as described below. |
 | ZCode CLI | Public `zcode` entry; tested with community zcode-app-cli. The distribution owns configuration/authentication. Distinguish community/official results and preview limitations below. |
 | TRAE CLI | Public `traecli` entry. CLI owns models, login and configuration. Stable 0.4.7 has identity only; 0.4.8 preview adds session hooks as described below. |
+| Antigravity CLI | Public `agy` launcher. [Session-scoped --settings](https://antigravity.google/docs/cli/reference/) enables [statusLine](https://antigravity.google/docs/cli/statusline/) unless the status line is customized or --settings is explicit. |
 | PowerShell | Ordinary Windows shell. The manager owns its session process tree, not the user's profile; do not infer AI status. |
 | Git Bash | Optional Git for Windows installation. Load system/user startup configuration before adding session-scoped directory notifications and Agent entries; do not edit user files. When absent, explicitly offer available PowerShell/CMD. WSL and other Bash distributions are not substituted. |
 | User working directory | The user and that project's rules own its contents. Opening it does not authorize modifying its code. |
@@ -59,7 +60,9 @@ Recognize the installed public entries `kimi`, `zcode` and `traecli`. Session sh
 
 Installed versions checked for this release are Kimi Code 2.5.0, TRAE CLI 0.213.1 public, and the community zcode-app-cli 3.17.2-44 with runtime 0.17.1. The latter is an independent community terminal frontend, not Z.ai's official standalone CLI distribution; its startup check does not establish compatibility of other ZCode builds. Product-icon provenance is independent of the installed CLI distribution and is recorded per file in assets/icons/SOURCE.json.
 
-Native shell_switch_probe modes `kimi`, `zcode`, `traecli` launch the selected installed entry in a fresh manager workspace, capture startup, and focus the empty terminal and cancel only their own CLI with Esc/Ctrl+C before checking the return-to-shell capture. They never submit a model prompt or accept directory/hook trust. Real startup, synthetic lifecycle and paid model rounds remain separate evidence.
+Native shell_switch_probe modes `kimi`, `zcode`, `traecli`, and `agy` launch the selected installed entry in a fresh manager workspace, capture startup, and focus the empty terminal and cancel only their own CLI with Esc/Ctrl+C before checking the return-to-shell capture. They never submit a model prompt or accept directory/hook trust. Real startup, synthetic lifecycle and paid model rounds remain separate evidence.
+
+Antigravity CLI uses `agy` from PATH or `%LOCALAPPDATA%/agy/bin`, never the desktop editor. Only interactive sessions use the temporary statusLine command. The helper consumes conversation ID, title, state and pending tool confirmation and writes no output. Idle can follow cancellation, so it does not indicate completion. No IM forwarding is attempted without a correlated final response.
 
 ## 0.4.8 preview integration
 

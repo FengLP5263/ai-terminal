@@ -6,7 +6,7 @@
 
 **Manage multiple agents in one window, each with its own terminals, files and Git diffs.**
 
-AI Terminal is a native Windows terminal for Codex, Claude Code, Qoder, Qoder CN, Kimi Code, ZCode and TRAE CLI. Continue a session through WeChat or Feishu and pick up where you left off at your desk.
+AI Terminal is a native Windows terminal for Codex, Claude Code, Qoder, Qoder CN, Kimi Code, ZCode, TRAE CLI and Antigravity CLI. Continue a supported session through WeChat or Feishu and pick up where you left off at your desk.
 
 [![GitHub Release](https://img.shields.io/github/v/release/FengLP5263/ai-terminal?label=release)](https://github.com/FengLP5263/ai-terminal/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#quick-start)
@@ -126,6 +126,7 @@ AI Terminal uses the Windows CLIs you install. Each CLI manages login, models, p
 | <img src="assets/readme/agent-kimi.png" width="32" height="32" alt="Kimi Code CLI"> | [Kimi Code CLI](https://www.kimi.com/code/docs/) | `kimi` | Native events |
 | <img src="assets/readme/agent-zcode.png" width="32" height="32" alt="ZCode"> | [ZCode](https://zcode.z.ai/) | `zcode` | Partial hook support |
 | <img src="assets/readme/agent-trae.png" width="32" height="32" alt="TRAE CLI"> | [TRAE CLI](https://docs.trae.cn/cli_about-trae-code-cli-2) | `traecli` | Hooks require review in the CLI |
+| <img src="assets/readme/agent-antigravity.png" width="32" height="32" alt="Antigravity CLI"> | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy` | Session status line |
 
 Status comes from explicit CLI lifecycle events, session hooks and process exits. Until an event arrives, the session shows **Awaiting task events**. Start a fresh CLI after installation or an upgrade and review hook trust when prompted.
 
@@ -135,6 +136,7 @@ Status comes from explicit CLI lifecycle events, session hooks and process exits
 - **Codex** uses native lifecycle events by default. Older versions can use compatible hooks in standalone mode. That mode cannot connect to remote chat.
 - **Kimi Code** reports activity, waiting, completion and failure via OSC 7501 in the managed process. An explicit `PI_PROGRAM_STATUS=0` disables it.
 - **TRAE CLI** integration was tested for the enterprise CLI. It requires an eligible enterprise account and PAT. Review trust in `/hooks` at startup. A remote service may not support local hooks.
+- **Antigravity CLI** starts with `agy`. Use `agy --continue` for the latest conversation or `agy --conversation ID` for a specific one. AI Terminal uses the [status line](https://antigravity.google/docs/cli/statusline/) when available. It preserves custom status lines and explicit `--settings`. Remote chat is unavailable for this Agent.
 - **ZCode** was tested with the community [zcode-app-cli](https://github.com/kingsword09/zcode-cli) 3.17.2-44 and runtime 0.17.1. It can report start, tool use, questions and completion. Some waits, interruptions and failures may leave the previous status visible. AI Terminal skips injection if it finds custom hooks, MCP or plugin settings, an incompatible configuration or an explicit `ZCODE_CLI_SETTINGS_FILE`.
 
 </details>

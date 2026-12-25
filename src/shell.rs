@@ -43,6 +43,7 @@ pub fn build_agent_with_arguments(
         Agent::Kimi => "kimi.exe",
         Agent::ZCode => "zcode.exe",
         Agent::Trae => "traecli.exe",
+        Agent::Antigravity => "agy.exe",
         _ => return Err("Choose an Agent; use session start for a Shell".into()),
     };
     CliSearch::current().resolve(agent)?;
@@ -112,6 +113,7 @@ pub fn build(
         (Agent::Kimi, "kimi.exe", "AI_TERMINAL_REAL_KIMI"),
         (Agent::ZCode, "zcode.exe", "AI_TERMINAL_REAL_ZCODE"),
         (Agent::Trae, "traecli.exe", "AI_TERMINAL_REAL_TRAE"),
+        (Agent::Antigravity, "agy.exe", "AI_TERMINAL_REAL_AGY"),
         (
             Agent::Shell,
             "powershell.exe",
@@ -283,6 +285,8 @@ pub fn shim_agent() -> Option<Agent> {
         Some(Agent::ZCode)
     } else if name.eq_ignore_ascii_case(std::ffi::OsStr::new("traecli")) {
         Some(Agent::Trae)
+    } else if name.eq_ignore_ascii_case(std::ffi::OsStr::new("agy")) {
+        Some(Agent::Antigravity)
     } else if name.eq_ignore_ascii_case(std::ffi::OsStr::new("powershell")) {
         Some(Agent::Shell)
     } else if name.eq_ignore_ascii_case(std::ffi::OsStr::new("cmd")) {
@@ -335,6 +339,7 @@ fn notice(name: &str, agent: Agent, invocation: &str, exit_code: Option<i32>) {
                 Agent::Kimi => "kimi",
                 Agent::ZCode => "zcode",
                 Agent::Trae => "traecli",
+                Agent::Antigravity => "agy",
                 Agent::Shell => "powershell",
                 Agent::Cmd => "cmd",
                 Agent::Bash => "bash",
@@ -464,6 +469,7 @@ pub fn run_agent(agent: Agent, args: Vec<OsString>) -> i32 {
             Agent::Kimi => "AI_TERMINAL_REAL_KIMI",
             Agent::ZCode => "AI_TERMINAL_REAL_ZCODE",
             Agent::Trae => "AI_TERMINAL_REAL_TRAE",
+            Agent::Antigravity => "AI_TERMINAL_REAL_AGY",
             _ => return Err("不是 Agent 类型".into()),
         };
         let binary = std::env::var_os(key)
@@ -501,8 +507,9 @@ pub fn run_agent(agent: Agent, args: Vec<OsString>) -> i32 {
         let explicit_settings = args
             .iter()
             .any(|arg| arg == "--settings" || arg.to_string_lossy().starts_with("--settings="));
-        let injected = if matches!(agent, Agent::Claude | Agent::QoderCn | Agent::Qoder)
-            && explicit_settings
+        let injected = if (matches!(agent, Agent::Claude | Agent::QoderCn | Agent::Qoder)
+            && explicit_settings)
+            || (agent == Agent::Antigravity && !launch::antigravity_interactive(&args))
         {
             Vec::new()
         } else if agent == Agent::Codex && args.iter().any(|arg| arg == "--no-daemon") {

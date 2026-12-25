@@ -139,23 +139,10 @@ impl Reader<'_> {
         let origin = pos2(egui::lerp(rect.x_range(), align.to_factor()), rect.top());
         if let Some(pos) = response.hover_pos() {
             let offset = pos - origin;
-            if let Some(row) = galley
-                .rows
-                .iter()
-                .find(|row| row.rect().contains(offset.to_pos2()))
+            if let Some(index) = super::text_index_at(&galley, offset)
+                && let Some((_, href)) = p.links.iter().find(|(range, _)| range.contains(&index))
             {
-                let cursor = galley.cursor_from_pos(offset);
-                let index = if offset.x < galley.pos_from_cursor(cursor).left()
-                    && cursor.index.0 > 0
-                    && offset.x > row.rect().left()
-                {
-                    cursor.index.0 - 1
-                } else {
-                    cursor.index.0
-                };
-                if let Some((_, href)) = p.links.iter().find(|(range, _)| range.contains(&index)) {
-                    self.link(response, href);
-                }
+                self.link(response, href);
             }
         }
         ui.painter().galley(origin, galley, Color32::BLACK);

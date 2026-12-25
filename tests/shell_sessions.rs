@@ -242,6 +242,7 @@ fn agent_roundtrip(kind: Agent) {
         "AI_TERMINAL_REAL_KIMI",
         "AI_TERMINAL_REAL_ZCODE",
         "AI_TERMINAL_REAL_TRAE",
+        "AI_TERMINAL_REAL_AGY",
     ] {
         plan.environment
             .insert(key.into(), fake.to_string_lossy().into_owned());
@@ -282,6 +283,8 @@ fn agent_roundtrip(kind: Agent) {
         ("kimi", "kimi"),
         ("zcode", "zcode"),
         ("traecli", "traecli"),
+        ("agy", "agy"),
+        ("agy --settings=custom-settings.json", "agy"),
     ] {
         terminal.process_command(BackendCommand::Write(format!("{agent}\r").into_bytes()));
         let began = bridge

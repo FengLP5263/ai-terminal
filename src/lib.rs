@@ -30,6 +30,8 @@ mod floating_hint;
 #[cfg(windows)]
 mod floating_log;
 mod floating_native;
+#[cfg(windows)]
+mod https;
 pub mod i18n;
 pub mod session_search;
 pub mod settings;

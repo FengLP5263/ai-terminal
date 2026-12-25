@@ -58,6 +58,31 @@ pub struct Status {
 }
 
 impl Status {
+    /// agy reports a snapshot, not a turn result. Idle includes cancellation,
+    /// so an idle snapshot never creates a completion or an unread green dot.
+    pub fn apply_antigravity(&mut self, event: &HookEvent, viewing: bool) -> bool {
+        if event.name != "AntigravityStatus" || event.source.as_deref() != Some("agy") {
+            return false;
+        }
+        let next = match event.notification_type.as_deref() {
+            Some("working" | "tool_use" | "reviewing") => Activity::Working,
+            Some("confirmation" | "authenticating") => Activity::Waiting,
+            Some("idle") => Activity::Idle,
+            Some("error") => Activity::Failed,
+            Some("initializing") => Activity::Unknown,
+            _ => return false,
+        };
+        let session = (!event.session_id.is_empty()).then(|| event.session_id.clone());
+        if self.activity != next || self.session_id != session {
+            self.unread = next == Activity::Failed && !viewing;
+            self.question_unread = false;
+        }
+        self.last_event = Some(event.name.clone());
+        self.session_id = session;
+        self.activity = next;
+        true
+    }
+
     /// Qoder permission notifications can race automatic decisions and tool results.
     pub fn apply_qoder(&mut self, event: &HookEvent, viewing: bool) -> bool {
         if event.name == "Notification"

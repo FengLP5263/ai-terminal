@@ -2,8 +2,8 @@
 use super::*;
 use std::ops::Range;
 
-#[derive(PartialEq)]
-pub(super) struct ImageSpec {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ImageSpec {
     pub source: String,
     width: Option<f32>,
     height: Option<f32>,

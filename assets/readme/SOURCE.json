@@ -78,6 +78,16 @@
       "unmodified_native_capture": true,
       "original_asset_provenance": "assets/icons/SOURCE.json"
     },
+    "agent-antigravity.png": {
+      "sha256": "ebdb89159fffd46b59b6c6f710b1ae055f26467aa29d6aa911eb06667abe0157",
+      "bytes": 1831,
+      "width": 60,
+      "height": 60,
+      "source": "examples/agent_icons_capture.rs; production sidebar::Icons::paint",
+      "version": "0.37.0",
+      "unmodified_native_capture": true,
+      "original_asset_provenance": "assets/icons/SOURCE.json"
+    },
     "agent-trae.png": {
       "sha256": "ea42416d8473e490339c64ba7284963d6175a44aab8cef07cb7e770cac14e19c",
       "bytes": 874,

@@ -1,4 +1,5 @@
-use super::{http, http::ResponseLimits, package};
+use super::package;
+use crate::https::{self as http, ResponseLimits};
 use semver::Version;
 use serde::Deserialize;
 use std::{

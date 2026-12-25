@@ -97,6 +97,7 @@ pub struct Icons {
     kimi: Arc<Mutex<IconRaster>>,
     zcode: Arc<Mutex<IconRaster>>,
     trae: Arc<Mutex<IconRaster>>,
+    antigravity: Arc<Mutex<IconRaster>>,
 }
 struct CustomIcons {
     directory: std::path::PathBuf,
@@ -231,6 +232,10 @@ impl Icons {
                 "agent-zcode",
                 include_bytes!("../assets/icons/zcode-color.png"),
             ),
+            antigravity: load(
+                "agent-antigravity",
+                include_bytes!("../assets/icons/antigravity-color.png"),
+            ),
             trae: load(
                 "agent-trae",
                 include_bytes!("../assets/icons/trae-color.png"),
@@ -330,13 +335,15 @@ impl Icons {
             | Agent::Qoder
             | Agent::Kimi
             | Agent::ZCode
-            | Agent::Trae => {
+            | Agent::Trae
+            | Agent::Antigravity => {
                 let texture = match agent {
                     Agent::Codex => &self.codex,
                     Agent::QoderCn | Agent::Qoder => &self.qoder,
                     Agent::Kimi => &self.kimi,
                     Agent::ZCode => &self.zcode,
                     Agent::Trae => &self.trae,
+                    Agent::Antigravity => &self.antigravity,
                     _ => &self.claude,
                 };
                 painter.image(

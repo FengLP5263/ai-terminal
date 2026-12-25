@@ -248,10 +248,76 @@ pub fn agent_arguments(
                 arguments.extend(["resume".into(), id.clone()]);
             }
         }
+        Agent::Antigravity => {
+            let settings = std::env::var_os("USERPROFILE")
+                .map(|home| PathBuf::from(home).join(".gemini/antigravity-cli/settings.json"));
+            if settings
+                .as_deref()
+                .is_some_and(antigravity_status_available)
+                && let Ok(path) = antigravity_settings(runtime)
+            {
+                arguments.extend(["--settings".into(), path.to_string_lossy().into_owned()]);
+            }
+            if let Some(id) = &spec.agent_session_id {
+                arguments.extend(
+                    crate::control::resume_arguments(Agent::Antigravity, id)
+                        .map_err(|err| err.message)?,
+                );
+            }
+        }
         Agent::Kimi | Agent::ZCode => {}
         Agent::Shell | Agent::Cmd | Agent::Bash => {}
     }
     Ok(arguments)
+}
+
+/// Leave administrative subcommands, scripted output and explicit settings untouched.
+pub(crate) fn antigravity_interactive(args: &[std::ffi::OsString]) -> bool {
+    args.first()
+        .is_none_or(|a| a.to_string_lossy().starts_with('-'))
+        && !args.iter().any(|a| {
+            matches!(
+                a.to_string_lossy().split('=').next().unwrap_or(""),
+                "--settings"
+                    | "--version"
+                    | "-v"
+                    | "-V"
+                    | "--help"
+                    | "-h"
+                    | "-p"
+                    | "--prompt"
+                    | "--print"
+                    | "--output-format"
+                    | "--input-format"
+                    | "--hub"
+                    | "--remote-agent"
+            )
+        })
+}
+
+fn antigravity_status_available(path: &Path) -> bool {
+    use std::io::Read;
+    match std::fs::File::open(path) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(file) => serde_json::from_reader::<_, serde_json::Value>(file.take(1024 * 1024))
+            .is_ok_and(|value| value.is_object() && value.get("statusLine").is_none()),
+    }
+}
+
+fn antigravity_settings(runtime: &Path) -> std::io::Result<PathBuf> {
+    // Windows agy runs statusLine via cmd /c. Resolve the helper via the
+    // existing process environment, keeping user paths out of the command.
+    let settings = serde_json::json!({"statusLine": {
+        "type":"command", "command":r#"@"%AI_TERMINAL_HELPER%" --agy-status"#,
+        "stack_with_default":true
+    }});
+    let path = std::path::absolute(runtime.join("antigravity-status.json"))?;
+    std::fs::create_dir_all(runtime)?;
+    let bytes = serde_json::to_vec(&settings)?;
+    if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
+        std::fs::write(&path, bytes)?;
+    }
+    Ok(path)
 }
 
 /// TRAE supports invocation-scoped TOML hook overrides.
@@ -308,6 +374,41 @@ pub fn prepare_gui_environment() {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    #[test]
+    fn agy_preserves_personal_status_lines_and_noninteractive_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert!(antigravity_status_available(&path));
+        for (config, expected) in [
+            ("{}", true),
+            (r#"{"statusLine":{"enabled":false}}"#, false),
+            (r#"{"statusLine":{"command":"custom"}}"#, false),
+            ("invalid", false),
+        ] {
+            std::fs::write(&path, config).unwrap();
+            assert_eq!(antigravity_status_available(&path), expected);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), config);
+        }
+        for (args, expected) in [
+            (vec![], true),
+            (vec!["--conversation", "earlier"], true),
+            (vec!["-c"], true),
+            (vec!["login"], false),
+            (vec!["--version"], false),
+            (vec!["--settings", "local.json"], false),
+            (vec!["--settings={}"], false),
+            (vec!["--model", "example", "--print", "hello"], false),
+        ] {
+            let values = args.into_iter().map(Into::into).collect::<Vec<_>>();
+            assert_eq!(antigravity_interactive(&values), expected);
+        }
+        let generated = antigravity_settings(dir.path()).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(generated).unwrap()).unwrap();
+        assert_eq!(value.as_object().unwrap().len(), 1);
+        assert_eq!(value["statusLine"]["stack_with_default"], true);
+    }
+
     #[test]
     fn shared_title_configuration_leaves_custom_and_noninteractive_invocations_alone() {
         for args in [

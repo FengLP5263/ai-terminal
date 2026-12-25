@@ -13,6 +13,7 @@ pub enum Agent {
     Kimi,
     ZCode,
     Trae,
+    Antigravity,
     #[default]
     Shell,
     Cmd,
@@ -31,6 +32,7 @@ impl Agent {
             Self::Kimi => "Kimi Code",
             Self::ZCode => "ZCode",
             Self::Trae => "TRAE",
+            Self::Antigravity => "Antigravity CLI",
             Self::Shell => "PowerShell",
             Self::Cmd => "CMD",
             Self::Bash => "Git Bash",

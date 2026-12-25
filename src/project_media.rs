@@ -1,4 +1,4 @@
-//! Bounded image decoding and Markdown preparation, called only by the file worker.
+//! Bounded image decoding and Markdown preparation on background workers.
 use crate::{
     git::FilePatch,
     project_files::{FileError, resolve},
@@ -56,6 +56,7 @@ pub struct Markdown {
     pub(crate) has_emoji: bool,
     pub links: Vec<String>,
     pub images: BTreeMap<String, Result<Arc<PreviewImage>, FileError>>,
+    pub(crate) remote_images: BTreeMap<String, markdown::ImageSpec>,
     pub code: Vec<FilePatch>,
     pub code_sources: Vec<String>,
     pub code_marker: String,
@@ -159,7 +160,7 @@ fn image_bytes(path: &Path) -> Result<Vec<u8>, FileError> {
 
 fn decode_image(path: &Path, bytes: &[u8], max_edge: u32) -> Result<PreviewImage, FileError> {
     if extension(path) == "svg" {
-        decode_svg(bytes, max_edge)
+        decode_svg(bytes, max_edge, false)
     } else {
         decode_raster(bytes, max_edge)
     }
@@ -202,7 +203,21 @@ fn decode_raster(bytes: &[u8], max_edge: u32) -> Result<PreviewImage, FileError>
         first_frame: matches!(format, image::ImageFormat::Gif | image::ImageFormat::WebP),
     })
 }
-fn decode_svg(bytes: &[u8], max_edge: u32) -> Result<PreviewImage, FileError> {
+pub(crate) const REMOTE_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Badge endpoints often omit a file extension. Decode the response itself.
+pub(crate) fn decode_remote_image(bytes: &[u8]) -> Result<PreviewImage, FileError> {
+    if bytes.len() > REMOTE_IMAGE_BYTES {
+        return Err(FileError::ImageLimit);
+    }
+    if image::guess_format(bytes).is_ok() {
+        decode_raster(bytes, 1024)
+    } else {
+        decode_svg(bytes, 1024, true)
+    }
+}
+
+fn decode_svg(bytes: &[u8], max_edge: u32, remote: bool) -> Result<PreviewImage, FileError> {
     if bytes.len() > 4 * 1024 * 1024
         || bytes.starts_with(&[0x1f, 0x8b])
         || bytes.iter().filter(|&&b| b == b'<').count() > 10_000
@@ -222,7 +237,13 @@ fn decode_svg(bytes: &[u8], max_edge: u32) -> Result<PreviewImage, FileError> {
     #[cfg(windows)]
     if let Some(windows) = std::env::var_os("WINDIR") {
         let fonts = PathBuf::from(windows).join("Fonts");
-        for name in ["segoeui.ttf", "msyh.ttc"] {
+        let names: &[&str] = if remote {
+            options.fontdb_mut().set_sans_serif_family("Verdana");
+            &["verdana.ttf", "verdanab.ttf", "segoeui.ttf"]
+        } else {
+            &["segoeui.ttf", "msyh.ttc"]
+        };
+        for name in names {
             if let Ok(bytes) = fs::read(fonts.join(name)) {
                 options.fontdb_mut().load_font_data(bytes);
             }
@@ -231,7 +252,12 @@ fn decode_svg(bytes: &[u8], max_edge: u32) -> Result<PreviewImage, FileError> {
     let tree = resvg::usvg::Tree::from_data(bytes, &options)
         .map_err(|e| FileError::Image(e.to_string()))?;
     let original = tree.size();
-    let scale = (max_edge as f32 / original.width().max(original.height())).min(1.0);
+    // Retain the SVG's logical dimensions, with enough pixels for high-DPI text.
+    let scale = (max_edge as f32 / original.width().max(original.height())).min(if remote {
+        3.0
+    } else {
+        1.0
+    });
     let width = (original.width() * scale).ceil().max(1.0) as u32;
     let height = (original.height() * scale).ceil().max(1.0) as u32;
     let mut bitmap = resvg::tiny_skia::Pixmap::new(width, height).ok_or(FileError::ImageLimit)?;

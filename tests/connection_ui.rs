@@ -90,6 +90,7 @@ fn pending_status_explains_agent_setup_without_a_copy_action() {
         (Agent::Qoder, "--settings"),
         (Agent::Kimi, "Kimi Code 2.5.0"),
         (Agent::Trae, "TRAE 通过本次启动"),
+        (Agent::Antigravity, "statusLine"),
         (Agent::ZCode, "社区 zcode-app-cli"),
     ] {
         check_popup(agent, i18n::Language::ZhCn, &Status::default(), guidance);

@@ -31,7 +31,7 @@ ai-terminal-cli session rename $id --name '前端实现' --json
 ai-terminal-cli session activate $id --json
 ```
 
-run 支持 codex、claude、qoder（国际版，公开 qodercli 入口）、qodercn、kimi、zcode、trae。qodercli、qoderclicn、traecli 也可作名称别名。通过既有会话 shim 启动真实 CLI，不保存自动启动配置；管理器重启后仍恢复为普通 Shell，避免意外自动运行 Agent。
+run 支持 codex、claude、qoder（国际版，公开 qodercli 入口）、qodercn、kimi、zcode、trae、agy（Antigravity CLI）。qodercli、qoderclicn、traecli、antigravity 也可作名称别名。通过既有会话 shim 启动真实 CLI，不保存自动启动配置；管理器重启后仍恢复为普通 Shell，避免意外自动运行 Agent。
 
 新建默认 PowerShell，目录是已有目录，不创建项目或修改项目文件。创建只建立导航元数据，不自动启动。名称为 1–128 个非控制字符，去除首尾空白。普通 create 的相对目录按调用者工作目录解析。已有运行会话不提供直接改目录；要切换其目录，应由用户在 Shell 中操作。
 
@@ -55,7 +55,7 @@ session list 的分页索引对应当前全局顺序。连续翻页时核对 rev
 ai-terminal-cli session resume <管理器会话UUID> --agent codex --conversation-id <Codex对话UUID> --json
 ```
 
-Codex／TRAE 使用 `resume ID`，Claude／Qoder 国际版／Qoder CN 使用 `--resume ID`；Kimi 和 ZCode 暂无此接口。回执 resume_requested 只确认参数已交给真实 CLI，readiness 仍为 process_started，不能据此宣称历史已经载入。
+Codex／TRAE 使用 `resume ID`，Claude／Qoder 国际版／Qoder CN 使用 `--resume ID`，Antigravity 使用 `agy --conversation ID`。Kimi 和 ZCode 暂无此接口。回执 resume_requested 只确认参数已交给真实 CLI，readiness 仍为 process_started，不能据此宣称历史已经载入。
 
 0.14.0 正式版没有 agent_resume 能力。目标已经运行 Shell 时，也不必先打开空白 Codex：用 terminal read 确认当前确实停在空闲 Shell 提示符，再通过显式 terminal write 提交 `codex resume <已核对的对话UUID>`。网页等会话的 Shell 目录与原对话不一致时，先在该 Shell 切换到原项目目录。不要向未知程序或正在执行任务的 Agent 输入命令，不为恢复而强关已有工作。
 

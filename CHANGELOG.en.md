@@ -4,6 +4,18 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.38.0] - 2026-12-25
+
+### Added
+
+- Run `agy` in a terminal to see the Antigravity CLI icon in the sidebar. Session status follows the CLI status line for work, confirmation requests, idle periods and errors. Custom status lines and explicit `--settings` are preserved. Idle can follow cancellation, so it does not trigger a completion alert.
+- The management CLI accepts `--agent agy` for `session run` and `session resume`. Bundled Skill 0.22.0 includes usage instructions. IM forwarding is unavailable for Antigravity.
+- Markdown previews load badges and images from public HTTPS URLs by default, preserve their links and show alternate text on failure. Opening a document with remote images sends requests to the image hosts.
+
+### Improvements and fixes
+
+- Fixed the alignment of wrapped lines in centered paragraphs. Rows of badges stay centered and wrap in narrow windows.
+
 ## [0.37.0] - 2026-12-25
 
 ### Added

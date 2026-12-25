@@ -244,6 +244,7 @@ pub fn resume_arguments(agent: Agent, conversation_id: &str) -> ApiResult<Vec<St
     }
     let option = match agent {
         Agent::Codex | Agent::Trae => "resume",
+        Agent::Antigravity => "--conversation",
         Agent::Claude | Agent::Qoder | Agent::QoderCn => "--resume",
         _ => {
             return Err(ApiError::new(
