@@ -35,10 +35,21 @@ pub(super) fn connected(s: &Session) -> bool {
         }
 }
 
+enum Progress {
+    Submitted,
+    Finished(Result<String>),
+}
+
 pub(super) struct Request {
     text: String,
     created: Instant,
-    result: SyncSender<Result<String>>,
+    result: SyncSender<Progress>,
+}
+
+impl Request {
+    pub(super) fn submitted(&self) {
+        let _ = self.result.try_send(Progress::Submitted);
+    }
 }
 
 fn submit(
@@ -46,8 +57,9 @@ fn submit(
     guard: &Guard,
     text: &str,
     steer: bool,
-) -> Result<mpsc::Receiver<Result<String>>> {
-    let (result, response) = mpsc::sync_channel(1);
+) -> Result<mpsc::Receiver<Progress>> {
+    // Start and finish can arrive in the same native frame.
+    let (result, response) = mpsc::sync_channel(2);
     let request = Request {
         text: literal(text)?,
         created: Instant::now(),
@@ -65,25 +77,34 @@ pub(super) fn ask(
     worker: &Worker,
     guard: &Guard,
     text: &str,
-    inbox: &mut super::routing::Inbox<'_>,
+    inbox: &mut super::routing::Inbox,
 ) -> Result<String> {
     let response = submit(worker, guard, text, false)?;
+    let mut running = false;
     loop {
         guard.check()?;
         worker.guard.check()?;
         match response.recv_timeout(POLL) {
-            Ok(answer) => return answer,
+            Ok(Progress::Finished(answer)) => return answer,
+            Ok(Progress::Submitted) => {
+                running = true;
+                inbox.submitted();
+                // A fast turn can finish in the very same frame. Consume that
+                // result before attempting to steer a now-closed composer.
+                continue;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::Stopped),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        if inbox.wait(guard, Duration::ZERO)? {
+        if running && inbox.wait(guard, Duration::ZERO)? {
             inbox.steer(guard, |text, _| {
                 let ack = submit(worker, guard, text, true)?;
                 loop {
                     guard.check()?;
                     worker.guard.check()?;
                     match ack.recv_timeout(POLL) {
-                        Ok(answer) => return answer.map(|_| ()),
+                        Ok(Progress::Finished(answer)) => return answer.map(|_| ()),
+                        Ok(Progress::Submitted) => continue,
                         Err(mpsc::RecvTimeoutError::Disconnected) => {
                             return Err(Error::Unconfirmed);
                         }
@@ -190,6 +211,7 @@ impl Turn {
         match (&self.phase, activity) {
             (Submitted, Activity::Working) if prompt => {
                 self.phase = Running;
+                self.request.submitted();
                 self.deadline = Instant::now() + MAX_TURN;
             }
             (Running, Activity::Completed) => {
@@ -214,7 +236,7 @@ impl Turn {
     }
 
     pub(super) fn finish(&self, result: Result<String>) {
-        let _ = self.request.result.try_send(result);
+        let _ = self.request.result.try_send(Progress::Finished(result));
     }
 
     pub(super) fn advance(

@@ -325,7 +325,7 @@ impl Harness {
 fn channel_badge_belongs_to_one_row_without_moving_or_stealing_its_click() {
     use ai_terminal::i18n::{self, Language};
     for (language, zoom) in [(Language::ZhCn, 0.94), (Language::En, 1.25)] {
-        for (collapsed, grouped) in [(false, true), (false, false), (true, true)] {
+        for (collapsed, grouped) in [(false, true), (false, false), (true, true), (true, false)] {
             let mut h = Harness::new();
             i18n::apply(&h.ctx, language);
             h.ctx.set_zoom_factor(zoom);
@@ -343,6 +343,27 @@ fn channel_badge_belongs_to_one_row_without_moving_or_stealing_its_click() {
             }
             let rows = |h: &Harness| [h.row("a"), h.row("b"), h.row("c")];
             let before = rows(&h);
+            let avatar_corner = |h: &Harness| {
+                let row = h.row("b");
+                assert!(
+                    !h.output
+                        .as_ref()
+                        .unwrap()
+                        .shapes
+                        .iter()
+                        .any(|s| match &s.shape {
+                            egui::Shape::Circle(c) =>
+                                row.contains(c.center)
+                                    && c.center.x < row.center().x
+                                    && c.center.y > row.center().y,
+                            egui::Shape::Text(t) =>
+                                row.contains(t.pos)
+                                    && t.galley.job.text == h.remote.len().to_string(),
+                            _ => false,
+                        })
+                );
+                row.center() + egui::vec2(-12., 12.)
+            };
             for channel in sidebar::RemoteChannel::ALL {
                 h.remote = vec![channel];
                 let (image, _) = channel.item(&h.ctx);
@@ -361,13 +382,13 @@ fn channel_badge_belongs_to_one_row_without_moving_or_stealing_its_click() {
                 };
                 h.frame(vec![], collapsed);
                 let marks = badges(&h);
-                assert_eq!(marks.len(), 1);
-                let pos = marks[0].center();
+                assert_eq!(marks.len(), usize::from(!collapsed));
                 let row = before[1];
-                assert!(row.contains(pos));
-                if collapsed {
-                    assert!(pos.x < row.center().x && pos.y > row.center().y);
+                let pos = if collapsed {
+                    avatar_corner(&h)
                 } else {
+                    let pos = marks[0].center();
+                    assert!(row.contains(pos));
                     let output = h.output.as_ref().unwrap();
                     let group = output.shapes.iter().find_map(|s| match &s.shape {
                         egui::Shape::Rect(r)
@@ -396,7 +417,8 @@ fn channel_badge_belongs_to_one_row_without_moving_or_stealing_its_click() {
                         .unwrap();
                     assert!(project.galley.elided);
                     assert!(project.pos.x + project.galley.size().x <= pos.x - 9.);
-                }
+                    pos
+                };
                 for (step, events) in [
                     vec![Event::PointerMoved(pos)],
                     Harness::pointer(pos, true),
@@ -457,21 +479,7 @@ fn channel_badge_belongs_to_one_row_without_moving_or_stealing_its_click() {
                     let marks = icons(&h);
                     let pos = if collapsed {
                         assert!(marks.is_empty());
-                        h.output
-                            .as_ref()
-                            .unwrap()
-                            .shapes
-                            .iter()
-                            .find_map(|s| match &s.shape {
-                                egui::Shape::Text(t)
-                                    if t.galley.job.text == count.to_string()
-                                        && before[1].contains(t.pos) =>
-                                {
-                                    Some(t.pos)
-                                }
-                                _ => None,
-                            })
-                            .unwrap()
+                        avatar_corner(&h)
                     } else {
                         let expected = if grouped && width < 238. && count > 2 {
                             1

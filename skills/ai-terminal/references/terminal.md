@@ -35,26 +35,29 @@ acknowledge 只清除未读，不切换会话。stop 停止该会话拥有的进
 
 ## 远程对话与附件
 
-先确认 `instance info` 返回 `capabilities.im_gateway=true`。以下命令按需选用，用 `im status` 核对当前实例提供的渠道。新版还会在 `capabilities.im_channels` 返回列表。0.35.0 支持 `wechat`、`feishu`，0.36.0 起还支持 `dingtalk` 和 `wecom`。
+普通文字由网关回复。发送原文件需要 `capabilities.im_send_file=true`。操作前确认 `instance info` 返回 `capabilities.im_gateway=true`。用 `im status` 核对当前实例提供的渠道。新版还会在 `capabilities.im_channels` 返回列表。0.35.0 支持 `wechat`、`feishu`，0.36.0 起还支持 `dingtalk` 和 `wecom`。
 
 ```powershell
 ai-terminal-cli instance info
 ai-terminal-cli im status
-ai-terminal-cli im current
+ai-terminal-cli im current --json
 ai-terminal-cli im status current
 ai-terminal-cli im connect --channel wechat
-ai-terminal-cli session list
-ai-terminal-cli im route current --channel wechat
-ai-terminal-cli im attachment "reports/项目报告.pdf"
+ai-terminal-cli im targets --channel wechat
+ai-terminal-cli im bind current --channel wechat --thread <CODEX_UUID>
+ai-terminal-cli im send-file "reports/report.pdf" --turn TURN_ID --json
+ai-terminal-cli im delivery DELIVERY_ID --json
 ai-terminal-cli im pause --channel wechat
 ai-terminal-cli im disconnect --channel wechat
 ```
 
-- `im status` 只查渠道、连接状态、目标管理器 UUID 和媒体限制。账号与会话独立。在 0.36.0 中，`paused` 且 `connected=true` 表示已连接、未转发。`reconnecting` 表示正在恢复接收，请等待，勿重复配对。每个渠道最多一个目标。从 0.36.0 起，允许多个渠道指向同一会话，分别确认后可用 `im status` 核对相同的 `session_id`。发起任务的私聊可以继续补充消息，回复只回该私聊。其他渠道遇忙须稍后重发。
-- 支持 `capabilities.im_current` 时先用 `im current`（等同于 `im status current`）查询调用会话。外部调用用 `im status ID` 指定管理器会话。核对 `bound`、`channels`、`working_channel` 和 `attachments`。暂停的渠道不计入绑定。工作中的渠道只表示网关正在处理请求，不能据此认定电脑输入属于远程任务。旧版本可用 `instance info` 的 `caller_session` 匹配 `im status` 的 `session_id`，不要猜测界面当前选择。
-- 钉钉用 `ai-terminal-cli im connect --channel dingtalk`，企业微信用 `ai-terminal-cli im connect --channel wecom`。仅在实例列出对应渠道时使用。凭据由用户在桌面填写，禁止通过 CLI、环境变量或对话传入。
-- `connect` 打开配对窗口。从 0.36.0 起，个人微信由用户在手机扫码确认，关闭弹窗后继续连接。转发需在电脑选择目标并授权。机器人私聊配对在电脑上确认。先回读 im status，已转发到预期会话时无需再次执行 route。不要读取或转述二维码、验证码、私聊身份或凭据。
-- `route` 预选目标。可将 `current` 换为查到的管理器 UUID。Codex 默认识别同目录的运行中对话。用 `/resume` 恢复其他目录的对话时，按原生标题匹配，在桌面核对目录后选择。仅在已核对具体对话时才可选传 `--thread <对话 UUID>`。收到 `confirmation_required` 后等待用户确认，回读状态为 `forwarding` 或 `working` 并核对 `session_id`。若为 `paused`，可以重新指定会话，无需重新配对。
-- `pause` 停止转发并保留配对，`disconnect` 断开该渠道。已提交任务可能继续运行。仅按用户要求变更。
-- 仅在用户要求回传文件时，核对文件内容可交给该私聊后，将项目相对路径传给 `im attachment`，将返回的 `reply_markdown` 原样放在本轮最终答复中（自动区分图片和文件，旧版用 `markdown`），例如 `[附件](sessions.md)`。命令只生成标记，`sent=false`，发送时再校验路径和内容大小。不要用代码块包裹。图片使用标准 Markdown 图片语法。电脑本地发起的任务不会回传。
-- 项目内文件每个最多 20 MiB，图片最多 8 MiB。每轮合计最多 4 件、32 MiB。微信优先使用语音转写，其他录音、视频和文件以临时路径交给 Agent。微信 SILK 语音发送待实测，飞书使用 Ogg Opus。其他音频按文件发送。不要自动运行附件或把临时路径当作可回传的项目文件。
+- 用 `im status` 查看连接与转发。`connected=true` 且 `paused` 表示已连接、未转发。`reconnecting` 时等待恢复。每个渠道可绑定一个会话，多个渠道可共用同一会话。只有发起私聊的人能在原渠道追加同一任务的消息，其他来源等空闲后重发。回执、回复和附件只回原私聊。
+- `im current`（等同于 `im status current`）返回调用会话的绑定状态。`bound` 和 `working_channel` 均不能证明当前可以发送。只有网关确认输入已提交后才开放回传。受管终端通过会话标识定位。缺少该标识的共享 Codex 仅在原生 `CODEX_THREAD_ID` 唯一匹配当前绑定时可用。切换、暂停、退出或本轮结束都会使旧 TURN_ID 失效。
+- `im connect --channel NAME` 打开桌面连接页。支持 `capabilities.im_routing=true` 时可用以下直接操作。仅按用户明确要求改变连接、凭据或转发。旧实例仍可用 `im route ID --channel NAME` 推荐目标，收到 `confirmation_required` 后由用户在桌面选择。
+- `im reconnect --channel NAME` 使用已保存的机器人凭据，微信会打开二维码，需本人扫码确认。`im status` 的 `saved` 表示有可复用的机器人配置。连接成功后单独选择目标。断开后用 `im forget --channel NAME` 清除该机器人的本机凭据。
+- 飞书、钉钉和企业微信可用 `im configure --channel NAME --stdin` 首次连接或更换机器人。仅从可信的本地程序用管道输入 UTF-8 JSON 对象，字段为 `id` 和 `secret`，最多 4096 字节。验证成功后才替换保存值。不要把密钥写入参数、环境变量、对话或日志。不要读取或转述二维码、验证码、私聊身份或凭据。
+- `im targets --channel NAME` 列出可用对话，按 `label` 和 `directory` 确认目标。`im bind ID --channel NAME` 直接选择列表里的 `session_id`，受管会话可用 `current`。Codex 必须附加 `--thread UUID`，值取同一条目的完整 `thread_id`。其他 Agent 省略此项。`codex_lookup_failed=true` 时重查列表，不能猜测 ID。
+- `validating` 表示正在核对。回读 `im status` 的 `session_id`、`thread_id` 和 `forwarding` 或 `working` 确认结果。受管 Codex 使用原生标识时，`/resume` 后自动跟随。若 `route_error=true`，重新查询目标。`im pause --channel NAME` 只停止转发，`im disconnect --channel NAME` 断开连接。已提交任务可能继续执行。
+- 用户明确要求发送、回传或重发某个文件时，先调用 `ai-terminal-cli im current --json`。仅当本次查询成功且 `result.can_send_file=true`，取 `result.turn_id` 作为 TURN_ID。使用 `ai-terminal-cli im send-file "文件路径" --turn TURN_ID --json` 提交一件原文件。每次重发都重新查询。无需选择聊天对象或平台。没有活动的 IM 请求时保持本地交付，不自行绑定或群发。
+- 只有 `ok=true` 且 `result.sent=true` 才能报告渠道已接受。状态不明且有 DELIVERY_ID 时用 `im delivery DELIVERY_ID` 查询，禁止盲目重发。拒收或投递失败时说明原因，避免在私聊正文暴露本机路径。投递记录只在当前实例内存中保留最近 64 个待查或已结束的请求。
+- 使用当前对话目录的相对路径或本机盘符绝对路径。可以指定桌面或之前生成的文件。网络地址、父级跳转和重解析点不可用。当 `attachments.limits=channel` 时，网关不设单件大小、单轮件数或总大小上限。每件调用一次，按渠道回执确认。收到 `channel_limit` 时说明平台限制，不自动打包、拆分或重试。用 `--as-file` 将图片或媒体按原文件发送。零字节文件保持原样，飞书返回 `empty_file`。网关不打包，不从正文、Markdown 或生成记录推断附件。`im attachment PATH` 仅兼容生成本地链接 `reply_markdown`。

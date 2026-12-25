@@ -15,6 +15,10 @@ description: 验证 ai-terminal 的离线 Rust 回归、治理脚本、Windows �
 - 固定内容和可用宽度，逐帧比较点击区域、图标、文字和相邻控件的矩形。验证悬停有反馈、按下不误切换、松开只触发目标。动态计数覆盖位数变化。切换内容导致弹窗重新居中时，按容器相对坐标核对，另测同一选项内悬停时的绝对位置。
 - 现有用例包括 `tab_button_keeps_hit_targets_in_place_across_states`、`channel_labels_stay_put_on_hover_press_and_selection`、`git_view_tabs_stay_put_during_hover_click_and_refresh` 和 `hovering_filters_keeps_every_label_in_place`。执行 `scripts/windows/project.ps1 ci` 并用原生连续截图复核。
 
+## CLI 和 Skill 验收
+
+在隔离数据上用桌面和 ai-terminal-cli 执行同一操作并对比实际结果，覆盖无效参数、过期目标、旧管理器和敏感信息脱敏。检查能力项、--help、公开 Skill 中英文示例和预览覆盖清单。只打开弹窗不能算通过。
+
 ## 其他验收项目
 
 侧栏悬停表情：`cargo test --offline --locked --test ui_text --test sidebar_interaction` 核对原始多行内容、完整字素簇、原生彩色纹理及窄宽度换行。构建／运行 sidebar_tooltip_probe 的命令见 scripts/README.md；目视检查展开／收起侧栏在 100%／114%／200% 的六张侧栏及两张顶部提示原生 PNG 及正常退出。名称、长路径、组名和状态均为固定样例；不创建 PTY、不启动 Agent／模型、不读用户配置或注入系统输入。合成悬停不能代替真实 Agent 任务验收。
@@ -28,7 +32,7 @@ description: 验证 ai-terminal 的离线 Rust 回归、治理脚本、Windows �
 .\scripts\windows\project.ps1 measure-idle -Release
 ```
 
-使用 `.\scripts\windows\project.ps1 preview` 打开可交互验收项目。指南与覆盖清单联系实际样例、离线回归、原生探针和实机步骤。检查新增套件是否已登记，并在功能改动时更新 `tests/fixtures/preview/`。运行期数据放在独立 `output/preview-*/`。
+使用 `.\scripts\windows\project.ps1 preview` 打开可交互验收项目。指南与覆盖清单联系实际样例、离线回归、原生探针和实机步骤。检查新增套件是否已登记，并在功能改动时更新 `tests/fixtures/preview/`。Windows 下重复运行 `project.ps1 preview` 默认复用 `output/preview-current/`。构建未变时聚焦原窗口，构建变化时在原窗口提示「重启更新」。取消保留原进程。确认会结束预览终端，保留工作区和机器人配置，并通过一次性进程管道交接微信登录。新版尝试重连已在线的渠道，请重新选择转发会话。微信登录过期或手动退出后需要重新扫码。
 
 POSIX 配对入口见 scripts/README.md，macOS/Linux 只验证支持的静态治理／ZIP 校验。
 测试保留现有模块内和 tests/ 布局。
@@ -68,7 +72,7 @@ Windows 10／11 分别运行 composer_probe、titlebar_probe 和 discovery_probe
 
 preview.4 的 island_move_probe 会保持原生移动状态跨越实际 DPI 边界，同时检查主窗口与浮窗，记录建议／实际矩形的差值、DPI 递归深度、拖动期间不额外修正尺寸、松手后恢复及重复跨屏尺寸稳定。该测试仍不注入系统鼠标，不等同于真实鼠标模态拖动；旧 preview.3 仅在跨屏前分别发送进入／退出通知的证据不能代替它。
 
-远程会话回归验证同私聊连续输入、其他渠道竞争、电脑接管、改绑和附件范围。隔离终端在收到补充前不能结束首轮。另用隔离 Codex 配合本地模拟模型核对 turn/steer 和回合归属。用 im current 核对会话与暂停，用 im attachment 核对 reply_markdown。模拟传输和真实账号验收分开记录。
+远程会话回归验证同私聊连续输入、跨渠道和不同发送者忙碌拒绝且不重放、提交后逐条回执及失败回退、仅原私聊回传、电脑接管、改绑和附件范围。隔离终端在收到补充前不能结束首轮。另用隔离 Codex 配合本地模拟模型核对 turn/steer 和回合归属。先验证无 CLI 调用时普通文件名、Markdown、生成事件均不上传。另验 im current 查询本轮、im send-file 原件投递、im delivery 只读确认、过期拒绝、零字节不打包、飞书无引用和 im attachment 仅兼容生成链接。模拟传输和真实账号验收分开记录。
 
 公开 README 截图用 Release 的 readme_capture 与 island_probe 分开生成；命令见 scripts/README.md。readme_capture 的参数为 `<output> [zh|en] [history|diff|files|markdown|image|remote|tabs]`。remote 核对微信和飞书共用会话的图标及手机、电脑两轮示例，tabs 核对主会话、文件和 PowerShell 测试标签；历史模式仅用自身 egui 合成点击展开固定样例提交；复用正式侧栏／顶部摘要／Git 面板／终端／浮窗组件，只用固定合成文本、示例目录及模拟 Git／任务状态，不查询用户仓库、不读取用户 profile、不启动 Agent 或模型。核对正常退出、自身 PTY 回收、原生 PNG 和隐私后原样复制，更新 assets/readme/SOURCE.json；不能用公开展示样例代替真实 Git 或 Agent 验收。
 

@@ -49,11 +49,6 @@ pub fn show(ui: &mut egui::Ui, agent: Agent, status: &Status) -> egui::Response 
                     ui.label(crate::i18n::tr(ui.ctx(),"在当前 Claude 输入 /hooks，检查状态钩子是否加载。手动指定配置文件时，请确认其中包含状态钩子。","Use /hooks in Claude to check the status hooks. Custom settings files must include them."));
                 }
             }
-            if matches!(agent, Agent::Codex | Agent::Claude | Agent::QoderCn | Agent::Qoder | Agent::Trae)
-                && ui.button(crate::i18n::tr(ui.ctx(),"复制 /hooks","Copy /hooks")).clicked() {
-                ui.ctx().copy_text("/hooks".into());
-                ui.close();
-            }
         });
     });
     control

@@ -145,6 +145,200 @@ fn group_move_and_dissolve_keep_sessions_and_legacy_data() {
 }
 
 #[test]
+fn gateway_help_and_both_skill_languages_cover_each_im_command() {
+    for line in control::cli::HELP
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("im "))
+    {
+        let op = line.split_whitespace().nth(1).unwrap();
+        let command = format!("im {op}");
+        for doc in [
+            include_str!("../skills/ai-terminal/references/terminal.md"),
+            include_str!("../skills/ai-terminal/references/terminal.en.md"),
+            include_str!("../docs/cli.md"),
+            include_str!("../docs/cli.en.md"),
+        ] {
+            assert!(
+                doc.contains(&command),
+                "missing documented command {command}"
+            );
+        }
+    }
+}
+
+#[test]
+fn file_cli_submits_once_then_only_checks_the_original_delivery() {
+    use control::ImCommand;
+    let turn = uuid::Uuid::new_v4().to_string();
+    let delivery = uuid::Uuid::new_v4().to_string();
+    for managed in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let server = control::ControlServer::start(dir.path(), Arc::new(|| {})).unwrap();
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_ai-terminal-cli"));
+        command
+            .env("CODEX_THREAD_ID", &turn)
+            .env_remove("AI_TERMINAL_CONTROL_INSTANCE");
+        if managed {
+            command
+                .env(
+                    "AI_TERMINAL_CONTROL_INSTANCE",
+                    &server.descriptor.instance_id,
+                )
+                .env("AI_TERMINAL_SESSION", "local");
+        }
+        let child = command
+            .arg("--data-dir")
+            .arg(dir.path())
+            .args([
+                "im",
+                "send-file",
+                "原 图.png",
+                "--turn",
+                &turn,
+                "--as-file",
+                "--json",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        for n in 0..4 {
+            let p = server
+                .receiver
+                .recv_timeout(Duration::from_secs(4))
+                .unwrap();
+            let id = &p.request.request_id;
+            let caller = if managed {
+                "local".to_owned()
+            } else {
+                format!("codex:{turn}")
+            };
+            assert_eq!(p.request.caller_session.as_ref(), Some(&caller));
+            let result = match (n, &p.request.action) {
+                (0, Command::Info) => Ok(json!({"capabilities":{"im_send_file":true}})),
+                (
+                    1,
+                    Command::Im {
+                        action:
+                            ImCommand::SendFile {
+                                path,
+                                turn: t,
+                                as_file: true,
+                            },
+                    },
+                ) if path == "原 图.png" && t == &turn => {
+                    Ok(json!({"delivery_id":delivery,"state":"sending","sent":false}))
+                }
+                (
+                    2 | 3,
+                    Command::Im {
+                        action: ImCommand::Delivery { id },
+                    },
+                ) if id == &delivery => {
+                    if n == 2 {
+                        Ok(json!({"delivery_id":delivery,"state":"sending","sent":false}))
+                    } else if managed {
+                        Ok(json!({"delivery_id":delivery,"state":"sent","sent":true}))
+                    } else {
+                        Err(control::ApiError::new(
+                            "delivery_failed",
+                            "Channel rejected file",
+                        ))
+                    }
+                }
+                _ => panic!("unexpected operation at step {n}"),
+            };
+            p.reply
+                .send(Response::new(id, &server.descriptor.instance_id, result))
+                .unwrap();
+        }
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.success(), managed);
+        let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        if managed {
+            assert_eq!(value["result"]["sent"], true);
+        } else {
+            assert_eq!(value["error"]["code"], "delivery_failed");
+        }
+        assert!(server.receiver.try_recv().is_err());
+    }
+}
+
+#[test]
+fn im_binding_checks_manager_support_and_retries_only_reads() {
+    use control::ImCommand;
+    for supported in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let server = control::ControlServer::start(dir.path(), Arc::new(|| {})).unwrap();
+        let child = std::process::Command::new(env!("CARGO_BIN_EXE_ai-terminal-cli"))
+            .arg("--data-dir")
+            .arg(dir.path())
+            .args([
+                "im",
+                "bind",
+                "sample",
+                "--channel",
+                "feishu",
+                "--thread",
+                "a1234567-1234-4234-8234-123456789abc",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lookup_id = String::new();
+        for n in 0..(if supported { 4 } else { 1 }) {
+            let p = server
+                .receiver
+                .recv_timeout(Duration::from_secs(4))
+                .unwrap();
+            let id = &p.request.request_id;
+            let value = match (n, &p.request.action) {
+                (0, Command::Info) => {
+                    json!({"capabilities":{"im_gateway":true,"im_routing":supported}})
+                }
+                (
+                    1,
+                    Command::Im {
+                        action: ImCommand::Targets { .. },
+                    },
+                ) => {
+                    lookup_id.clone_from(id);
+                    json!({"state":"loading"})
+                }
+                (
+                    2,
+                    Command::Im {
+                        action: ImCommand::Targets { .. },
+                    },
+                ) => json!({"state":"ready"}),
+                (
+                    3,
+                    Command::Im {
+                        action: ImCommand::Bind { .. },
+                    },
+                ) => {
+                    assert_ne!(*id, lookup_id);
+                    json!({"state":"validating"})
+                }
+                _ => panic!("unexpected operation at step {n}"),
+            };
+            p.reply
+                .send(Response::new(id, &server.descriptor.instance_id, Ok(value)))
+                .unwrap();
+        }
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.success(), supported);
+        let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        if supported {
+            assert_eq!(value["result"]["state"], "validating");
+        } else {
+            assert_eq!(value["error"]["code"], "unsupported_command");
+        }
+        assert!(server.receiver.try_recv().is_err());
+    }
+}
+
+#[test]
 fn gateway_cli_commands_roundtrip_and_reject_implicit_channels_or_direct_sends() {
     let parse = |s: &str| control::cli::parse(s.split_whitespace().map(Into::into).collect());
     for s in [
@@ -154,6 +348,13 @@ fn gateway_cli_commands_roundtrip_and_reject_implicit_channels_or_direct_sends()
         "im status session1",
         "im connect --channel wechat",
         "im route current --channel feishu",
+        "im configure --channel feishu --stdin",
+        "im reconnect --channel feishu",
+        "im reconnect --channel wechat",
+        "im forget --channel dingtalk",
+        "im targets --channel wecom",
+        "im bind current --channel wechat",
+        "im bind one --channel feishu --thread a1234567-1234-4234-8234-123456789abc",
         "im route one --channel wechat --thread a1234567-1234-4234-8234-123456789abc",
         "im connect --channel dingtalk",
         "im connect --channel wecom",
@@ -164,6 +365,9 @@ fn gateway_cli_commands_roundtrip_and_reject_implicit_channels_or_direct_sends()
         "im pause --channel wechat",
         "im disconnect --channel feishu",
         "im attachment 报告.pdf",
+        "im send-file 报告.pdf --turn a1234567-1234-4234-8234-123456789abc",
+        "im send-file image.png --as-file --turn a1234567-1234-4234-8234-123456789abc",
+        "im delivery a1234567-1234-4234-8234-123456789abc",
     ] {
         let c = parse(s).unwrap().command;
         assert!(matches!(c, Command::Im { .. }));
@@ -173,6 +377,14 @@ fn gateway_cli_commands_roundtrip_and_reject_implicit_channels_or_direct_sends()
     }
     for s in [
         "im route current",
+        "im bind current",
+        "im bind one --channel wecom --thread invalid",
+        "im targets --channel wechat --thread invalid",
+        "im forget --channel wechat",
+        "im configure --channel wechat --stdin",
+        "im configure --channel wecom --secret abc",
+        "im configure --channel dingtalk",
+        "im reconnect --channel dingtalk --secret x",
         "im connect --channel unknown",
         "im connect --channel dingtalk --secret test",
         "im connect --channel wecom --bot-id user",
@@ -181,6 +393,13 @@ fn gateway_cli_commands_roundtrip_and_reject_implicit_channels_or_direct_sends()
         "im current session1",
         "im status current extra",
         "im send private.pdf",
+        "im send-file",
+        "im send-file 报告.pdf",
+        "im send-file x.txt --turn invalid",
+        "im send-file x.txt --channel feishu --turn a1234567-1234-4234-8234-123456789abc",
+        "im send-file x.txt --user me --turn a1234567-1234-4234-8234-123456789abc",
+        "im send-file x.txt y.txt --turn a1234567-1234-4234-8234-123456789abc",
+        "im delivery invalid",
         "im route x --channel wechat --force",
     ] {
         assert!(parse(s).is_err(), "{s}");

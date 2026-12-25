@@ -114,11 +114,17 @@ fn main() -> eframe::Result {
     };
     #[cfg(not(any(feature = "renderer-glow", feature = "renderer-wgpu")))]
     compile_error!("Select renderer-glow or renderer-wgpu");
+    let (preview_tx, preview_rx) = std::sync::mpsc::sync_channel(1);
+    let hot = !smoke && !idle_benchmark && args.iter().any(|a| a == "--preview-hot");
+    let handoff = args.iter().any(|a| a == "--preview-handoff");
     let result = eframe::run_native(
         ai_terminal::window_frame::APP_TITLE,
         options,
         Box::new(move |cc| {
             let mut app = app::App::new(cc, config, smoke, idle_benchmark);
+            if hot {
+                app.enable_preview_reload(&cc.egui_ctx, handoff, preview_tx);
+            }
             app.updater = updater;
             Ok(Box::new(app))
         }),
@@ -127,7 +133,9 @@ fn main() -> eframe::Result {
     #[cfg(windows)]
     ai_terminal::project_preview::finish_webview_cleanup();
     result?;
-    if let Ok(staged) = restart_rx.try_recv() {
+    if let Ok(preview) = preview_rx.try_recv() {
+        preview.launch().map_err(app_error)?;
+    } else if let Ok(staged) = restart_rx.try_recv() {
         staged.restart().map_err(app_error)?;
     }
     Ok(())

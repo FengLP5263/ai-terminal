@@ -257,7 +257,7 @@ impl eframe::App for Probe {
                     && fast_switch
                     && self.selected
                     && self.shots >= 5
-                    && self.recovery_checks.len() == 4
+                    && self.recovery_checks.len() == RECOVERY_CASES.len()
                     && self.recovery_checks.iter().all(|check| check["ok"] == true)
                     && self.closed
                     && self.reopened
@@ -277,6 +277,7 @@ impl eframe::App for Probe {
                     "island_visible_while_main_minimized": self.island_visible_minimized,
                     "island_topmost": self.island_topmost,
                     "visibility_recovery": self.recovery_checks,
+                    "floating_window": floating::diagnostics(ctx, self.prefs.floating_enabled),
                     "root_frames": self.root_frames,
                     "root_frames_while_minimized": self.frames_while_minimized,
                     "real_model_requests": false
@@ -364,6 +365,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             appearance::setup(&cc.egui_ctx);
             floating::register_main_window(&cc.egui_ctx, cc);
+            floating::enable_diagnostics(&cc.egui_ctx, &output);
             i18n::apply(&cc.egui_ctx, Language::ZhCn);
             let icons = Icons::new(&cc.egui_ctx);
             let snapshot = Snapshot {
@@ -496,6 +498,16 @@ fn owned_island_state() -> (bool, bool) {
     }
 }
 
+const RECOVERY_CASES: [&str; 7] = [
+    "hidden",
+    "minimized",
+    "not_topmost",
+    "offscreen",
+    "clipped",
+    "cancelled_move",
+    "resume",
+];
+
 #[cfg(windows)]
 fn probe_recovery(ctx: egui::Context) -> std::sync::mpsc::Receiver<Vec<serde_json::Value>> {
     use windows_sys::Win32::{
@@ -514,7 +526,10 @@ fn probe_recovery(ctx: egui::Context) -> std::sync::mpsc::Receiver<Vec<serde_jso
             ctx.request_repaint_of(egui::ViewportId::ROOT);
             return;
         }
-        for name in ["hidden", "minimized", "not_topmost", "offscreen"] {
+        for name in RECOVERY_CASES {
+            if owned_island_window() != hwnd {
+                break;
+            }
             let began = Instant::now();
             // Restrict fault injection to the verified native HWND of this
             // isolated probe, with no global input or desktop manipulation.
@@ -533,12 +548,49 @@ fn probe_recovery(ctx: egui::Context) -> std::sync::mpsc::Receiver<Vec<serde_jso
                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                         ) != 0
                     }
+                    "cancelled_move" | "resume" => {
+                        // Simulate a native drag interrupted before WM_EXITSIZEMOVE.
+                        SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+                        if name == "cancelled_move" {
+                            SendMessageW(hwnd, WM_CANCELMODE, 0, 0);
+                            ShowWindow(hwnd, SW_HIDE) != 0
+                        } else {
+                            let moved = SetWindowPos(
+                                hwnd,
+                                HWND_NOTOPMOST,
+                                -30_000,
+                                -30_000,
+                                0,
+                                0,
+                                SWP_NOSIZE | SWP_NOACTIVATE,
+                            );
+                            // Only this window receives the simulated system notifications.
+                            SendMessageW(hwnd, WM_DISPLAYCHANGE, 32, 0);
+                            SendMessageW(
+                                hwnd,
+                                WM_POWERBROADCAST,
+                                PBT_APMRESUMEAUTOMATIC as usize,
+                                0,
+                            );
+                            moved != 0
+                        }
+                    }
                     _ => {
+                        let (x, y) = if name == "clipped" {
+                            // A 1px strip touches a monitor but contains no usable avatar.
+                            (
+                                original.left,
+                                GetSystemMetrics(SM_YVIRTUALSCREEN) + 1
+                                    - (original.bottom - original.top),
+                            )
+                        } else {
+                            (-30_000, -30_000)
+                        };
                         SetWindowPos(
                             hwnd,
                             std::ptr::null_mut(),
-                            -30_000,
-                            -30_000,
+                            x,
+                            y,
                             0,
                             0,
                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
@@ -547,7 +599,8 @@ fn probe_recovery(ctx: egui::Context) -> std::sync::mpsc::Receiver<Vec<serde_jso
                 }
             };
             // Let system messages and the app's deferred reconciliation settle.
-            std::thread::sleep(Duration::from_millis(70));
+            let settle = if name == "resume" { 500 } else { 70 };
+            std::thread::sleep(Duration::from_millis(settle));
             let restored = loop {
                 let (visible, topmost) = owned_island_state();
                 let mut rect = RECT::default();
@@ -574,7 +627,22 @@ fn probe_recovery(ctx: egui::Context) -> std::sync::mpsc::Receiver<Vec<serde_jso
                 "elapsed_ms": began.elapsed().as_millis(),
             }));
             if !applied || !restored {
-                break;
+                // Reset only our probe window so the next case is independent.
+                if owned_island_window() != hwnd {
+                    break;
+                }
+                unsafe {
+                    SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        original.left,
+                        original.top,
+                        original.right - original.left,
+                        original.bottom - original.top,
+                        SWP_SHOWWINDOW | SWP_NOACTIVATE,
+                    );
+                }
             }
             std::thread::sleep(Duration::from_millis(100));
         }

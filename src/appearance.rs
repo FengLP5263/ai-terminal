@@ -94,6 +94,18 @@ pub(crate) fn code_line_height() -> f32 {
     (1.35 * CODE_FONT_SIZE).round()
 }
 
+pub const INPUT_FOCUS: Color32 = Color32::from_rgb(94, 194, 245);
+
+/// Apply within the input's own UI scope. Other widgets use selection.stroke
+/// for keyboard focus too, and should keep their existing appearance.
+pub fn text_input_style(ui: &mut egui::Ui) {
+    let width = ui.pixels_per_point().recip().clamp(0.5, 0.8);
+    let visuals = ui.visuals_mut();
+    visuals.selection.stroke = egui::Stroke::new(width, INPUT_FOCUS);
+    visuals.widgets.hovered.expansion = 0.;
+    visuals.widgets.active.expansion = 0.;
+}
+
 /// Fonts are embedded so the terminal's Latin metrics do not depend on the PC.
 pub fn setup(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();

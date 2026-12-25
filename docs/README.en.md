@@ -13,7 +13,7 @@ Start here for current guidance. Versioned documents are historical records of t
 
 - [Project overview and usage](../README.en.md) · [Contribution guide](../CONTRIBUTING.en.md) · [Collaboration rules](../AGENTS.en.md)
 - [Changelog and released versions](../CHANGELOG.en.md)
-- [Pair WeChat or Feishu with an agent](remote-chat.en.md)
+- [Connect and troubleshoot remote chat](remote-chat.en.md)
 - [Git branches, PRs, and releases](../.agents/skills/ai-terminal-git-workflow/SKILL.en.md)
 - [Development and delivery scripts](../scripts/README.en.md) · [Local development](../.agents/skills/ai-terminal-development/SKILL.en.md) · [Testing](../.agents/skills/ai-terminal-testing/SKILL.en.md) · [Packaging](../.agents/skills/ai-terminal-packaging/SKILL.en.md)
 

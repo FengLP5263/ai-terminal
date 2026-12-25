@@ -549,7 +549,12 @@ fn edit_impl(
             .desired_width(width)
             .margin(egui::Margin::symmetric(10, 8));
     }
-    let output = edit.show(ui);
+    let output = ui
+        .scope(|ui| {
+            crate::appearance::text_input_style(ui);
+            edit.show(ui)
+        })
+        .inner;
     paint_emoji(
         &ui.painter().with_clip_rect(output.text_clip_rect),
         output.galley_pos,

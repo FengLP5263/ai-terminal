@@ -26,6 +26,7 @@ sessions.json
 *.pfx
 *.p12
 *.keystore
+*.dpapi
 
 # Generated delivery, caches and editor state
 *.zip

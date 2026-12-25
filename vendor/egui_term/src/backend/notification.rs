@@ -328,6 +328,22 @@ fn kimi_title(params: &[&[u8]]) -> Option<String> {
     Some(title)
 }
 
+/// Codex truncates the thread-id title item to 29 ASCII characters plus
+/// three dots. The caller must resolve a prefix against the loaded IDs.
+pub fn split_codex_thread_title(title: &str) -> Option<(&str, &str)> {
+    let (item, rest) = title.split_once(" | ")?;
+    let id = match item.strip_suffix("...") {
+        Some(id) if id.len() == 29 => id,
+        None if item.len() == 36 => item,
+        _ => return None,
+    };
+    let valid = id.bytes().enumerate().all(|(i, c)| match i {
+        8 | 13 | 18 | 23 => c == b'-',
+        _ => c.is_ascii_hexdigit(),
+    });
+    (valid && !rest.is_empty()).then_some((id, rest))
+}
+
 fn codex_title(params: &[&[u8]]) -> Option<String> {
     let title = terminal_title(params)?;
     // The default activity indicator uses one leading glyph and a space.
@@ -338,7 +354,7 @@ fn codex_title(params: &[&[u8]]) -> Option<String> {
     let (name, project) = title.split_once(" | ")?;
     if name.is_empty()
         || project.is_empty()
-        || project.contains(" | ")
+        || (project.contains(" | ") && split_codex_thread_title(title).is_none())
         || title.starts_with("[ ! ]")
         || title.starts_with("[ . ]")
     {
@@ -442,6 +458,24 @@ impl<P: EventedPty + OnResize> OnResize for ObservedPty<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_route_marker_handles_untitled_named_and_animated_threads() {
+        let id = "01a2ab41-5756-7211-9074-bedbb5432100";
+        let prefix = &id[..29];
+        let title = format!("⠹ {prefix}... | Earlier | project");
+        let parsed = codex_title(&[b"0", title.as_bytes()]).unwrap();
+        assert_eq!(
+            split_codex_thread_title(&parsed),
+            Some((prefix, "Earlier | project"))
+        );
+        assert_eq!(
+            split_codex_thread_title(&format!("{id} | project")),
+            Some((id, "project"))
+        );
+        assert!(split_codex_thread_title("123... | project").is_none());
+        assert!(split_codex_thread_title("xxxxxxxx-5756-7211-9074-bedbb... | project").is_none());
+    }
 
     #[test]
     fn codex_title_waits_for_identity_and_deduplicates_animated_titles() {

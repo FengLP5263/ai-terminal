@@ -87,19 +87,16 @@ pub(super) fn download(guard: &Guard, kind: Kind, v: &Value) -> Result<Attachmen
     }
     let len = v["len"]
         .as_str()
-        .and_then(|s| s.parse::<usize>().ok())
-        .or_else(|| v["len"].as_u64().map(|n| n as usize));
-    if len.is_some_and(|l| l > kind.limit()) {
-        return Err(Error::Attachment);
-    }
-    let bytes = https::download(guard, &host, &path, kind.limit())?;
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| v["len"].as_u64());
+    let bytes = https::download(guard, &host, &path, "")?;
     let data = if let Some(key) = key {
-        cng::crypt(&key, &bytes, false)?
+        cng::decrypt(guard, cng::DownloadKey::WeChat(key), &bytes)?
     } else {
         bytes
     };
-    if data.is_empty() || data.len() > kind.limit() || len.is_some_and(|l| l != data.len()) {
-        return Err(Error::Attachment);
+    if len.is_some_and(|l| l != data.len()) {
+        return Err(Error::Media);
     }
     let name = match kind {
         Kind::Image => "image.png",
@@ -129,18 +126,21 @@ pub(super) fn media_type(a: &Attachment) -> u8 {
         Kind::Image => 1,
         Kind::Video
             if a.name.to_ascii_lowercase().ends_with(".mp4")
-                && a.data.get(4..8) == Some(b"ftyp") =>
+                && a.data.prefix().get(4..8) == Some(b"ftyp") =>
         {
             2
         }
-        Kind::Voice if a.data.starts_with(b"#!SILK_V3") || a.data.starts_with(b"\x02#!SILK_V3") => {
+        Kind::Voice
+            if a.data.prefix().starts_with(b"#!SILK_V3")
+                || a.data.prefix().starts_with(b"\x02#!SILK_V3") =>
+        {
             4
         }
         _ => 3,
     }
 }
 
-fn item(a: &Attachment, param: &str, key: &str, size: usize) -> Value {
+fn item(a: &Attachment, param: &str, key: &str, size: u64) -> Value {
     let media =
         json!({"encrypt_query_param":param,"aes_key":STANDARD.encode(key),"encrypt_type":1});
     match media_type(a) {
@@ -157,21 +157,21 @@ pub(super) fn upload(guard: &Guard, account: &Account, a: &Attachment) -> Result
     let data = &a.data;
     let key = cng::random_key()?;
     let filekey = hex(&cng::random_key()?);
-    let encrypted = cng::crypt(&key, data, true)?;
-    let key = hex(&key);
-    let digest = hex(&cng::upload_checksum(data)?);
+    let encrypted_len = cng::encrypted_len(data.len());
+    let wire_key = hex(&key);
+    let digest = hex(&cng::upload_checksum(guard, data)?);
     let reply = account.post(
         guard,
         "/ilink/bot/getuploadurl",
         json!({
             "filekey":filekey,"media_type":media_type(a),"to_user_id":account.owner,
-            "rawsize":data.len(),"rawfilemd5":digest,"filesize":encrypted.len(),
-            "no_need_thumb":true,"aeskey":key
+            "rawsize":data.len(),"rawfilemd5":digest,"filesize":encrypted_len,
+            "no_need_thumb":true,"aeskey":wire_key
         }),
     )?;
     let (host, path) = endpoint(&reply, Some(&filekey))?;
-    let param = https::upload(guard, &host, &path, &encrypted)?;
-    Ok(item(a, &param, &key, encrypted.len()))
+    let param = https::upload(guard, &host, &path, data, &key)?;
+    Ok(item(a, &param, &wire_key, encrypted_len))
 }
 
 #[cfg(test)]
@@ -230,17 +230,15 @@ mod tests {
         let data = "<!doctype html><title>第九秒</title>".as_bytes();
         std::fs::write(dir.path().join(name), b"wrong project").unwrap();
         std::fs::write(root.join(name), data).unwrap();
-        let path = root.join(name).to_str().unwrap().replace('\\', "/");
-        for link in [
-            format!("📄 [{name}]({name})"),
-            format!("[📄 {name}](/{path})"),
-            format!("[{name}](file:///{path})"),
-            format!("📄 [`{name}`](sandbox:/{path})"),
-            format!("[下载文件]({name})"),
-            format!("[附件]({name})"),
+        for path in [
+            name.to_owned(),
+            root.join(name).to_str().unwrap().to_owned(),
         ] {
-            let text = format!("{link}\n\n一个短故事，用浏览器就能打开。");
-            let reply = super::super::Reply::collect(text, &root, vec![], None, &Guard::default());
+            let file = crate::app::gateway::media::outgoing(&root, &path, false).unwrap();
+            let reply = Ok(super::super::Reply {
+                text: "一个短故事，用浏览器就能打开。".into(),
+                attachments: vec![file],
+            });
             let mut sent = Vec::new();
             super::super::deliver(
                 reply,
@@ -250,13 +248,13 @@ mod tests {
                 },
                 |a| {
                     assert_eq!(a.kind, Kind::File);
-                    assert_eq!(a.data, data);
+                    assert_eq!(a.data.bytes(), data);
                     assert_eq!(media_type(a), 3);
                     Ok(item(a, "simulated", "key", 48))
                 },
             )
             .unwrap();
-            assert_eq!(sent.len(), 2, "{link}");
+            assert_eq!(sent.len(), 2);
             let caption = sent[0]["text_item"]["text"].as_str().unwrap();
             assert!(caption.contains("一个短故事"));
             assert!(!caption.contains("](") && !caption.contains(&path));
@@ -277,7 +275,7 @@ mod tests {
             let a = Attachment {
                 kind,
                 name: name.into(),
-                data: data.to_vec(),
+                data: data.to_vec().into(),
             };
             assert_eq!(media_type(&a), upload);
             let v = item(&a, "q", "key", 16);

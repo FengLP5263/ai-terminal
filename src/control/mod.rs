@@ -29,6 +29,24 @@ pub enum ImCommand {
     Connect {
         channel: RemoteChannel,
     },
+    Targets {
+        channel: RemoteChannel,
+    },
+    Bind {
+        channel: RemoteChannel,
+        id: String,
+        thread: Option<String>,
+    },
+    Configure {
+        channel: RemoteChannel,
+        sealed: Vec<u8>,
+    },
+    Reconnect {
+        channel: RemoteChannel,
+    },
+    Forget {
+        channel: RemoteChannel,
+    },
     Route {
         channel: RemoteChannel,
         id: String,
@@ -40,6 +58,15 @@ pub enum ImCommand {
     Disconnect {
         channel: RemoteChannel,
     },
+    SendFile {
+        path: String,
+        turn: String,
+        #[serde(default)]
+        as_file: bool,
+    },
+    Delivery {
+        id: String,
+    },
     Attachment {
         path: String,
     },
@@ -48,7 +75,11 @@ impl ImCommand {
     pub fn changes_state(&self) -> bool {
         !matches!(
             self,
-            Self::Status | Self::Session { .. } | Self::Attachment { .. }
+            Self::Status
+                | Self::Delivery { .. }
+                | Self::Targets { .. }
+                | Self::Session { .. }
+                | Self::Attachment { .. }
         )
     }
 }

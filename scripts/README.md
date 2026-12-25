@@ -56,7 +56,9 @@ Windows 的 `test` 和 `ci` 在运行 Rust 回归前先构建普通程序与辅�
 .\scripts\windows\project.ps1 preview -GenerateOnly
 ```
 
-`sh scripts/posix/project.sh preview -GenerateOnly` 同样可生成数据。需要 Python、Git 和含 libx264 编码器的 FFmpeg，用于本地生成视频及图片样例。每次生成独立的 `output/preview-*/`，完整路径记录在 `preview.json`。Windows 默认构建、打开样例并定位到 README；`-GenerateOnly` 只生成项目、独立会话配置及 Git 样例。
+`sh scripts/posix/project.sh preview -GenerateOnly` 同样可生成数据。需要 Python、Git 和含 libx264 编码器的 FFmpeg，用于本地生成视频及图片样例。首次打开定位到样例 README。仅生成数据时仍创建独立目录，路径见 `preview.json`。
+
+Windows 下重复运行 `project.ps1 preview` 默认复用 `output/preview-current/`。构建未变时聚焦原窗口，构建变化时在原窗口提示「重启更新」。取消保留原进程。确认会结束预览终端，保留工作区和机器人配置，并通过一次性进程管道交接微信登录。新版尝试重连已在线的渠道，请重新选择转发会话。微信登录过期或手动退出后需要重新扫码。
 
 预览窗口标题以 `[预览 HH:MM:SS]` 开头，随后显示应用名、版本和本地日期。时间取自窗口启动时，重复打开同一运行实例会保留原时间。生成器在隔离数据目录写入 `.ai-terminal-preview`，使用 `-GenerateOnly` 后再启动也能识别。
 
@@ -193,7 +195,7 @@ git_probe 的 JSON 样例现带 UTF-8 BOM 与正常中文；沿用现有命令�
 
 0.7.0-preview.6 的 git_probe 沿用同一命令生成 26 张图，追加“更改”文件点击及只读新增／修改／二进制视图，核对未跟踪标签、当前文件标记、字体与多档缩放；命令及入口参数不变。
 
-独立浮窗缩放原生核查：`cargo build --offline --locked --release --bins --example floating_scale_probe --example island_probe --example island_hint_probe`，随后运行 `target/release/examples/floating_scale_probe.exe output/<unique-independent-scale>`。生成六组主窗口／浮窗／提示的 18 张图，检查原生尺寸、提示大小、缩放后头像点击与非仓库标题栏；只使用合成元数据和自身 egui 输入，无 PTY、模型或系统输入注入。island_probe 测量动效中松开鼠标到可见主窗口首次绘制目标会话的时间，并检查最小化恢复和关闭／重开。island_probe 另向自身浮窗施加原生隐藏、最小化、取消置顶和移出屏幕的状态变化，核对在同一 HWND 上恢复位置与可见性，输出 island-recovered.png 和各场景耗时。island_hint_probe 验证长提示。命令入口和参数不变，原生动作仅支持 Windows。
+独立浮窗缩放原生核查：`cargo build --offline --locked --release --bins --example floating_scale_probe --example island_probe --example island_hint_probe`，随后运行 `target/release/examples/floating_scale_probe.exe output/<unique-independent-scale>`。生成六组主窗口／浮窗／提示的 18 张图，检查原生尺寸、提示大小、缩放后头像点击与非仓库标题栏；只使用合成元数据和自身 egui 输入，无 PTY、模型或系统输入注入。island_probe 测量动效中松开鼠标到可见主窗口首次绘制目标会话的时间，并检查最小化恢复和关闭／重开。island_probe 另向自身浮窗施加原生隐藏、最小化、取消置顶、完全移出屏幕、仅剩一像素可见、拖动被取消和模拟唤醒通知（仅发给探针，不切换系统电源状态），核对在同一 HWND 上恢复位置与可见性，输出 island-recovered.png、各场景耗时、diagnostics/floating.log 与报告中的 floating_window 快照。island_hint_probe 验证长提示。命令入口和参数不变，原生动作仅支持 Windows。
 
 语法原生核查（仅 Windows）：`cargo build --offline --locked --release --example git_syntax_probe` 后运行 `target/release/examples/git_syntax_probe.exe output/<unique-syntax-probe>`，用正式只读组件生成 16 类样例、两档比例的 32 张图；不执行脚本或模型。维护语法依赖时，`cargo run --offline --locked --example git_syntax_probe -- --export-notices assets/syntaxes/LICENSES.json` 仅导出锁定语法和 Catppuccin 主题的上游许可、不启动 GUI，随后更新 SOURCE.json 的版本、Cargo 校验值和文件摘要。包还记录 Qoder Dark 主题和原始扩展清单的 SHA-256，并包含相应 MIT 许可。Windows／POSIX package／verify-package 自动携带和核验这些声明。
 
@@ -246,7 +248,7 @@ Qoder 国际版启动：构建 `cargo build --offline --locked --release --bins 
 
 ## 管理 CLI 与技能
 
-受管会话内用 `ai-terminal-cli im current` 核对绑定，用 `ai-terminal-cli im attachment "reports/示例.txt"` 检查文件标记。两者均不主动发消息。
+受管会话内运行 `ai-terminal-cli im current --json`。用户要求回传且 `can_send_file=true` 时，把返回的 `turn_id` 代入 `ai-terminal-cli im send-file "reports/示例.txt" --turn TURN_ID --json`。核对 `sent`，或用 `im delivery DELIVERY_ID` 查询。兼容命令 `im attachment` 仅生成链接。
 
 build/release 同时构建 ai-terminal.exe、ai-terminal-hook.exe 和控制台 ai-terminal-cli.exe。产品 CLI 见[命令文档](../docs/cli.md)，不向用户／系统 PATH 写入配置。
 
@@ -257,7 +259,7 @@ cargo build --offline --locked --release --bins --example cli_probe
 target/release/examples/cli_probe.exe output/<全新目录>
 ```
 
-POSIX 同名 skill-package／verify-skills 动作可跨平台执行，原生 CLI／GUI 仍只支持 Windows。cli_probe 在独立目录中暂存本次二进制，以真实 CLI 子进程调用正式 App：覆盖团队预演／提交、重复回执、版本冲突、最小化后台修改、Agent shim 启动与调用者身份、强关确认和自身进程回收，追加原生设置、浮窗透明度、文件分页／Markdown／图片、合成静音 WAV 播放和只读 Git、显式测试输入与停止／重启，生成三张原生 PNG 与 result.json。Agent 为本地替身，不执行模型、用户 profile 或系统输入。完整 Windows ZIP 携带 CLI、公开技能与双语使用文档；旧格式 ZIP 校验兼容保留。
+POSIX 同名 skill-package／verify-skills 动作可跨平台执行，原生 CLI／GUI 仍只支持 Windows。cli_probe 在独立目录中暂存本次二进制，以真实 CLI 子进程调用正式 App：覆盖远程目标列表、离线绑定拒绝、附件标记、团队预演／提交、重复回执、版本冲突、最小化后台修改、Agent shim 启动与调用者身份、强关确认和自身进程回收，追加原生设置、浮窗透明度、文件分页／Markdown／图片、合成静音 WAV 播放和只读 Git、显式测试输入与停止／重启，生成三张原生 PNG 与 result.json。Agent 为本地替身，不执行模型、用户 profile 或系统输入。完整 Windows ZIP 携带 CLI、公开技能与双语使用文档；旧格式 ZIP 校验兼容保留。
 
 0.15.0 的 cli_probe 还校验恢复参数和准确对话 ID、文件／Git 面板跨会话独立及原 PTY 保留，增加 session-back-git.png 和 session-leader-files.png。 同一数据目录的原生二次启动覆盖最小化窗口恢复、原实例和 PTY PID 不变。独立 Skill 使用自己的 version.json 和 schema 2 manifest，最低 CLI 版本与构建时软件版本分开记录；旧已发布技能包继续可校验。
 

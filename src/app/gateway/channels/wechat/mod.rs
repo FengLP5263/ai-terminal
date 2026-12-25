@@ -2,15 +2,15 @@
 use super::{
     Error, Guard, Result, Stage, Worker, https,
     media::{Attachment, Kind, Reply},
-    routing::{answer, chunks, now_ms},
+    routing::{chunks, now_ms},
 };
-#[path = "wxmedia.rs"]
-mod wxmedia;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
+
+mod media;
 
 const HOST: &str = "ilinkai.weixin.qq.com";
 const AGENT: &str = concat!("AI-Terminal/", env!("CARGO_PKG_VERSION"));
@@ -68,11 +68,22 @@ fn qr(guard: &Guard) -> Result<(String, String)> {
     ))
 }
 
-struct Account {
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct Account {
     host: String,
     token: String,
     owner: String,
     bot: String,
+}
+
+// PINs are consumed synchronously below. Between polls the only input
+// change is the dialog dropping its sender. Finish the outstanding status
+// check before stopping, so a confirmed phone login still reaches the UI.
+fn continue_login(worker: &Worker) -> Result<()> {
+    match worker.input.try_recv() {
+        Err(std::sync::mpsc::TryRecvError::Empty) => Ok(()),
+        _ => Err(Error::Stopped),
+    }
 }
 
 fn login(worker: &Worker) -> Result<Account> {
@@ -92,8 +103,12 @@ fn login(worker: &Worker) -> Result<Account> {
         }
         let path = format!("/ilink/bot/get_qrcode_status?{}", query.finish());
         let reply = match https::request(guard, &host, &path, None, None) {
-            Err(Error::Timeout) => continue,
+            Err(Error::Timeout) => {
+                continue_login(worker)?;
+                continue;
+            }
             Err(Error::Network) => {
+                continue_login(worker)?;
                 guard.sleep(Duration::from_secs(2))?;
                 continue;
             }
@@ -118,6 +133,7 @@ fn login(worker: &Worker) -> Result<Account> {
             }
             _ => return Err(Error::Login),
         }
+        continue_login(worker)?;
         guard.sleep(Duration::from_millis(500))?;
     }
     Err(Error::Expired)
@@ -131,14 +147,8 @@ impl Account {
             bot: field(reply, "ilink_bot_id")?.into(),
             owner: field(reply, "ilink_user_id")?.into(),
         };
-        // The phone confirmed this account. Only desktop approval can install
-        // a route, even when the dialog was opened on a specific Agent.
-        let owner = account.owner.split('@').next().unwrap_or_default();
-        let suffix = owner
-            .chars()
-            .skip(owner.chars().count().saturating_sub(6))
-            .collect();
-        worker.update(Stage::WechatOnline(suffix))?;
+        // Keep the platform identity inside the transport for filtering and replies.
+        worker.update(Stage::Online)?;
         Ok(account)
     }
 
@@ -286,32 +296,34 @@ impl Inbox {
     }
 }
 
+#[cfg(test)]
 fn deliver(
     result: Result<Reply>,
+    send: impl FnMut(Value) -> Result<()>,
+    upload: impl FnMut(&Attachment) -> Result<Value>,
+) -> Result<()> {
+    send_reply(&super::routing::answer(result)?, send, upload)
+}
+
+fn send_reply(
+    reply: &Reply,
     mut send: impl FnMut(Value) -> Result<()>,
     mut upload: impl FnMut(&Attachment) -> Result<Value>,
 ) -> Result<()> {
-    let reply = answer(result)?;
     for chunk in chunks(&reply.text) {
         send(json!({"type":1,"text_item":{"text":chunk}}))?;
     }
-    for mut attachment in reply.attachments {
+    for attachment in &reply.attachments {
         // Some accounts only accept audio/video as files. A negative
         // acknowledgement is safe to retry. Never repeat an ambiguous send.
-        let mut result = upload(&attachment).and_then(&mut send);
-        if matches!(result, Err(Error::Rejected))
-            && matches!(wxmedia::media_type(&attachment), 2 | 4)
+        let mut result = upload(attachment).and_then(&mut send);
+        if matches!(result, Err(Error::Rejected)) && matches!(media::media_type(attachment), 2 | 4)
         {
+            let mut attachment = attachment.clone();
             attachment.kind = Kind::File;
             result = upload(&attachment).and_then(&mut send);
         }
-        match result {
-            Ok(()) => {}
-            Err(e @ (Error::Stopped | Error::Expired)) => return Err(e),
-            Err(_) => {
-                send(json!({"type":1,"text_item":{"text":"附件发送失败，请在电脑上查看。"}}))?
-            }
-        }
+        result?;
     }
     Ok(())
 }
@@ -338,9 +350,26 @@ fn poll_updates(
     }
 }
 
-pub(super) fn run(worker: &Worker) -> Result<()> {
+pub(super) fn run(
+    worker: &Worker,
+    resume: Option<Account>,
+    login_ref: &std::sync::Mutex<std::sync::Weak<Account>>,
+) -> Result<()> {
     let guard = &worker.guard;
-    let account = &login(worker)?;
+    let account = std::sync::Arc::new(if let Some(account) = resume {
+        if trusted_host(&account.host)? != account.host
+            || account.owner.is_empty()
+            || account.token.is_empty()
+            || account.bot.is_empty()
+        {
+            return Err(Error::Login);
+        }
+        worker.update(Stage::Online)?;
+        account
+    } else {
+        login(worker)?
+    });
+    *login_ref.lock().unwrap() = std::sync::Arc::downgrade(&account);
     let mut inbox = Inbox {
         since: now_ms(),
         seen: VecDeque::new(),
@@ -367,18 +396,21 @@ pub(super) fn run(worker: &Worker) -> Result<()> {
             }
             if let Some(messages) = batch["msgs"].as_array() {
                 for message in messages {
-                    let Some(request) = inbox.take(account, message, now_ms()) else {
+                    let Some(request) = inbox.take(&account, message, now_ms()) else {
                         continue;
                     };
                     let attachment = request.attachment.map(|(kind, v)| (kind, v.clone()));
                     let context = request.context.to_owned();
+                    let account = account.clone();
                     dispatch.push(
+                        None,
                         request.created,
                         request.text,
+                        None,
                         move |guard| {
                             attachment
                                 .map(|(kind, v)| {
-                                    wxmedia::download(guard, kind, &v).map_err(|_| {
+                                    media::download(guard, kind, &v).map_err(|_| {
                                         if kind == Kind::Image {
                                             Error::Media
                                         } else {
@@ -389,8 +421,8 @@ pub(super) fn run(worker: &Worker) -> Result<()> {
                                 .transpose()
                         },
                         move |reply, guard| {
-                            deliver(
-                                Ok(reply),
+                            send_reply(
+                                reply,
                                 |item| {
                                     guard.check()?;
                                     account.post(
@@ -400,7 +432,7 @@ pub(super) fn run(worker: &Worker) -> Result<()> {
                                     )?;
                                     Ok(())
                                 },
-                                |file| wxmedia::upload(guard, account, file),
+                                |file| media::upload(guard, &account, file),
                             )
                         },
                     )?;
@@ -492,7 +524,7 @@ mod tests {
         chat.link = Some(Connection {
             guard: guard.clone(),
             updates: events,
-            input,
+            input: Some(input),
         });
         let worker = Worker {
             guard,
@@ -534,7 +566,7 @@ mod tests {
                 }
                 gateway.tick(&mut [], &ctx, None);
                 let frame = |g: &mut Gateway, events| {
-                    let _ = ctx.run_ui(
+                    let out = ctx.run_ui(
                         egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
                                 egui::Pos2::ZERO,
@@ -545,6 +577,9 @@ mod tests {
                         },
                         |ui| g.show(ui.ctx(), &[], None),
                     );
+                    assert!(!out.shapes.iter().any(|s| matches!(&s.shape,
+                        egui::Shape::Text(t) if t.galley.job.text.contains("123456")
+                    )));
                 };
                 for _ in 0..4 {
                     frame(&mut gateway, vec![]);
@@ -587,9 +622,9 @@ mod tests {
                     phone_approval(&worker);
                 }
                 gateway.tick(&mut [], &ctx, None);
-                assert!(matches!(&gateway.chat().stage, Stage::WechatOnline(s) if s == "123456"));
-                assert_eq!(worker.input.try_recv(), Err(mpsc::TryRecvError::Empty));
-                let status = gateway.control(&ImCommand::Status, None, &ctx).unwrap();
+                assert!(matches!(&gateway.chat().stage, Stage::Online));
+                assert_eq!(continue_login(&worker).is_ok(), timing == 2);
+                let status = gateway.control(&ImCommand::Status, &[], &ctx).unwrap();
                 assert_eq!(status["channels"][0]["state"], "paused");
                 assert_eq!(status["channels"][0]["connected"], true);
                 assert!(status["channels"][0]["session_id"].is_null());
@@ -606,19 +641,41 @@ mod tests {
                     )
                     .unwrap();
                 gateway.manage(Channel::Wechat);
+                frame(&mut gateway, vec![]);
                 assert!(gateway.chat().online() && gateway.chat().routing.current().is_none());
                 gateway
                     .control(
                         &ImCommand::Disconnect {
                             channel: Channel::Wechat,
                         },
-                        None,
+                        &[],
                         &ctx,
                     )
                     .unwrap();
                 assert!(worker.guard.check().is_err());
             }
         }
+    }
+
+    #[test]
+    fn preview_handoff_includes_only_an_online_login_and_no_private_route() {
+        let ctx = egui::Context::default();
+        let (mut gateway, worker) = pairing(&ctx);
+        let account = std::sync::Arc::new(phone_approval(&worker));
+        gateway.tick(&mut [], &ctx, None);
+        let chat = &mut gateway.channels[0];
+        *chat.wechat_login.lock().unwrap() = std::sync::Arc::downgrade(&account);
+        let session = super::super::tests::session("private-session");
+        chat.routing
+            .bind(&session, super::super::Target::Composer(".".into()));
+        let packet = serde_json::to_vec(&gateway.preview_login()).unwrap();
+        assert!(!String::from_utf8_lossy(&packet).contains("private-session"));
+        let restored: super::super::PreviewLogin = serde_json::from_slice(&packet).unwrap();
+        assert!(restored.bots.is_empty());
+        let login = restored.wechat.unwrap();
+        assert!(login.token == account.token && login.owner == account.owner);
+        gateway.channels[0].reset();
+        assert!(gateway.preview_login().wechat.is_none());
     }
 
     #[test]
@@ -645,7 +702,7 @@ mod tests {
                 delays.push(delay.as_secs());
                 gateway.tick(&mut [], &ctx, None);
                 assert!(!gateway.open && gateway.chat().reconnecting);
-                let status = gateway.control(&ImCommand::Status, None, &ctx).unwrap();
+                let status = gateway.control(&ImCommand::Status, &[], &ctx).unwrap();
                 assert_eq!(status["channels"][0]["state"], "reconnecting");
                 assert_eq!(status["channels"][0]["connected"], false);
                 Ok(())
@@ -676,7 +733,7 @@ mod tests {
                         &ImCommand::Disconnect {
                             channel: Channel::Wechat,
                         },
-                        None,
+                        &[],
                         &ctx,
                     )
                     .unwrap();
@@ -684,6 +741,36 @@ mod tests {
             },
         );
         assert!(matches!(result, Err(Error::Stopped)));
+    }
+
+    #[test]
+    fn closing_unapproved_wechat_login_stops_polls_and_pin_input() {
+        let ctx = egui::Context::default();
+        for stage in [
+            Stage::Qr(qrcode::QrCode::new(b"offline").unwrap()),
+            Stage::Scanned,
+            Stage::Pin(false),
+        ] {
+            let (mut gateway, worker) = pairing(&ctx);
+            worker.update(stage).unwrap();
+            gateway.tick(&mut [], &ctx, None);
+            assert!(continue_login(&worker).is_ok());
+            gateway.dismiss();
+            assert!(matches!(continue_login(&worker), Err(Error::Stopped)));
+            assert!(
+                worker
+                    .input(Instant::now() + Duration::from_secs(1))
+                    .is_err()
+            );
+            worker.update(Stage::Scanned).unwrap();
+            gateway.tick(&mut [], &ctx, None);
+            assert!(matches!(gateway.chat().stage, Stage::ClosingQr));
+            worker.update(Stage::Failed(Error::Stopped)).unwrap();
+            gateway.tick(&mut [], &ctx, None);
+            assert!(!gateway.open && gateway.chat().link.is_none());
+            assert!(matches!(gateway.chat().stage, Stage::Setup));
+            assert!(worker.update(Stage::Online).is_err());
+        }
     }
 
     #[test]
@@ -696,7 +783,7 @@ mod tests {
         worker.update(Stage::Failed(Error::Expired)).unwrap();
         gateway.tick(&mut [], &ctx, None);
         assert!(!gateway.open && !gateway.online() && gateway.chat().link.is_none());
-        assert!(worker.update(Stage::WechatOnline(String::new())).is_err());
+        assert!(worker.update(Stage::Online).is_err());
     }
 
     #[test]
@@ -831,7 +918,7 @@ mod image_tests {
                         Ok(())
                     },
                     |bytes| {
-                        assert_eq!(bytes.data, [1, 2, 3]);
+                        assert_eq!(bytes.data.bytes(), [1, 2, 3]);
                         Ok(json!({"type":2}))
                     }
                 )
@@ -862,9 +949,8 @@ mod image_tests {
             },
             |_| Err(Error::Media),
         )
-        .unwrap();
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["type"], 1);
+        .unwrap_err();
+        assert!(sent.is_empty());
     }
 
     #[test]
@@ -892,16 +978,16 @@ mod image_tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("霓虹夜班.txt");
         std::fs::write(&file, "测试内容").unwrap();
-        let url = file.to_str().unwrap().replace('\\', "/");
-        std::fs::write(dir.path().join("config.json"), "private").unwrap();
-        std::fs::write(dir.path().join("notes.txt"), "unrelated").unwrap();
         image::RgbaImage::new(3, 2)
             .save(dir.path().join("原图.png"))
             .unwrap();
-        let text = format!(
-            "📄 [霓虹夜班.txt]({url}) [附件](霓虹夜班.txt) [点击查看原图](原图.png) [config.json](config.json) [参考](notes.txt) [notes.txt](../notes.txt) [下载](https://example.org/notes.txt) \x60[notes.txt](notes.txt)\x60"
-        );
-        let reply = Reply::collect(text, dir.path(), vec![], None, &Guard::default());
+        let reply = Ok(Reply {
+            text: "[参考](notes.txt)".into(),
+            attachments: vec![
+                crate::app::gateway::media::outgoing(dir.path(), "霓虹夜班.txt", false).unwrap(),
+                crate::app::gateway::media::outgoing(dir.path(), "原图.png", false).unwrap(),
+            ],
+        });
         let mut sent = Vec::new();
         let mut uploads = Vec::new();
         deliver(
@@ -911,13 +997,13 @@ mod image_tests {
                 Ok(())
             },
             |a| {
-                uploads.push(wxmedia::media_type(a));
+                uploads.push(media::media_type(a));
                 if a.kind == Kind::File {
                     assert_eq!(a.name, "霓虹夜班.txt");
-                    assert_eq!(a.data, "测试内容".as_bytes());
+                    assert_eq!(a.data.bytes(), "测试内容".as_bytes());
                     Ok(json!({"type":4}))
                 } else {
-                    assert_eq!(image::load_from_memory(&a.data).unwrap().width(), 3);
+                    assert_eq!(image::load_from_memory(&a.data.bytes()).unwrap().width(), 3);
                     Ok(json!({"type":2}))
                 }
             },
@@ -936,18 +1022,18 @@ mod image_tests {
                 attachments: vec![Attachment {
                     kind: Kind::Voice,
                     name: "voice.silk".into(),
-                    data: b"#!SILK_V3".to_vec(),
+                    data: b"#!SILK_V3".to_vec().into(),
                 }],
             };
-            deliver(
+            let result = deliver(
                 Ok(reply),
                 |v| if v["type"] == 3 { Err(error) } else { Ok(()) },
                 |a| {
-                    uploads.push(wxmedia::media_type(a));
+                    uploads.push(media::media_type(a));
                     Ok(json!({"type":if a.kind==Kind::Voice {3}else{4}}))
                 },
-            )
-            .unwrap();
+            );
+            assert_eq!(result.is_ok(), matches!(error, Error::Rejected));
             assert_eq!(uploads, expected);
         }
     }

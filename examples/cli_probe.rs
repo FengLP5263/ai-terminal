@@ -421,6 +421,33 @@ fn driver(output: &Path, leader: &str, steps: &mpsc::Sender<Step>) -> Value {
     }
     let info = ok(output, &["instance", "info"]);
     assert!(info["caller_session"].is_null());
+    assert_eq!(info["capabilities"]["im_routing"], true);
+    let targets = ok(output, &["im", "targets", "--channel", "feishu"]);
+    assert_eq!(targets["state"], "ready");
+    assert_eq!(targets["targets"], json!([]));
+    let marker = ok(output, &["im", "attachment", "empty.txt"]);
+    assert_eq!(marker["sent"], false);
+    assert_eq!(info["capabilities"]["im_send_file"], true);
+    let (_, failed) = cli(
+        output,
+        &[
+            "im",
+            "send-file",
+            "empty.txt",
+            "--turn",
+            "a1234567-1234-4234-8234-123456789abc",
+        ],
+    );
+    assert_eq!(failed["error"]["code"], "no_current_session");
+    let (_, rejected) = cli(output, &["im", "bind", leader, "--channel", "feishu"]);
+    assert_eq!(rejected["error"]["code"], "not_connected");
+    assert!(
+        ok(output, &["im", "status"])["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["connected"] == false)
+    );
     assert_eq!(cli(output, &["session", "show", "current"]).0, 4);
     let original = ok(output, &["workspace", "show"]);
     let plan = json!({"schema_version":1,"operations":[
@@ -593,7 +620,8 @@ fn driver(output: &Path, leader: &str, steps: &mpsc::Sender<Step>) -> Value {
     let native = native_driver(output, leader);
     let final_state = ok(output, &["workspace", "show"]);
     assert_eq!(final_state["sessions"].as_array().unwrap().len(), 1);
-    json!({"ok":true,"native_controls":native,"synthetic_agent":true,"model_requests":false,"system_input":false,"checks":["external_instance","current_is_caller","batch_dry_run","batch_commit_and_save","receipt_deduplication","revision_conflict","group_global_order","native_team_screenshot","minimized_background_mutation","session_panel_isolation","panel_switch_preserves_pty","explicit_agent_shim_resume","exact_conversation_id_received","native_question_waiting","async_question_unread","question_view_preserves_working","inherited_instance_and_session","live_run_refused","live_close_requires_force","native_agent_screenshot","owned_agent_process_cleanup","unstarted_member_close"],"final_workspace":final_state})
+    json!({"ok":true,"native_controls":native,"synthetic_agent":true,"model_requests":false,"system_input":false,"checks":["im_target_list_offline","im_attachment_marker",
+            "im_send_file_no_caller_rejected","im_unconnected_bind_rejected","external_instance","current_is_caller","batch_dry_run","batch_commit_and_save","receipt_deduplication","revision_conflict","group_global_order","native_team_screenshot","minimized_background_mutation","session_panel_isolation","panel_switch_preserves_pty","explicit_agent_shim_resume","exact_conversation_id_received","native_question_waiting","async_question_unread","question_view_preserves_working","inherited_instance_and_session","live_run_refused","live_close_requires_force","native_agent_screenshot","owned_agent_process_cleanup","unstarted_member_close"],"final_workspace":final_state})
 }
 #[cfg(windows)]
 fn alive(pid: u32) -> bool {
@@ -691,6 +719,9 @@ fn main() -> eframe::Result {
     // Before threads: only this isolated process and its owned children see the fixture.
     unsafe {
         std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        // The shim must not discover a developer's live Codex server or
+        // inherit its shared-session launch arguments.
+        std::env::set_var("CODEX_HOME", output.join("fixtures"));
         std::env::set_var("AI_TERMINAL_CLI_PROBE", &output);
     }
     let leader = uuid::Uuid::new_v4().to_string();

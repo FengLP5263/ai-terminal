@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Generate fresh acceptance data and optionally open it in AI Terminal."""
+"""Generate acceptance data or update the shared development preview."""
 import argparse
 import ast
 from array import array
 import codecs
+import filecmp
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -431,19 +432,38 @@ def generate(stage, git, ffmpeg):
     return project
 
 
-def launch(stage, binaries):
-    bundle = stage / "bin"
-    bundle.mkdir()
-    for name in ("ai-terminal.exe", "ai-terminal-cli.exe", "ai-terminal-hook.exe", "conpty.dll", "OpenConsole.exe"):
-        shutil.copy2(binaries / name, bundle)
-    exe = bundle / "ai-terminal.exe"
-    cli = [str(bundle / "ai-terminal-cli.exe"), "--data-dir", str(stage / "data")]
-    # The plain-directory case must not inherit the source checkout's Git root.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env.update(GIT_CEILING_DIRECTORIES=str(stage), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-    app = subprocess.Popen([str(exe), "--data-dir", str(stage / "data")], cwd=stage,
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           creationflags=NO_CONSOLE, env=env)
+BUNDLE = ("ai-terminal.exe", "ai-terminal-cli.exe", "ai-terminal-hook.exe", "conpty.dll", "OpenConsole.exe")
+
+
+def stage_build(stage, binaries, pid):
+    """Never overwrite the running executable or the user's preview project."""
+    slot = "bin-a"
+    if pid:
+        host = (stage / "preview-host").read_text(encoding="ascii").split()
+        if host not in ([str(pid), "bin-a"], [str(pid), "bin-b"]):
+            raise RuntimeError("The active preview cannot accept this update.")
+        current = stage / host[1]
+        if all(filecmp.cmp(binaries / name, current / name, shallow=False) for name in BUNDLE):
+            return current, False
+        slot = "bin-b" if host[1] == "bin-a" else "bin-a"
+    bundle = stage / slot
+    bundle.mkdir(exist_ok=True)
+    if bundle.resolve() != bundle or stage.resolve() != stage:
+        raise RuntimeError("Preview build slots must be local directories.")
+    for name in BUNDLE:
+        # Replacing files keeps the last complete bundle runnable on a failed build.
+        with tempfile.NamedTemporaryFile(dir=bundle, delete=False) as copy:
+            path = Path(copy.name)
+        try:
+            shutil.copy2(binaries / name, path)
+            path.replace(bundle / name)
+        finally:
+            path.unlink(missing_ok=True)
+    return bundle, True
+
+
+def launch(stage, binaries, fresh=False):
+    cli = [str(binaries / "ai-terminal-cli.exe"), "--data-dir", str(stage / "data")]
 
     def request(*args):
         reply = run([*cli, *args, "--json"], check=False)
@@ -451,6 +471,29 @@ def launch(stage, binaries):
             return None
         data = json.loads(reply.stdout)
         return data["result"] if data["ok"] else None
+
+    active = request("instance", "info")
+    pid = active["pid"] if active else None
+    bundle, updated = stage_build(stage, binaries, pid)
+    exe = bundle / "ai-terminal.exe"
+    if active:
+        signal = stage / f"reload-{pid}"
+        if updated:
+            signal.touch()
+        try:
+            if request("window", "focus") is None or (updated and signal.exists()):
+                raise RuntimeError("Preview is not ready for an update. Finish the open dialog and retry.")
+        finally:
+            signal.unlink(missing_ok=True)
+        return {"exe": str(exe), "data": str(stage / "data"), "pid": pid,
+                "version": active["version"], "update": "awaiting_confirmation" if updated else "unchanged"}
+
+    # The plain-directory case must not inherit the source checkout's Git root.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CEILING_DIRECTORIES=str(stage), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    app = subprocess.Popen([str(exe), "--preview-hot", "--data-dir", str(stage / "data")], cwd=stage,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=NO_CONSOLE, env=env)
 
     def wait_for(check):
         until = time.monotonic() + 18
@@ -463,15 +506,16 @@ def launch(stage, binaries):
     instance = wait_for(lambda: request("instance", "info"))
     if not instance or instance.get("pid") != app.pid:
         raise RuntimeError(f"Preview instance did not become ready. Its local files are in {stage}")
-    if request("panel", "open", "files") is None or request("file", "open", "--path", "README.md") is None:
-        raise RuntimeError(f"Unable to open the Markdown sample in {stage}")
+    if fresh:
+        if request("panel", "open", "files") is None or request("file", "open", "--path", "README.md") is None:
+            raise RuntimeError(f"Unable to open the Markdown sample in {stage}")
 
-    def markdown_ready():
-        state = request("file", "show") or {}
-        return state.get("path") == "README.md" and state.get("document", {}).get("kind") == "markdown"
+        def markdown_ready():
+            state = request("file", "show") or {}
+            return state.get("path") == "README.md" and state.get("document", {}).get("kind") == "markdown"
 
-    if not wait_for(markdown_ready):
-        raise RuntimeError(f"Markdown sample did not load in {stage}")
+        if not wait_for(markdown_ready):
+            raise RuntimeError(f"Markdown sample did not load in {stage}")
     request("window", "focus")
     focused = bool(wait_for(lambda: (request("window", "show") or {}).get("focused")))
     return {"exe": str(exe), "data": str(stage / "data"), "pid": app.pid,
@@ -488,16 +532,25 @@ def main():
         return
     if args.bin_dir and not WINDOWS:
         parser.error("Launching the native preview requires Windows.")
-    git, ffmpeg = shutil.which("git"), shutil.which("ffmpeg")
-    if not git or not ffmpeg:
-        parser.error("Git and FFmpeg (with libx264) are required on PATH to generate the complete project.")
     output = ROOT / "output"
     output.mkdir(exist_ok=True)
-    stage = Path(tempfile.mkdtemp(prefix="preview-", dir=output))
-    project = generate(stage, git, ffmpeg)
+    stage = output / "preview-current" if args.bin_dir else Path(tempfile.mkdtemp(prefix="preview-", dir=output))
+    fresh = not args.bin_dir or not stage.exists()
+    if fresh:
+        git, ffmpeg = shutil.which("git"), shutil.which("ffmpeg")
+        if not git or not ffmpeg:
+            parser.error("Git and FFmpeg (with libx264) are required on PATH to generate the complete project.")
+        stage.mkdir(exist_ok=True)
+        project = generate(stage, git, ffmpeg)
+    else:
+        project = stage / "project"
+        if (stage.resolve() != stage or not project.is_dir()
+                or not (stage / "data/.ai-terminal-preview").is_file()
+                or (stage / "data").resolve() != stage / "data"):
+            parser.error("Expected the existing, isolated preview workspace. Refusing to overwrite it.")
     report = {"project": str(project), "guide": str(project / "验收指南.md")}
     if args.bin_dir:
-        report.update(launch(stage, args.bin_dir.resolve()))
+        report.update(launch(stage, args.bin_dir.resolve(), fresh))
     record(stage / "preview.json", report)
     print(json.dumps(report, ensure_ascii=False))
 

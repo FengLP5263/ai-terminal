@@ -1,7 +1,7 @@
-//! Desktop-only bot credentials, pairing and remote-only turn delivery.
+//! Bot authentication and private message delivery. IM platforms control bot access.
 use super::{
     Channel, Error, Guard, Result, Stage, Worker, chrome, cng, https,
-    media::{Attachment, Kind},
+    media::{Attachment, Kind, Payload},
     routing::{self, now_ms},
     tr,
 };
@@ -13,14 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "dingtalk.rs"]
-mod ding;
-#[path = "bot_socket.rs"]
+mod dingtalk;
+mod feishu;
+mod profile;
 mod socket;
-#[path = "wecom.rs"]
 mod wecom;
+pub(super) use profile::Profile;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Credentials {
     id: String,
     secret: String,
@@ -42,16 +42,53 @@ impl Credentials {
         }
     }
 
-    pub fn form(
+    pub(super) fn reset(&mut self, profile: &Profile) {
+        self.id = profile.id().unwrap_or_default();
+        self.secret.clear();
+    }
+
+    pub(super) fn saved_id(&self, profile: &Profile) -> bool {
+        !self.id.is_empty() && profile.id().as_ref() == Some(&self.id)
+    }
+
+    pub(super) fn from_cli(channel: Channel, sealed: &[u8]) -> Option<Self> {
+        if channel == Channel::Wechat || sealed.is_empty() || sealed.len() > 8192 {
+            return None;
+        }
+        let bytes = ai_terminal::user_protection::protect(sealed, false).ok()?;
+        let (source, credentials): (Channel, Self) = serde_json::from_slice(&bytes).ok()?;
+        (source == channel && credentials.valid()).then_some(credentials)
+    }
+
+    pub(super) fn editing(&self, profile: &Profile) -> bool {
+        !self.secret.is_empty() || self.id != profile.id().unwrap_or_default()
+    }
+
+    fn valid(&self) -> bool {
+        [&self.id, &self.secret]
+            .into_iter()
+            .all(|s| !s.is_empty() && s.len() <= 512 && s.bytes().all(|b| b.is_ascii_graphic()))
+    }
+
+    pub(super) fn form(
         &mut self,
         channel: Channel,
+        profile: &Profile,
         ui: &mut egui::Ui,
         width: f32,
         busy: bool,
-        error: Option<Error>,
     ) -> bool {
         let ctx = ui.ctx().clone();
         let (id, secret, help) = match channel {
+            Channel::Feishu => (
+                "App ID",
+                "App Secret",
+                tr(
+                    &ctx,
+                    "启用飞书机器人、长连接和接收消息事件。",
+                    "Enable the bot, WebSocket and Receive message event.",
+                ),
+            ),
             Channel::DingTalk => (
                 "Client ID (AppKey)",
                 "Client Secret (AppSecret)",
@@ -70,44 +107,48 @@ impl Credentials {
                     "Use API mode with a long connection.",
                 ),
             ),
-            _ => return true,
+            Channel::Wechat => return false,
         };
-        ui.add_space(12.);
         ui.push_id(channel, |ui| {
-            for (value, hint, password) in
-                [(&mut self.id, id, false), (&mut self.secret, secret, true)]
-            {
+            ai_terminal::appearance::text_input_style(ui);
+            let mut field = |value: &mut String, hint: &str, password: bool| {
                 ui.add_sized(
                     [width, chrome::CONTROL],
                     egui::TextEdit::singleline(value)
                         .margin(egui::Margin::symmetric(9, 4))
                         .vertical_align(egui::Align::Center)
-                        .id_salt(hint)
+                        .id_salt(password)
                         .interactive(!busy)
-                        .hint_text(if busy && password {
-                            "••••••••"
-                        } else {
-                            hint
-                        })
+                        .hint_text(hint)
                         .password(password)
                         .char_limit(512),
                 )
                 .on_hover_text(help);
-            }
-        });
-        if let Some(error) = error {
-            ui.colored_label(chrome::FAILED, error.label(&ctx));
-        }
-        [&self.id, &self.secret]
-            .into_iter()
-            .all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_graphic()))
+            };
+            field(&mut self.id, id, false);
+            let saved = self.saved_id(profile);
+            let hint = if busy {
+                "••••••••"
+            } else if saved {
+                tr(
+                    &ctx,
+                    "已保存 · 输入新密钥可替换",
+                    "Saved · Enter a new secret to replace",
+                )
+            } else {
+                secret
+            };
+            field(&mut self.secret, hint, true);
+            self.valid() || (saved && self.secret.is_empty())
+        })
+        .inner
     }
 }
 
 // A private message is tied to both the sender and their conversation.
 // Never accept a destination (e.g. a webhook) supplied by the sender.
-#[derive(PartialEq)]
-struct Peer {
+#[derive(Clone, PartialEq)]
+pub(super) struct Peer {
     user: String,
     chat: String,
 }
@@ -229,23 +270,24 @@ fn parse(channel: Channel, v: &Value, received: u64) -> Option<Message> {
 }
 
 struct Inbox {
-    peer: Peer,
     since: u64,
-    seen: VecDeque<String>,
+    seen: VecDeque<(Peer, String)>,
 }
 impl Inbox {
     fn accept(&mut self, msg: &Message, now: u64) -> bool {
-        if msg.peer != self.peer
-            || msg.created <= self.since
+        if msg.created <= self.since
             || now.saturating_sub(msg.created) > 300000
-            || self.seen.contains(&msg.id)
+            || self
+                .seen
+                .iter()
+                .any(|(peer, id)| id == &msg.id && peer == &msg.peer)
         {
             return false;
         }
         if self.seen.len() >= 512 {
             self.seen.pop_front();
         }
-        self.seen.push_back(msg.id.clone());
+        self.seen.push_back((msg.peer.clone(), msg.id.clone()));
         true
     }
 }
@@ -267,27 +309,26 @@ fn endpoint(raw: &str, scheme: &str, domains: &[&str]) -> Result<url::Url> {
     Ok(u)
 }
 
-fn download(guard: &Guard, url: &str, domains: &[&str], limit: usize) -> Result<Vec<u8>> {
+fn download(guard: &Guard, url: &str, domains: &[&str]) -> Result<Payload> {
     let u = endpoint(url, "https", domains)?;
-    let (data, _) = https::exchange(
+    https::download(
         guard,
         u.domain().ok_or(Error::Media)?,
         &u[url::Position::BeforePath..],
         "",
-        None,
-        limit,
-        false,
-    )?;
-    if data.is_empty() {
-        return Err(Error::Attachment);
-    }
-    Ok(data)
+    )
 }
 
-pub(super) fn run(worker: &Worker, channel: Channel, credentials: Credentials) -> Result<()> {
+pub(super) fn run(
+    worker: &Worker,
+    channel: Channel,
+    mut credentials: Credentials,
+    profile: Profile,
+) -> Result<()> {
+    profile.resolve(&mut credentials)?;
     let guard = &worker.guard;
     let credentials = std::sync::Arc::new(credentials);
-    serve(worker, channel, &credentials, || {
+    serve(worker, channel, &credentials, profile, || {
         // Stream tickets are single-use. A new socket must authenticate again.
         socket::Stream::open(channel, &credentials, guard)
     })
@@ -296,30 +337,22 @@ pub(super) fn run(worker: &Worker, channel: Channel, credentials: Credentials) -
 fn serve(
     worker: &Worker,
     channel: Channel,
-    credentials: &Credentials,
+    credentials: &std::sync::Arc<Credentials>,
+    profile: Profile,
     mut open: impl FnMut() -> Result<socket::Stream> + Send,
 ) -> Result<()> {
     let guard = &worker.guard;
     let mut transport = std::sync::Arc::new(open()?);
-    let code = format!("AT-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-    let since = now_ms();
-    worker.update(Stage::Pair(code.clone()))?;
-    let deadline = Instant::now() + Duration::from_secs(180);
-    let pair = loop {
-        let msg = transport.next(guard, Some(deadline))?;
-        if msg.created >= since && msg.resource.is_none() && msg.text == code {
-            break msg;
-        }
-    };
-    let id = &pair.peer.user;
-    worker.confirm(id[id.len().saturating_sub(6)..].to_owned())?;
+    // Only a successfully authenticated transport may replace saved credentials.
+    profile.save(guard, credentials)?;
     let mut inbox = Inbox {
-        peer: pair.peer,
         since: now_ms(),
         seen: VecDeque::new(),
     };
     worker.update(Stage::Online)?;
     let notify = worker.notifier();
+    // An in-flight reply must use the replacement stream after a reconnect.
+    let current = std::sync::Arc::new(std::sync::Mutex::new(std::sync::Arc::downgrade(&transport)));
     worker.listen(move |dispatch| {
         loop {
             let msg = match transport.next(guard, None) {
@@ -331,24 +364,46 @@ fn serve(
                         &mut open,
                         |delay| guard.sleep(delay),
                     )?);
+                    *current.lock().unwrap() = std::sync::Arc::downgrade(&transport);
                     continue;
                 }
                 result => result?,
             };
-            if msg.id == pair.id || msg.text == code || !inbox.accept(&msg, now_ms()) {
+            if !inbox.accept(&msg, now_ms()) {
                 continue;
             }
-            let user = msg.peer.user;
-            let reply_socket = transport.clone();
+            let user = msg.peer.user.clone();
+            let reaction: Option<routing::Reaction> =
+                if matches!(channel, Channel::Feishu | Channel::DingTalk) {
+                    let credentials = credentials.clone();
+                    let id = msg.id.clone();
+                    let chat = msg.peer.chat.clone();
+                    Some(Box::new(move |guard| {
+                        if channel == Channel::Feishu {
+                            feishu::acknowledge(guard, &credentials, &id)
+                        } else {
+                            dingtalk::acknowledge(guard, &credentials, &chat, &id)
+                        }
+                    }))
+                } else {
+                    None
+                };
+            let resource_id = msg.id;
+            let reply_socket = current.clone();
+            let download = credentials.clone();
+            let credentials = credentials.clone();
             dispatch.push(
+                Some(msg.peer),
                 msg.created,
                 &msg.text,
+                reaction,
                 move |guard| {
                     let Some(r) = &msg.resource else {
                         return Ok(None);
                     };
                     let data = match channel {
-                        Channel::DingTalk => ding::receive(guard, credentials, r),
+                        Channel::DingTalk => dingtalk::receive(guard, &download, r),
+                        Channel::Feishu => feishu::receive(guard, &download, &resource_id, r),
                         _ => wecom::receive(guard, r),
                     }
                     .map_err(|_| {
@@ -366,26 +421,37 @@ fn serve(
                 },
                 move |reply, guard| {
                     // A remote turn may produce several text chunks and files.
-                    // Acquire the DingTalk token once, after the Agent returns.
+                    // Acquire a single platform token per outgoing reply.
                     let token = if channel == Channel::DingTalk {
-                        Some(ding::token(guard, credentials)?)
+                        Some(dingtalk::token(guard, &credentials)?)
+                    } else if channel == Channel::Feishu {
+                        Some(feishu::token(guard, &credentials)?)
                     } else {
                         None
                     };
                     let deliver = |text: &str, a: Option<&Attachment>| {
                         guard.check()?;
                         match &token {
-                            Some(t) => ding::send(guard, credentials, t, &user, text, a),
-                            None => wecom::send(guard, &reply_socket, &user, text, a),
+                            Some(t) if channel == Channel::Feishu => {
+                                feishu::send(guard, t, &user, text, a)
+                            }
+                            Some(t) => dingtalk::send(guard, &credentials, t, &user, text, a),
+                            None => {
+                                let stream = reply_socket
+                                    .lock()
+                                    .unwrap()
+                                    .upgrade()
+                                    .ok_or(Error::Network)?;
+                                wecom::send(guard, &stream, &user, text, a)
+                            }
                         }
                     };
                     for part in routing::chunks(&reply.text) {
                         deliver(&part, None)?
                     }
-                    for a in reply.attachments {
-                        if deliver("", Some(&a)).is_err() {
-                            deliver("附件发送失败，请在电脑上查看。", None)?;
-                        }
+                    for a in &reply.attachments {
+                        // Return the actual platform result to the waiting CLI.
+                        deliver("", Some(a))?;
                     }
                     Ok(())
                 },
@@ -398,7 +464,7 @@ fn serve(
 mod tests {
     use super::*;
     #[test]
-    fn both_channels_reject_groups_wrong_peers_duplicates_and_stale_turns() {
+    fn both_channels_reject_groups_duplicates_and_stale_turns() {
         let now = 1_800_000_000_001;
         for (channel, mut body, key) in [
             (
@@ -412,19 +478,12 @@ mod tests {
                 "chattype",
             ),
         ] {
-            let mut m = parse(channel, &body, now).unwrap();
+            let m = parse(channel, &body, now).unwrap();
             assert!(m.resource.as_ref().is_some_and(|r| r.kind == Kind::File));
             let mut inbox = Inbox {
-                peer: Peer {
-                    user: "staff".into(),
-                    chat: m.peer.chat.clone(),
-                },
                 since: now - 3,
                 seen: VecDeque::new(),
             };
-            m.peer.user = "other".into();
-            assert!(!inbox.accept(&m, now));
-            m.peer.user = "staff".into();
             assert!(!inbox.accept(&m, now + 300001));
             assert!(inbox.accept(&m, now));
             assert!(!inbox.accept(&m, now));

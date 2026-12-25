@@ -26,6 +26,10 @@ Windows-native Agent terminal manager. The project focuses on project/session na
 - Keep font provenance and SHA-256 current. The application and probes share `src/appearance.rs`.
 - Buttons, tabs and filters must keep their hit areas, icons, text and neighboring controls in place and at the same size on hover, press, pointer exit and selection. For new or changed controls, compare consecutive frames and verify click outcomes in both languages, including fractional zoom. See [Interaction layout tests](.agents/skills/ai-terminal-testing/SKILL.en.md#interaction-layout-tests).
 
+## Desktop, CLI and Skill parity
+
+Every user operation in AI Terminal must also be available in `ai-terminal-cli`. Ship each new or changed operation with its CLI command, help, result query, bilingual documentation and the public Skill under `skills/ai-terminal/`. Reuse desktop validation and execution. Opening a dialog alone is insufficient. Preserve personal scan, trust and approval steps. Test equivalent results, failures and compatibility with older managers.
+
 ## Git and files
 
 - Use `main` as the single long-lived development and release branch. Branch from the latest `main` using `feature/<name>` for features and `fix/<name>` for fixes.

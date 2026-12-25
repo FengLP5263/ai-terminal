@@ -157,14 +157,19 @@ impl Viewer {
                 if !ui.memory(|m| m.has_focus(page_id)) {
                     self.page_text = (pos.page + 1).to_string();
                 }
-                let input = ui.add(
-                    egui::TextEdit::singleline(&mut self.page_text)
-                        .id(page_id)
-                        .font(egui::FontId::proportional(13.))
-                        .char_limit(4)
-                        .horizontal_align(Align::Center)
-                        .desired_width(35.),
-                );
+                let input = ui
+                    .scope(|ui| {
+                        crate::appearance::text_input_style(ui);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.page_text)
+                                .id(page_id)
+                                .font(egui::FontId::proportional(13.))
+                                .char_limit(4)
+                                .horizontal_align(Align::Center)
+                                .desired_width(35.),
+                        )
+                    })
+                    .inner;
                 if input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     if let Ok(n) = self.page_text.trim().parse::<usize>() {
                         pos.page = n.clamp(1, count) - 1;

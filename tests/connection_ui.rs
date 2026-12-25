@@ -1,4 +1,8 @@
-use ai_terminal::{appearance, connection_ui, model::Agent, status::Status};
+use ai_terminal::{
+    appearance, connection_ui, i18n,
+    model::Agent,
+    status::{Activity, Status},
+};
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect};
 fn text_rect(output: &egui::FullOutput, wanted: &str) -> Option<Rect> {
     fn find(s: &egui::Shape, wanted: &str) -> Option<Rect> {
@@ -12,116 +16,105 @@ fn text_rect(output: &egui::FullOutput, wanted: &str) -> Option<Rect> {
     }
     output.shapes.iter().find_map(|s| find(&s.shape, wanted))
 }
-#[test]
-fn pending_status_explains_the_right_agent_and_copies_only_the_view_command() {
-    for agent in [Agent::Codex, Agent::Claude, Agent::QoderCn, Agent::Qoder] {
-        let ctx = egui::Context::default();
-        appearance::setup(&ctx);
-        let status = Status::default();
-        let mut tick = 0;
-        let mut frame = |events| {
-            tick += 1;
-            ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
-                    time: Some(tick as f64 * 0.1),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    connection_ui::show(ui, agent, &status);
-                },
-            )
-        };
-        frame(vec![]);
-        let output = frame(vec![]);
-        let pos = text_rect(&output, "等待任务通知").unwrap().center();
-        for pressed in [true, false] {
-            frame(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
-        }
-        let output = frame(vec![]);
-        assert!(text_rect(&output, &format!("已识别 {}", agent.label())).is_some());
-        let pos = text_rect(&output, "复制 /hooks").unwrap().center();
-        let mut copied = false;
-        for pressed in [true, false] {
-            let output = frame(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
-            copied |= output
+
+fn check_popup(agent: Agent, language: i18n::Language, status: &Status, expected: &str) {
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    i18n::apply(&ctx, language);
+    ctx.set_zoom_factor(1.14);
+    let label = i18n::activity(i18n::locale(&ctx), status.activity);
+    let mut tick = 0;
+    let mut frame = |events| {
+        tick += 1;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                time: Some(tick as f64 * 0.1),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                connection_ui::show(ui, agent, status);
+            },
+        );
+        assert!(
+            !output
                 .platform_output
                 .commands
                 .iter()
-                .any(|c| matches!(c,egui::OutputCommand::CopyText(s) if s=="/hooks"));
-        }
-        assert!(copied);
-        assert_eq!(status.activity, ai_terminal::status::Activity::Unknown);
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(_)))
+        );
+        output
+    };
+    let click = |pos, pressed| {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    frame(vec![]);
+    let rect = text_rect(&frame(vec![]), label).unwrap();
+    for pressed in [true, false] {
+        let output = frame(click(rect.center(), pressed));
+        assert_eq!(text_rect(&output, label), Some(rect));
+    }
+    let output = frame(vec![]);
+    assert!(
+        text_rect(&output, expected).is_some(),
+        "{} missing {expected}",
+        agent.label()
+    );
+    if status.last_event.is_none() {
+        assert!(text_rect(&output, &format!("已识别 {}", agent.label())).is_some());
+    }
+    for action in ["复制 /hooks", "Copy /hooks"] {
+        assert!(text_rect(&output, action).is_none());
+    }
+    for pressed in [true, false] {
+        frame(click(egui::pos2(670.0, 450.0), pressed));
+    }
+    assert!(!egui::Popup::is_any_open(&ctx));
+}
+
+#[test]
+fn pending_status_explains_agent_setup_without_a_copy_action() {
+    for (agent, guidance) in [
+        (Agent::Codex, "OSC9"),
+        (Agent::Claude, "在当前 Claude 输入 /hooks"),
+        (Agent::QoderCn, "--settings"),
+        (Agent::Qoder, "--settings"),
+        (Agent::Kimi, "Kimi Code 2.5.0"),
+        (Agent::Trae, "TRAE 通过本次启动"),
+        (Agent::ZCode, "社区 zcode-app-cli"),
+    ] {
+        check_popup(agent, i18n::Language::ZhCn, &Status::default(), guidance);
     }
 }
 
 #[test]
-fn additional_agents_explain_transport_and_configuration_boundaries() {
-    for agent in [Agent::Kimi, Agent::ZCode, Agent::Trae] {
-        let ctx = egui::Context::default();
-        appearance::setup(&ctx);
-        let status = Status::default();
-        let mut tick = 0;
-        let mut frame = |events| {
-            tick += 1;
-            ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
-                    time: Some(tick as f64 * 0.1),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    connection_ui::show(ui, agent, &status);
-                },
-            )
-        };
-        frame(vec![]);
-        let output = frame(vec![]);
-        let pos = text_rect(&output, "等待任务通知").unwrap().center();
-        for pressed in [true, false] {
-            frame(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
-        }
-        let output = frame(vec![]);
-        assert!(text_rect(&output, &format!("已识别 {}", agent.label())).is_some());
-        let guidance = match agent {
-            Agent::Kimi => "Kimi Code 2.5.0",
-            Agent::Trae => "TRAE 通过本次启动",
-            _ => "社区 zcode-app-cli",
-        };
-        assert!(
-            text_rect(&output, guidance).is_some(),
-            "{} guidance missing",
-            agent.label()
-        );
-        assert_eq!(
-            text_rect(&output, "复制 /hooks").is_some(),
-            agent == Agent::Trae
-        );
+fn connected_status_shows_notification_source_without_a_copy_action() {
+    let mut status = Status::default();
+    status.activity = Activity::Completed;
+    status.last_event = Some("Stop".into());
+    for (native, zh, en) in [
+        (
+            false,
+            "已连接 Agent 的任务通知",
+            "Connected to agent task events",
+        ),
+        (
+            true,
+            "已连接 Agent 原生状态通知",
+            "Connected to agent native lifecycle",
+        ),
+    ] {
+        status.native_lifecycle = native;
+        check_popup(Agent::Codex, i18n::Language::ZhCn, &status, zh);
+        check_popup(Agent::Codex, i18n::Language::En, &status, en);
     }
 }

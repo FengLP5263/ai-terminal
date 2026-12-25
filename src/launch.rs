@@ -106,6 +106,9 @@ pub fn build(
         &runtime.join(&spec.id).join(&generation),
         helper,
     ));
+    if spec.agent == Agent::Codex {
+        arguments.extend(codex_title_arguments(&[]));
+    }
     arguments.extend(agent_arguments(spec, runtime, helper)?);
     let (executable, arguments) = pty_command(&binary, arguments, helper)?;
     Ok(Launch {
@@ -114,6 +117,71 @@ pub fn build(
         environment,
         generation,
     })
+}
+
+pub fn codex_socket() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|p| p.join(".codex")))
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("app-server-control/app-server-control.sock"))
+}
+
+// -c alone selects the embedded engine. Only set the TUI title on an
+// interactive invocation connected to an existing local shared server.
+pub(crate) fn codex_title_arguments(args: &[std::ffi::OsString]) -> Vec<String> {
+    let Some(socket) = codex_socket() else {
+        return vec![];
+    };
+    if !args.is_empty()
+        && !matches!(
+            args[0].to_str(),
+            Some(
+                "resume"
+                    | "fork"
+                    | "--remote"
+                    | "--yolo"
+                    | "--no-alt-screen"
+                    | "--dangerously-bypass-approvals-and-sandbox"
+            )
+        )
+    {
+        return vec![];
+    }
+    if args.iter().any(|v| {
+        let v = v.to_string_lossy();
+        matches!(
+            v.as_ref(),
+            "--no-daemon"
+                | "--help"
+                | "-h"
+                | "--version"
+                | "-V"
+                | "-c"
+                | "--config"
+                | "--profile"
+                | "-p"
+        ) || v.starts_with("--config=")
+            || v.starts_with("--remote=")
+    }) {
+        return vec![];
+    }
+    let remote = args.iter().position(|a| a == "--remote");
+    if remote.is_some_and(|i| !args.get(i + 1).is_some_and(|v| v == "unix://"))
+        || uds_windows::UnixStream::connect(socket).is_err()
+    {
+        return vec![];
+    }
+    let mut result = Vec::new();
+    if remote.is_none() {
+        result.extend(["--remote".into(), "unix://".into()]);
+    }
+    result.extend([
+        "-c".into(),
+        "tui.terminal_title=['spinner','thread-id','thread-name','project']".into(),
+    ]);
+    result
 }
 
 pub fn agent_arguments(
@@ -240,6 +308,20 @@ pub fn prepare_gui_environment() {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    #[test]
+    fn shared_title_configuration_leaves_custom_and_noninteractive_invocations_alone() {
+        for args in [
+            &["exec", "help"][..],
+            &["--remote", "wss://example.invalid"],
+            &["--remote", "unix://", "--config", "tui.terminal_title=[]"],
+            &["resume", "--profile", "alternate"],
+            &["--no-daemon"],
+            &["--version"],
+        ] {
+            let args: Vec<_> = args.iter().map(std::ffi::OsString::from).collect();
+            assert!(codex_title_arguments(&args).is_empty());
+        }
+    }
     #[test]
     fn hook_config_has_stable_identity_and_never_auto_trusts() {
         let args = codex_hook_overrides();

@@ -64,14 +64,26 @@ impl App {
         match &request.action {
             Command::Native { action } => self.control_native(action, caller, ctx),
             Command::Im { action } => {
-                let s = if let control::ImCommand::Route { id, .. }
-                | control::ImCommand::Session { id } = action
-                {
-                    Some(&self.sessions[self.control_index(id, caller)?])
-                } else {
-                    None
+                let current = || match caller.and_then(|id| id.strip_prefix("codex:")) {
+                    Some(thread) => self.gateway.codex_caller(thread, &self.sessions),
+                    None => self.control_index("current", caller),
                 };
-                self.gateway.control(action, s, ctx)
+                let sessions = match action {
+                    control::ImCommand::Targets { .. } => self.sessions.as_slice(),
+                    control::ImCommand::SendFile { .. } | control::ImCommand::Delivery { .. } => {
+                        std::slice::from_ref(&self.sessions[current()?])
+                    }
+                    control::ImCommand::Session { id } if id == "current" => {
+                        std::slice::from_ref(&self.sessions[current()?])
+                    }
+                    control::ImCommand::Route { id, .. }
+                    | control::ImCommand::Bind { id, .. }
+                    | control::ImCommand::Session { id } => {
+                        std::slice::from_ref(&self.sessions[self.control_index(id, caller)?])
+                    }
+                    _ => &[],
+                };
+                self.gateway.control(action, sessions, ctx)
             }
             Command::Info => {
                 let d = &self
@@ -80,7 +92,7 @@ impl App {
                     .ok_or_else(|| ApiError::new("unavailable", "CLI is disabled"))?
                     .descriptor;
                 Ok(
-                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"im_gateway":true,"im_current":true,"im_channels":ai_terminal::sidebar::RemoteChannel::ALL,"agent_resume":true,"native_controls":true, "settings":true,"window":true,"floating":true,"panels":true,"files":true,"git_readonly":true,"media":true,"terminal_io":true,"session_lifecycle":true,"capture":true}}),
+                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"im_gateway":true,"im_send_file":true,"im_routing":true,"im_current":true,"im_channels":ai_terminal::sidebar::RemoteChannel::ALL,"agent_resume":true,"native_controls":true, "settings":true,"window":true,"floating":true,"panels":true,"files":true,"git_readonly":true,"media":true,"terminal_io":true,"session_lifecycle":true,"capture":true}}),
                 )
             }
             Command::Receipt { id } => self

@@ -1,5 +1,5 @@
 mod notification;
-pub use notification::{CodexProgramStatus, ProgramApp, ProgramEvent};
+pub use notification::{split_codex_thread_title, CodexProgramStatus, ProgramApp, ProgramEvent};
 pub mod settings;
 
 use crate::types::Size;

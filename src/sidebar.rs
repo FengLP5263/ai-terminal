@@ -542,15 +542,6 @@ fn paint_card(
             Color32::WHITE,
         );
     };
-    if collapsed && !entry.remote.is_empty() {
-        // Leave the right side of the avatar for the status dot and group initial.
-        let center = avatar.left_bottom() + egui::vec2(4., -4.);
-        if let [channel] = entry.remote.as_slice() {
-            paint_channel(*channel, center);
-        } else {
-            paint_count(center, entry.remote.len().to_string());
-        }
-    }
     if collapsed && let Some(mark) = style.group {
         paint_group_mark(painter, avatar, &mark.group.name, 1.0);
     }

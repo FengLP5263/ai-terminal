@@ -13,6 +13,28 @@ spec.loader.exec_module(preview)
 
 
 class PreviewProjectTests(unittest.TestCase):
+    def test_update_stages_only_changed_builds_and_preserves_the_active_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            build = root / "build"
+            build.mkdir()
+            for name in preview.BUNDLE:
+                (build / name).write_bytes(b"initial")
+            preview.write(root / "data/sessions.json", "preserved")
+            a, changed = preview.stage_build(root, build, None)
+            self.assertTrue(changed)
+            (root / "preview-host").write_text("123 bin-a", encoding="ascii")
+            self.assertEqual(preview.stage_build(root, build, 123), (a, False))
+            (build / "ai-terminal.exe").write_bytes(b"updated build")
+            with self.assertRaises(RuntimeError):
+                preview.stage_build(root, build, 456)
+            b, changed = preview.stage_build(root, build, 123)
+            self.assertTrue(changed)
+            self.assertNotEqual(a, b)
+            self.assertEqual((a / "ai-terminal.exe").read_bytes(), b"initial")
+            self.assertEqual((b / "ai-terminal.exe").read_bytes(), b"updated build")
+            self.assertEqual((root / "data/sessions.json").read_text(encoding="utf-8"), "preserved")
+
     def test_catalog_covers_every_top_level_suite_and_native_probe(self):
         cases = preview.scenario_catalog()
         self.assertEqual(len(cases), len({case["id"] for case in cases}))

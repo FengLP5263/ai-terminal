@@ -10,6 +10,8 @@
 
 将整个 ai-terminal 文件夹放到所用 Agent 的技能目录中，保留 references 和 agents 子目录。支持项目级 .agents/skills 的 Agent 可放在 `<项目>/.agents/skills/ai-terminal/`；其他 Agent 使用其自身规定的技能目录。不要只复制入口文件，也不要放进 AI Terminal 的用户数据目录。无需修改用户 hook、认证或模型配置。
 
+支持用户级技能发现的 Agent 可以共用 ~/.agents/skills/ai-terminal。其他支持技能目录的 Agent 可将自己的入口指向同一份安装，避免各自更新后版本不一致。
+
 ## 版本与升级
 
 技能按语义化版本独立管理，软件／CLI 版本和技能版本可以不同；文档修正可单独升级技能。安装目录内的 [version.json](../skills/ai-terminal/version.json) 记录技能版本、最低 CLI 版本、协议版本和源码仓库。安装或升级后回读该文件，再用 instance info／capabilities 核对当前管理器；版本未知的旧技能应明确记为旧包，不能推断成最新版。
@@ -26,6 +28,8 @@ python scripts/skill_bundle.py verify --path output/skills/<技能包文件名>.
 ```
 
 独立 ZIP 含 ai-terminal/、LICENSE.txt 和可回读的 SHA-256 manifest。完整 Windows 软件 ZIP 也携带 CLI 与技能目录。历史安装包没有 CLI 时，应先使用支持此接口的版本；安装 Skill 不会给旧管理器补接口。
+
+Skill 0.21.0 提供[远程对话命令](cli.md#远程对话与附件)的用法。先核对本机 CLI 帮助与 capabilities.im_routing。按需用 im targets 列出对话，用 im bind 选择目标，再用 im status 核对结果。用户要求发送文件时，先用 im current 确认本轮可回传，再用 im send-file 投递并核对结果。
 
 ## 使用场景
 

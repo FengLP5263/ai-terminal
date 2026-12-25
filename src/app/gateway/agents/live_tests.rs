@@ -1,4 +1,4 @@
-use super::super::{Channel, Connection, Gateway, Guard, ilink};
+use super::super::{Channel, Connection, Gateway, Guard, wechat};
 use super::*;
 use ai_terminal::model::SessionSpec;
 use egui_term::{BackendSettings, TerminalBackend};
@@ -313,10 +313,10 @@ if ($env:TEST_AGENT -ne 'Kimi') {
             ));
             assert_eq!(session.backend.as_ref().unwrap().input_revision(), revision);
         }
-        // Use the same single approval as the pairing dialog for every agent.
+        // Use the session picker’s validation path for every agent.
         let mut gateway = Gateway::default();
         gateway.manage(Channel::Wechat);
-        gateway.channels[0].stage = Stage::WechatOnline("123456".into());
+        gateway.channels[0].stage = Stage::Online;
         if agent == Agent::Kimi {
             session.status.session_id = None;
         }
@@ -332,7 +332,7 @@ if ($env:TEST_AGENT -ne 'Kimi') {
         chat.link = Some(Connection {
             guard: guard.clone(),
             updates,
-            input,
+            input: Some(input),
         });
         chat.start_route(&ctx, binding, target);
         // Phone login is complete. Starting forwarding sends no second login command.
@@ -352,7 +352,7 @@ if ($env:TEST_AGENT -ne 'Kimi') {
         };
         let exchange = std::thread::spawn(move || {
             let expected = "offline-ok 你好".repeat(if agent == Agent::Kimi { 1 } else { 800 });
-            ilink::exercise_reply(&expected, |text| worker.exchange_burst(text));
+            wechat::exercise_reply(&expected, |text| worker.exchange_burst(text));
             worker // The polling worker stays alive across a session change.
         });
         let start = Instant::now();

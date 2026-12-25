@@ -10,6 +10,8 @@ The [viewing reference](../skills/ai-terminal/references/viewing.en.md) covers o
 
 Copy the entire ai-terminal folder into your Agent's skill directory, retaining references and agents. Agents supporting project-local .agents/skills can use `<project>/.agents/skills/ai-terminal/`; other Agents use their documented directory. Do not copy only the entry file or put it in AI Terminal's data directory. No user hooks, authentication or model configuration changes are needed.
 
+Use one shared installation under ~/.agents/skills/ai-terminal for Agents that support user-level discovery. Point other compatible skill directories to that same installation to prevent version drift.
+
 ## Versions and upgrades
 
 Skills use independent semantic versions; software/CLI and Skill versions may differ, allowing guidance fixes without a software release. The installed [version.json](../skills/ai-terminal/version.json) records Skill version, minimum CLI version, protocol and source repository. Read it back after installation or upgrade, then check the running manager through instance info/capabilities. Treat older Skills with no version metadata as unknown legacy packages, never as the latest.
@@ -26,6 +28,8 @@ python scripts/skill_bundle.py verify --path output/skills/<skill-archive>.zip
 ```
 
 It includes ai-terminal/, LICENSE.txt and a verifiable SHA-256 manifest. Full Windows software ZIPs also include the CLI and skill directory. Install a CLI-enabled version first if your old package lacks it; installing a Skill does not add an API to an older manager.
+
+Skill 0.21.0 covers the [remote chat commands](cli.en.md#remote-chat-and-attachments). Check the local CLI help and capabilities.im_routing. On request, list conversations with im targets and use im bind to select one. Verify through im status. For a requested attachment, check the active turn with im current, call im send-file and verify the result.
 
 ## Example request
 

@@ -4,6 +4,8 @@ Source: https://github.com/kemokempo/egui_term
 Revision: 31bbc7ab8503c9518fcee5717cfa29011e59f451
 License: MIT (LICENSE preserved).
 
+Unreleased support for Codex thread identifiers in native terminal titles. Preserve a full UUID or its truncated prefix alongside the optional conversation name and project after native identification. Resolve the identifier against the shared service in the host.
+
 Unreleased: input_revision counts terminal writes without retaining input. recent_rows exposes up to 512 live rows and 131,072 cells with prefix and italic style hints for Kimi reply checks, preserving selection and scroll.
 
 Unreleased: exclude U+23F4..U+23F7 text triangles from emoji classification so

@@ -96,22 +96,22 @@ The main window uses Rust, egui and ConPTY. Interactive HTML previews load the s
 
 ![WeChat and Feishu icons beside the group badge and both turns in one Codex terminal](assets/readme/remote-chat.en.png)
 
-WeChat, Feishu, DingTalk and WeCom can share **one session** or use different sessions. Pair each channel separately. **Replies go only to the private chat that asked.** Desktop follow-ups stay local. Send further instructions in the same chat while the task runs. Other channels wait until the session is free before sending a new request.
+WeChat, Feishu, DingTalk and WeCom can use one session or separate sessions. **Only the private chat that started a task receives its answer and attachments.** Add details in that chat while the task runs. Other channels or senders receive a busy notice and can resend after completion. Different sessions can work in parallel. Desktop tasks stay local.
 
-Open **Remote chat** in the sidebar or right-click a session to specify a target. AI Terminal preselects the current eligible agent or the only available one. For personal WeChat, confirm on your phone and close the dialog. AI Terminal keeps the channel connected even with no agent running. Check the account and target before choosing **Allow forwarding**. Confirm bot pairing on the computer. Choose by title if several Codex conversations match. After `/resume` opens a conversation from another folder, check the folder before switching. Other agents need connected status, an empty prompt and a terminal scrolled to the bottom.
+Open **Remote chat** in the sidebar and connect a channel. It stays online even without an agent. Select a running session to start forwarding or choose **No forwarding** to keep the channel connected. Choose by title if several Codex conversations match. Check the folder after `/resume`. Other agents need connected status, an empty prompt and a terminal scrolled to the bottom.
 
-| Channel | Pairing |
+| Channel | How to connect |
 | --- | --- |
 | Personal WeChat | Scan the QR code and confirm on your phone. Enter a verification code if requested. Chat privately with ClawBot. |
-| Feishu | Configure `lark-cli` with persistent events and a custom bot. Send the pairing code privately within three minutes and confirm on the computer. |
-| DingTalk | Use an internal Stream bot. Enter the application credentials on the desktop, pair privately and confirm. |
-| WeCom | Use an API-mode AI bot with a long connection. Enter Bot ID and Secret on the desktop, pair privately and confirm. |
+| Feishu | Enter the custom bot’s App ID and App Secret. |
+| DingTalk | Use an internal Stream bot. Enter the application credentials on the desktop. |
+| WeCom | Use an API-mode AI bot with a long connection. Enter Bot ID and Secret on the desktop. |
 
-Pause, switch or disconnect one channel without affecting the others. Switching tabs leaves routing unchanged. When a target exits, its channels pause forwarding. Choose another session to resume. Pair again after an app restart.
+**Restrict bot access on the IM platform.** Anyone who can message a Feishu, DingTalk or WeCom bot privately can submit tasks to the selected session and share its context. Group messages and mentions are ignored. AI Terminal encrypts bot credentials locally. After a restart, click **Reconnect** and choose a session. Scan a new QR code for WeChat.
 
-Send text, images, files, voice and video. Agents can check session bindings with `ai-terminal-cli im current` and use `ai-terminal-cli im attachment "reports/report.pdf"` to prepare a file. Include `reply_markdown` verbatim in the final reply for the gateway to upload it. Each file can be up to 20 MiB, each image up to 8 MiB. Tasks use the session’s permissions and can modify files, incur model charges or disclose project content. Handle approvals on the desktop. New media support awaits testing with live accounts.
+Send text, images, files, voice and video. Ask the agent to send a specific file or image. The [AI Terminal Skill](docs/skills.en.md) guides it to check the current turn with `im current` and hand the requested file to the gateway with `im send-file`. Paths, links and image generation events never trigger an upload.
 
-[Pairing, switching sessions and attachment limits](docs/remote-chat.en.md) · [Manage remote chat with the CLI and Skill](docs/cli.en.md#remote-chat-and-attachments)
+[Connecting, switching sessions and attachment limits](docs/remote-chat.en.md) · [Manage remote chat with the CLI and Skill](docs/cli.en.md#remote-chat-and-attachments)
 
 ## Supported agents
 
@@ -155,14 +155,17 @@ The terminal retains 5,000 lines of history. Use `Shift+wheel` for local scrollb
 
 **What does AI Terminal store?**
 
-The default data directory is `%LOCALAPPDATA%/ai-terminal`. The manager stores session metadata, preferences and temporary hook configuration. It does not save prompts, conversation text or API keys. Each CLI and messaging platform has its own history. Use runtime diagnostics in Settings to copy a redacted report.
+The default data directory is `%LOCALAPPDATA%/ai-terminal`. The manager stores session metadata, preferences and temporary hook configuration. It does not save prompts, conversation text or API keys. Each CLI and messaging platform has its own history. Use runtime diagnostics in Settings to copy a redacted report with the current floating bar state and up to 12 recent events from this run. The data directory contains `diagnostics/floating.log` for incidents and recovery, with a 128 KiB limit per file and one backup.
 
 ## CLI and Agent Skill
 
 The bundled `ai-terminal-cli` lets a lead agent create, group and sort sessions, explicitly start other agents and open file or Git views. Run this read-only command inside AI Terminal to inspect the current instance’s capabilities.
 
+The second command lists Feishu targets on instances with `im_routing` support.
+
 ```powershell
 ai-terminal-cli instance capabilities --json
+ai-terminal-cli im targets --channel feishu
 ```
 
 [Management CLI](docs/cli.en.md) · [Standalone Skill and installation](docs/skills.en.md) · [Team orchestration examples](skills/ai-terminal/references/teams.en.md)

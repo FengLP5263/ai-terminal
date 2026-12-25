@@ -1,6 +1,6 @@
 ---
 name: ai-terminal
-description: "使用 ai-terminal-cli 控制运行中的 AI Terminal：微信、飞书、钉钉和企业微信远程对话、会话路由、附件回传、团队分组排序、设置、浮窗、文件及 Git 只读查看、媒体和显式终端交互；不代理模型或自动处理信任授权。"
+description: "用户要求发送、回传或重发图片和文件时，通过 ai-terminal-cli 查询当前 IM 请求并显式投递。也用于管理 AI Terminal 的远程对话、会话路由、团队、设置、浮窗、文件、只读 Git、媒体和终端交互。"
 ---
 
 # AI Terminal 会话与团队
@@ -17,6 +17,8 @@ description: "使用 ai-terminal-cli 控制运行中的 AI Terminal：微信、�
 
 `current` 是发起命令的受管会话，不是界面选中的会话。外部调用必须使用查询得到的完整 UUID。会话名和组名可重复，不能用名字猜目标。显式 `--data-dir` 覆盖继承的实例；跨实例时 current 不可用。管理器未运行时应提示用户打开对应版本，不直接修改 sessions.json，也不自动打开另一个工作区。
 
+预览目录里的 CLI 没有继承实例时默认连接同一预览。共享 Codex 工具未继承会话时，只有原生 `CODEX_THREAD_ID` 唯一匹配活动绑定，才能通过 `im current` 查询本轮并回传附件。
+
 ## 按任务读取
 
 - 查询、创建、改名、配色、换头像、启动、恢复历史对话、切换、关闭：读 [会话命令](references/sessions.md)。
@@ -24,7 +26,8 @@ description: "使用 ai-terminal-cli 控制运行中的 AI Terminal：微信、�
 - 批量建队伍、引用当前主会话、预演及启动成员：读 [团队编排](references/teams.md)。
 - 语言／字体／缩放、窗口、侧栏与浮窗：读 [原生设置](references/settings.md)。
 - 文件树、Markdown、图片、只读 Git 和媒体播放：读 [查看命令](references/viewing.md)。
-- 收到「发个文件」「再来一张图」等交付请求时，即使用户没提渠道，也先用 `ai-terminal-cli im current` 查本会话绑定。当前为远程任务时，核对文件适合交给该私聊，再用 `ai-terminal-cli im attachment "项目相对路径"` 生成标记。将 `reply_markdown` 原样放进最终答复，网关只对本轮来源私聊投递。`sent=false` 表示只生成了标记，不能宣称送达。切换渠道、旧版本和详细规则请读 [远程对话与附件](references/terminal.md#远程对话与附件)。
+- 用户要求“把文件发我”“发张图片”“再发一下”等时，读[远程对话与附件](references/terminal.md#远程对话与附件)。先运行 `ai-terminal-cli im current --json`。仅在 `result.can_send_file=true` 时用返回的 `result.turn_id` 执行 `ai-terminal-cli im send-file "路径" --turn TURN_ID --json`。仅当 `result.sent=true` 才报告已发送。无活动请求时在本机交付。若 `attachments.limits=channel`，按请求逐件发送，由平台决定是否接受。不要擅自打包或拆分原文件。不要用 Markdown 链接代替发送，不从聊天记录猜收件人。
+- 管理远程对话时先查 `instance info` 和 `im targets`，仅按用户要求用 `im bind` 绑定并回读 `im status`。
 - 明确需要终端输入／读取或停止／重启时：读 [终端交互](references/terminal.md)。
 - JSON、退出码、冲突、超时与回执：读 [协议与排错](references/protocol.md)。
 

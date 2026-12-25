@@ -66,6 +66,8 @@ struct Report {
     update: &'static str,
     download_source: Option<&'static str>,
     save_error: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    floating_window: Option<serde_json::Value>,
 }
 
 const COPY_NOTICE: Duration = Duration::from_secs(3);
@@ -283,7 +285,7 @@ fn show_metrics(ui: &mut egui::Ui, report: &Report, width: f32) {
 impl App {
     pub(super) fn show_diagnostics(&mut self, ctx: &egui::Context) {
         self.diagnostics.sample();
-        let report = Report {
+        let mut report = Report {
             schema: 1,
             version: env!("CARGO_PKG_VERSION"),
             renderer: match self.gpu_info.get("backend").and_then(|b| b.as_str()) {
@@ -333,6 +335,7 @@ impl App {
                     _ => None,
                 }),
             save_error: self.save_error.is_some(),
+            floating_window: None,
         };
         let width = (ctx.content_rect().width() - 68.0).clamp(200.0, 440.0);
         dialogs::window(
@@ -366,6 +369,8 @@ impl App {
                 {
                     // Unlike Context::copy_text's queued command, arboard reports
                     // whether the native clipboard actually accepted the write.
+                    report.floating_window =
+                        ai_terminal::floating::diagnostics(ctx, self.preferences.floating_enabled);
                     self.diagnostics.copy_feedback = Some(copy_report(
                         &report,
                         |json| {

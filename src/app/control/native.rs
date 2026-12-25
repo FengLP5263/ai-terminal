@@ -293,7 +293,10 @@ impl App {
             }
             Action::WindowState { state } => {
                 match state {
-                    WindowState::Focus => ai_terminal::floating::restore_main(ctx),
+                    WindowState::Focus => {
+                        self.offer_preview_reload();
+                        ai_terminal::floating::restore_main(ctx)
+                    }
                     WindowState::Minimize => {
                         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, V::Minimized(true))
                     }

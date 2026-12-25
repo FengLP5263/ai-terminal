@@ -70,14 +70,24 @@ impl Drop for Socket {
 }
 enum Event {
     Frame(Value, u64),
+    Binary(Vec<u8>, u64),
     Closed,
     Send(String, Value, Guard, SyncSender<Value>),
 }
 impl Socket {
-    fn connect(url: &str, tx: SyncSender<Event>, stopped: Guard) -> windows::core::Result<Self> {
+    fn connect(
+        url: &str,
+        tx: SyncSender<Event>,
+        stopped: Guard,
+        binary: bool,
+    ) -> windows::core::Result<Self> {
         let socket = Self(create_socket()?);
         let ws = &socket.0;
-        ws.Control()?.SetMessageType(SocketMessageType::Utf8)?;
+        ws.Control()?.SetMessageType(if binary {
+            SocketMessageType::Binary
+        } else {
+            SocketMessageType::Utf8
+        })?;
         ws.Control()?.SetMaxMessageSize(LIMIT as u32)?;
         let closed = stopped.clone();
         let on_close = tx.clone();
@@ -93,7 +103,7 @@ impl Socket {
             MessageWebSocketMessageReceivedEventArgs,
         >::new(move |_, args| {
             let received = now_ms();
-            let data = (|| -> Option<Value> {
+            let data = (|| -> Option<Event> {
                 let reader = args.as_ref()?.GetDataReader().ok()?;
                 let count = reader.UnconsumedBufferLength().ok()? as usize;
                 if count > LIMIT {
@@ -101,9 +111,15 @@ impl Socket {
                 }
                 let mut data = vec![0; count];
                 reader.ReadBytes(&mut data).ok()?;
-                serde_json::from_slice(&data).ok()
+                if binary {
+                    Some(Event::Binary(data, received))
+                } else {
+                    serde_json::from_slice(&data)
+                        .ok()
+                        .map(|v| Event::Frame(v, received))
+                }
             })();
-            let event = data.map_or(Event::Closed, |v| Event::Frame(v, received));
+            let event = data.unwrap_or(Event::Closed);
             if tx.try_send(event).is_err() {
                 stopped.cancel()
             }
@@ -113,10 +129,12 @@ impl Socket {
         Ok(socket)
     }
     fn send(&self, v: &Value) -> Result<()> {
-        let bytes = v.to_string();
+        self.send_bytes(v.to_string().as_bytes())
+    }
+    fn send_bytes(&self, bytes: &[u8]) -> Result<()> {
         let write = || -> windows::core::Result<u32> {
             let writer = create_writer(&self.0.OutputStream()?)?;
-            writer.WriteBytes(bytes.as_bytes())?;
+            writer.WriteBytes(bytes)?;
             let written = writer.StoreAsync()?.join()?;
             writer.DetachStream()?;
             Ok(written)
@@ -142,7 +160,9 @@ impl Drop for Stream {
 impl Stream {
     pub fn open(channel: Channel, creds: &Arc<Credentials>, guard: &Guard) -> Result<Self> {
         let url = if channel == Channel::DingTalk {
-            ding::open(guard, creds)?
+            dingtalk::open(guard, creds)?
+        } else if channel == Channel::Feishu {
+            feishu::open(guard, creds)?
         } else {
             "wss://openws.work.weixin.qq.com".to_owned()
         };
@@ -205,7 +225,7 @@ impl Stream {
             guard.check()?;
             self.stop.check().map_err(|_| self.failure())?;
             if deadline.is_some_and(|d| Instant::now() >= d) {
-                return Err(Error::PairTimeout);
+                return Err(Error::Timeout);
             }
             match self
                 .inbox
@@ -230,6 +250,9 @@ impl Stream {
             guard.check()?;
             match rx.recv_timeout(STEP) {
                 Ok(v) if v["errcode"] == 0 => return Ok(v),
+                Ok(_) if cmd.starts_with("aibot_upload_media_") || cmd == "aibot_send_msg" => {
+                    return Err(Error::Rejected);
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => (),
                 _ => return Err(Error::Network),
             }
@@ -265,7 +288,33 @@ impl Pump<'_> {
         let ding = self.channel == Channel::DingTalk;
         self.stop.check()?;
         self.parent.check()?;
-        let socket = Socket::connect(url, tx, self.stop.clone()).map_err(|_| Error::Network)?;
+        let is_feishu = self.channel == Channel::Feishu;
+        let socket =
+            Socket::connect(url, tx, self.stop.clone(), is_feishu).map_err(|_| Error::Network)?;
+        if is_feishu {
+            let mut client = feishu::Client::new(url)?;
+            self.ready()?;
+            loop {
+                self.stop.check()?;
+                self.parent.check()?;
+                if let Some(ping) = client.heartbeat()? {
+                    socket.send_bytes(&ping)?;
+                }
+                match events.recv_timeout(STEP) {
+                    Ok(Event::Binary(bytes, received)) => {
+                        let (ack, message) = client.accept(&bytes, received, &self.creds.id)?;
+                        if let Some(ack) = ack {
+                            socket.send_bytes(&ack)?;
+                        }
+                        if let Some(message) = message {
+                            let _ = self.messages.try_send(message);
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => (),
+                    _ => return Err(Error::Network),
+                }
+            }
+        }
         self.stop.check()?;
         self.parent.check()?;
         let mut auth = None;
@@ -299,7 +348,7 @@ impl Pump<'_> {
                 }
                 Ok(Event::Frame(v, received)) => {
                     let body = if ding {
-                        let Some((ack, body)) = ding::frame(&v)? else {
+                        let Some((ack, body)) = dingtalk::frame(&v)? else {
                             continue;
                         };
                         socket.send(&ack)?;
@@ -340,7 +389,7 @@ impl Pump<'_> {
                         }
                     };
                     if let Some(msg) = parse(self.channel, &body, received) {
-                        // A burst of unpaired messages must not tear down an active turn.
+                        // A burst of private messages must not tear down an active turn.
                         let _ = self.messages.try_send(msg);
                     }
                 }
@@ -366,7 +415,7 @@ mod tests {
     }
     fn fixture(channel: Channel) -> (Stream, Arc<Credentials>, WebSocket<TcpStream>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("ws://{}/mock", listener.local_addr().unwrap());
+        let url = format!("ws://{}/mock?service_id=9", listener.local_addr().unwrap());
         let creds = Arc::new(Credentials {
             id: "robot".into(),
             secret: "test-only".into(),
@@ -390,6 +439,98 @@ mod tests {
     }
 
     #[test]
+    fn saved_bot_reconnects_idle_and_failed_replacement_keeps_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let (stream, creds, mut ws) = fixture(Channel::WeCom);
+        let (updates, rx) = mpsc::sync_channel(8);
+        let (_submit, input) = mpsc::sync_channel(1);
+        let guard = Guard::default();
+        let worker = Worker {
+            guard: guard.clone(),
+            ctx: egui::Context::default(),
+            input,
+            updates,
+            routing: Routing::default(),
+        };
+        let profile = Profile::open(dir.path(), Channel::WeCom);
+        profile.save(&guard, &creds).unwrap();
+        let invalid = Credentials::sample();
+        assert!(matches!(
+            super::super::serve(
+                &worker,
+                Channel::WeCom,
+                &Arc::new(invalid),
+                profile,
+                || Err(Error::Bot)
+            ),
+            Err(Error::Bot)
+        ));
+        let profile = Profile::open(dir.path(), Channel::WeCom);
+        let mut saved = Credentials::default();
+        saved.reset(&profile);
+        profile.resolve(&mut saved).unwrap();
+        assert_eq!(saved.id, creds.id);
+        assert_eq!(saved.secret, creds.secret);
+        let routing = worker.routing.clone();
+        let thread = std::thread::spawn(move || {
+            let mut stream = Some(stream);
+            super::super::serve(&worker, Channel::WeCom, &Arc::new(saved), profile, || {
+                stream.take().ok_or(Error::Bot)
+            })
+        });
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok(Stage::Online)
+        ));
+        assert!(routing.current().is_none());
+        std::thread::sleep(Duration::from_millis(25));
+        for user in ["other", "staff-a"] {
+            send(
+                &mut ws,
+                json!({"cmd":"aibot_msg_callback","headers":{"req_id":user},
+                "body":{"aibotid":"robot","chattype":"single","msgid":user,"from":{"userid":user},"msgtype":"text","text":{"content":"hello"}}}),
+            );
+            let reply = receive(&mut ws);
+            assert_eq!(reply["body"]["chatid"], user);
+            send(&mut ws, json!({"headers":reply["headers"],"errcode":0}));
+        }
+        guard.cancel();
+        thread.join().unwrap().unwrap_err();
+    }
+
+    #[test]
+    fn feishu_binary_transport_acks_groups_but_only_forwards_direct_messages() {
+        use prost::Message as Proto;
+        use tungstenite::Message as Ws;
+        let (stream, _, mut ws) = fixture(Channel::Feishu);
+        let mut f = feishu::Frame::decode(ws.read().unwrap().into_data()).unwrap();
+        assert_eq!(f.service, 9);
+        assert_eq!(f.headers[0].value, "ping");
+        f.headers[0].value = "pong".into();
+        ws.send(Ws::binary(f.encode_to_vec())).unwrap();
+        f.method = 1;
+        f.headers[0].value = "event".into();
+        for chat_type in ["group", "p2p"] {
+            let v = json!({"header":{"event_type":"im.message.receive_v1","app_id":"robot"},
+              "event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_A"}},
+                "message":{"chat_id":"oc_A","chat_type":chat_type,"message_id":"om_msg","message_type":"text",
+                "content":json!({"text":chat_type}).to_string(),"create_time":now_ms().to_string()}}});
+            f.payload = v.to_string().into_bytes();
+            ws.send(Ws::binary(f.encode_to_vec())).unwrap();
+            let ack = feishu::Frame::decode(ws.read().unwrap().into_data()).unwrap();
+            let payload: Value = serde_json::from_slice(&ack.payload).unwrap();
+            assert_eq!(payload["code"], 200);
+        }
+        let m = stream
+            .next(
+                &Guard::default(),
+                Some(Instant::now() + Duration::from_secs(3)),
+            )
+            .unwrap();
+        assert_eq!(m.text, "p2p");
+    }
+
+    #[test]
     fn reconnect_after_the_previous_socket_worker_has_exited() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("ws://{}/restart", listener.local_addr().unwrap());
@@ -398,17 +539,20 @@ mod tests {
             let worker = std::thread::spawn(move || {
                 let _apartment = Apartment::enter().unwrap();
                 let (tx, _rx) = mpsc::sync_channel(2);
-                let socket = Socket::connect(&url, tx, Guard::default()).unwrap();
+                let socket = Socket::connect(&url, tx, Guard::default(), false).unwrap();
                 socket.send(&json!({"sequence":sequence})).unwrap();
             });
             let server = listener.try_clone().unwrap();
             let received = std::thread::spawn(move || {
                 let (peer, _) = server.accept().unwrap();
                 peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                receive(&mut tungstenite::accept(peer).unwrap())
+                // Keep the peer open until StoreAsync and DetachStream have both returned.
+                let mut socket = tungstenite::accept(peer).unwrap();
+                (receive(&mut socket), socket)
             });
             worker.join().unwrap();
-            assert_eq!(received.join().unwrap()["sequence"], sequence);
+            let (message, _peer) = received.join().unwrap();
+            assert_eq!(message["sequence"], sequence);
         }
     }
 
@@ -440,10 +584,10 @@ mod tests {
     }
 
     #[test]
-    fn dingtalk_reconnects_after_disconnect_and_acknowledges_idle_ping_without_repairing() {
+    fn dingtalk_reconnects_after_disconnect_and_acknowledges_idle_ping() {
         let (stream, creds, mut ws) = fixture(Channel::DingTalk);
         let (updates, rx) = mpsc::sync_channel(8);
-        let (submit, input) = mpsc::sync_channel(1);
+        let (_submit, input) = mpsc::sync_channel(1);
         let guard = Guard::default();
         let worker = Worker {
             guard: guard.clone(),
@@ -455,26 +599,22 @@ mod tests {
         let (connected, peer) = mpsc::sync_channel(1);
         let thread = std::thread::spawn(move || {
             let mut first = Some(stream);
-            super::super::serve(&worker, Channel::DingTalk, &creds, || {
-                if let Some(stream) = first.take() {
-                    return Ok(stream);
-                }
-                let (stream, _, ws) = fixture(Channel::DingTalk);
-                connected.send(ws).unwrap();
-                Ok(stream)
-            })
+            super::super::serve(
+                &worker,
+                Channel::DingTalk,
+                &creds,
+                Profile::default(),
+                || {
+                    if let Some(stream) = first.take() {
+                        return Ok(stream);
+                    }
+                    let (stream, _, ws) = fixture(Channel::DingTalk);
+                    connected.send(ws).unwrap();
+                    Ok(stream)
+                },
+            )
         });
         let next = || rx.recv_timeout(Duration::from_secs(8)).unwrap();
-        let Stage::Pair(code) = next() else { panic!() };
-        let msg = json!({"conversationType":"1","conversationId":"cid","msgId":"1","senderStaffId":"user",
-            "createAt":now_ms(),"msgtype":"text","text":{"content":code}});
-        send(
-            &mut ws,
-            json!({"type":"CALLBACK","headers":{"topic":"/v1.0/im/bot/messages/get","messageId":"mid"},"data":msg.to_string()}),
-        );
-        assert_eq!(receive(&mut ws)["headers"]["messageId"], "mid");
-        assert!(matches!(next(), Stage::Confirm(_)));
-        submit.send("connect".into()).unwrap();
         assert!(matches!(next(), Stage::Online));
         send(
             &mut ws,
@@ -509,10 +649,10 @@ mod tests {
     }
 
     #[test]
-    fn wecom_private_pairing_then_only_original_sender_receives_paused_reply() {
+    fn wecom_connects_without_a_code_and_separates_private_replies_and_steering() {
         let (stream, creds, mut ws) = fixture(Channel::WeCom);
         let (updates, rx) = mpsc::sync_channel(8);
-        let (submit, input) = mpsc::sync_channel(1);
+        let (_submit, input) = mpsc::sync_channel(1);
         let guard = Guard::default();
         let worker = Worker {
             guard: guard.clone(),
@@ -525,7 +665,7 @@ mod tests {
         let (connected, peer) = mpsc::sync_channel(1);
         let thread = std::thread::spawn(move || {
             let mut first = Some(stream);
-            super::super::serve(&worker, Channel::WeCom, &creds, || {
+            super::super::serve(&worker, Channel::WeCom, &creds, Profile::default(), || {
                 if let Some(stream) = first.take() {
                     return Ok(stream);
                 }
@@ -535,17 +675,12 @@ mod tests {
             })
         });
         let next = || rx.recv_timeout(Duration::from_secs(8)).unwrap();
-        let Stage::Pair(code) = next() else { panic!() };
+        assert!(matches!(next(), Stage::Online));
         let message = |id: &str, user: &str, text: &str| {
             json!({"cmd":"aibot_msg_callback","headers":{"req_id":id},
             "body":{"aibotid":"robot","chattype":"single","msgid":id,"from":{"userid":user},"msgtype":"text","text":{"content":text}}})
         };
-        send(&mut ws, message("1", "staff-a", &code));
-        assert!(matches!(next(), Stage::Confirm(_)));
-        submit.send("connect".into()).unwrap();
-        assert!(matches!(next(), Stage::Online));
         std::thread::sleep(Duration::from_millis(30));
-        send(&mut ws, message("2", "other", "ignored"));
         send(&mut ws, message("3", "staff-a", "hello"));
         let reply = receive(&mut ws);
         assert_eq!(reply["cmd"], "aibot_send_msg");
@@ -569,14 +704,13 @@ mod tests {
         );
         send(&mut ws, json!({"headers":reply["headers"],"errcode":0}));
         // Drop the real loopback socket without an Agent. The replacement
-        // authenticates again, retaining the peer and deduplication history.
+        // authenticates again, retaining deduplication history.
         drop(ws);
         assert!(matches!(next(), Stage::Reconnecting(true)));
         let mut ws = peer.recv_timeout(Duration::from_secs(8)).unwrap();
         assert!(matches!(next(), Stage::Reconnecting(false)));
         send(&mut ws, message("3", "staff-a", "duplicate"));
-        send(&mut ws, message("other", "staff-b", "ignore"));
-        // Reuse the paired transport, revoke the first turn and reply to
+        // Reuse the connected transport, revoke the first turn and reply to
         // the next private request on a different target.
         let bind = |id| {
             let mut s = session(id);
@@ -584,31 +718,64 @@ mod tests {
             routing.bind(&s, Target::Composer(".".into()));
             std::thread::sleep(Duration::from_millis(30));
         };
-        let turn = || {
+        let turn = |accepted: bool| {
             assert!(matches!(next(), Stage::Working));
             let Stage::Message(_, req) = next() else {
                 panic!()
             };
+            if accepted {
+                req.submitted();
+            }
             live::Turn::new(req, Agent::Claude)
         };
         bind("one");
         send(&mut ws, message("4", "staff-a", "test one"));
-        let first = turn();
+        let first = turn(false);
         bind("two");
         first.finish(Ok("old reply".into()));
         assert!(matches!(next(), Stage::Online));
         send(&mut ws, message("4", "staff-a", "duplicate"));
         send(&mut ws, message("5", "staff-a", "test two"));
-        let second = turn();
+        let second = turn(true);
+        let receipt = receive(&mut ws);
+        assert_eq!(receipt["body"]["chatid"], "staff-a");
+        assert_eq!(receipt["body"]["markdown"]["content"], "👌");
+        send(&mut ws, json!({"headers":receipt["headers"],"errcode":0}));
+        send(&mut ws, message("5", "staff-b", "not my turn"));
+        let busy = receive(&mut ws);
+        assert_eq!(busy["body"]["chatid"], "staff-b");
+        assert!(
+            busy["body"]["markdown"]["content"]
+                .as_str()
+                .unwrap()
+                .contains("忙")
+        );
+        send(&mut ws, json!({"headers":busy["headers"],"errcode":40001}));
         send(&mut ws, message("6", "staff-a", "more detail"));
         let Stage::Steer(_, req) = next() else {
             panic!("supplement must reach the active task")
         };
         live::Turn::new(req, Agent::Claude).finish(Ok(String::new()));
+        let receipt = receive(&mut ws);
+        assert_eq!(receipt["body"]["chatid"], "staff-a");
+        assert_eq!(receipt["body"]["markdown"]["content"], "👌");
+        // A receipt failure must not swallow the final answer.
+        send(
+            &mut ws,
+            json!({"headers":receipt["headers"],"errcode":40001}),
+        );
         second.finish(Ok("new reply".into()));
         let reply = receive(&mut ws);
         assert_eq!(reply["body"]["markdown"]["content"], "new reply");
         assert_eq!(reply["body"]["chatid"], "staff-a");
+        send(&mut ws, json!({"headers":reply["headers"],"errcode":0}));
+        assert!(matches!(next(), Stage::Online));
+        // Once idle, the same subscription accepts another user's task.
+        send(&mut ws, message("6", "staff-b", "next task"));
+        turn(false).finish(Ok("next reply".into()));
+        let reply = receive(&mut ws);
+        assert_eq!(reply["body"]["markdown"]["content"], "next reply");
+        assert_eq!(reply["body"]["chatid"], "staff-b");
         send(&mut ws, json!({"headers":reply["headers"],"errcode":0}));
         assert!(matches!(next(), Stage::Online));
         guard.cancel();

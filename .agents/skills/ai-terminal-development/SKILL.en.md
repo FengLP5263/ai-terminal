@@ -10,9 +10,15 @@ Prefer `chrome::tab_button` for tabs and filters in a row. For custom controls, 
 
 Add [interaction layout tests](../ai-terminal-testing/SKILL.en.md#interaction-layout-tests) for new or changed controls.
 
+## CLI and Skill parity
+
+Map each desktop action to an ai-terminal-cli command and a result query. Share validation and execution, expose capabilities for older clients, update --help and docs/cli, and ship both languages of skills/ai-terminal with its own version. Preserve explicit human approval where required.
+
 ## Development workflow
 
 When user-visible behavior changes, update the sample and coverage mapping in `tests/fixtures/preview/`. Run `.\scripts\windows\project.ps1 preview` to build and open an isolated Windows acceptance project. Git Bash can delegate the launch. POSIX accepts `-GenerateOnly` for data generation.
+
+On Windows, repeated runs of `project.ps1 preview` reuse `output/preview-current/`. An unchanged build focuses the existing window. A new build prompts for a restart. Cancel to keep the running processes. Restarting stops preview terminals, preserves the workspace and bot settings, and passes WeChat login through a one-time process pipe. The new build tries to reconnect online channels. Select forwarding targets again. Scan again after a normal exit or login expiry.
 
 The preview workspace generator creates `data/.ai-terminal-preview`. For a custom isolated preview, create or preserve this empty file before launch and verify the main window title includes Preview and the local launch time.
 

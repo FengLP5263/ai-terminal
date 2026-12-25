@@ -27,6 +27,14 @@ mod avatar;
 mod control;
 #[path = "app/diagnostics.rs"]
 mod diagnostics;
+#[path = "app/gateway.rs"]
+mod gateway;
+#[allow(
+    dead_code,
+    reason = "Native probes embed App without the preview launcher in main.rs"
+)]
+#[path = "app/preview_reload.rs"]
+pub(crate) mod preview_reload;
 #[path = "app/session_titles.rs"]
 mod session_titles;
 #[path = "app/terminal_links.rs"]
@@ -35,8 +43,6 @@ mod terminal_links;
 mod terminal_tabs;
 #[path = "app/update_ui.rs"]
 mod update_ui;
-#[path = "app/wechat.rs"]
-mod wechat;
 enum ShutdownPhase {
     Saving(crate::shutdown::SaveTask),
     Closing(crate::shutdown::ShutdownTask),
@@ -122,7 +128,8 @@ struct Session {
     shells: Vec<ShellFrame>,
     title_attempt: Option<(session_titles::Target, bool)>,
     codex_name: Option<String>,
-    remote_turn: std::sync::Arc<std::sync::Mutex<()>>,
+    codex_thread: Option<String>,
+    remote_turn: std::sync::Arc<gateway::RemoteTurn>,
 }
 struct ShellFrame {
     agent: Agent,
@@ -155,6 +162,7 @@ impl Session {
             shells: Vec::new(),
             title_attempt: None,
             codex_name: None,
+            codex_thread: None,
             remote_turn: Default::default(),
         }
     }
@@ -257,9 +265,10 @@ impl Session {
     fn adopt_terminal_title(&mut self, app: egui_term::ProgramApp, title: &str) -> bool {
         match app {
             egui_term::ProgramApp::Codex => {
-                // Track native title changes even for user-named cards. This can veto
-                // a stale remote route, never select a different thread by name.
+                let identity = egui_term::split_codex_thread_title(title);
+                let title = identity.map_or(title, |(_, rest)| rest);
                 if self.display_agent() == Agent::Codex && self.status.native_lifecycle {
+                    self.codex_thread = identity.map(|(id, _)| id.to_ascii_lowercase());
                     self.codex_name = title
                         .split_once(" | ")
                         .map(|(name, _)| name.trim())
@@ -284,6 +293,7 @@ impl Session {
         self.pasted_images.clear();
         self.detected_agent = None;
         self.codex_name = None;
+        self.codex_thread = None;
         if let Some(backend) = &self.backend {
             backend.set_codex_notifications(self.spec.agent.is_shell());
         }
@@ -568,8 +578,9 @@ pub struct App {
     font: TerminalFont,
     preferences: model::UiSettings,
     preview_launch: Option<ai_terminal::window_frame::PreviewLaunch>,
+    preview_reload: Option<preview_reload::Preview>,
     settings_open: bool,
-    gateway: wechat::Gateway,
+    gateway: gateway::Gateway,
     search: ai_terminal::session_search::Search,
     diagnostics: diagnostics::Panel,
     pub(crate) updater: Option<ai_terminal::updater::Updater>,
@@ -627,6 +638,7 @@ impl App {
         }
         ai_terminal::window_frame::apply_dark(cc);
         ai_terminal::floating::register_main_window(&cc.egui_ctx, cc);
+        ai_terminal::floating::enable_diagnostics(&cc.egui_ctx, &directory);
         cc.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
         let mut error = None;
@@ -743,7 +755,7 @@ impl App {
             session_titles: session_titles::Lookup::new(cc.egui_ctx.clone()),
             control,
             control_receipts: VecDeque::new(),
-            gateway: wechat::Gateway::default(),
+            gateway: gateway::Gateway::new(&directory),
             control_closers: Vec::new(),
             control_capture: Default::default(),
             control_floating_position: None,
@@ -769,6 +781,7 @@ impl App {
             font: ai_terminal::appearance::terminal_font_for(actual_font, 14.0),
             preferences,
             preview_launch,
+            preview_reload: None,
             updater: None,
             search: Default::default(),
             diagnostics: Default::default(),
@@ -956,6 +969,7 @@ impl App {
                 session.job = Some(job);
                 session.generation = generation;
                 session.codex_name = None;
+                session.codex_thread = None;
                 session.status = Status::default();
                 if !session.spec.agent.is_shell() {
                     session.status.session_id = session.spec.agent_session_id.clone();
@@ -1106,7 +1120,11 @@ impl App {
     }
 
     fn start_shutdown(&mut self, ctx: &egui::Context) {
-        self.gateway = wechat::Gateway::default();
+        // Keep preview connections until saving succeeds, so cancellation and
+        // save errors cannot silently log out the running preview.
+        if !self.reload_pending() {
+            self.gateway = gateway::Gateway::default();
+        }
         let workspace = self.workspace_snapshot();
         let path = self.directory.join("sessions.json");
         let skip_save = self.load_failed || self.smoke;
@@ -1140,7 +1158,8 @@ impl App {
             .updater
             .as_mut()
             .is_some_and(|updater| updater.cancel_shutdown());
-        self.confirm_exit = !updating;
+        self.confirm_exit = !updating && !self.reload_pending();
+        self.cancel_reload();
         self.terminal_focus_pending = true;
         self.sync_visibility();
         ctx.request_repaint();
@@ -1156,6 +1175,10 @@ impl App {
                     match result {
                         Ok(()) => {
                             self.dirty = false;
+                            if self.reload_pending() {
+                                self.snapshot_reload();
+                                self.gateway = gateway::Gateway::default();
+                            }
                             self.project_view.release_document(ctx);
                             let resources: Vec<_> = self
                                 .sessions
@@ -1183,6 +1206,7 @@ impl App {
                             if let Some(updater) = &mut self.updater {
                                 updater.complete_shutdown();
                             }
+                            self.complete_reload();
                             self.shutdown_saved = true;
                             self.dirty = false;
                             self.allow_exit = true;
@@ -1512,6 +1536,9 @@ impl App {
                         }
                         if let Some((app, title)) = terminal_title {
                             self.dirty |= session.adopt_terminal_title(app, &title);
+                            if app == egui_term::ProgramApp::Codex {
+                                self.gateway.observe(session, None);
+                            }
                         }
                     }
                 }
@@ -2153,6 +2180,7 @@ impl App {
                     self.start_shutdown(ctx);
                 }
                 ExitSaveStatus::Cancelled => {
+                    self.cancel_reload();
                     self.confirm_file_exit = false;
                     if let Some(updater) = &mut self.updater {
                         updater.cancel_shutdown();
@@ -2330,21 +2358,36 @@ impl App {
             }
         }
         if self.confirm_exit {
-            let choice = ai_terminal::dialogs::confirm(
-                ctx,
-                "quit-confirm",
-                tr(ctx, "退出 ai-terminal？", "Quit ai-terminal?"),
-                tr(
+            let choice = if self.reload_pending() {
+                ai_terminal::dialogs::confirm(
                     ctx,
-                    "所有会话和终端标签中的进程将结束。下次可以恢复对话历史。",
-                    "All sessions and their terminal tabs will stop. You can resume conversations next time.",
-                ),
-                tr(ctx, "退出", "Quit"),
-            );
+                    "preview-reload",
+                    tr(ctx, "更新预览版？", "Update preview?"),
+                    tr(
+                        ctx,
+                        "重启将结束预览中的终端进程。新版会尝试重连 IM，需重新选择转发会话。",
+                        "Restarting stops the preview terminals. The new build will try to reconnect IM. Select forwarding targets again.",
+                    ),
+                    tr(ctx, "重启更新", "Restart"),
+                )
+            } else {
+                ai_terminal::dialogs::confirm(
+                    ctx,
+                    "quit-confirm",
+                    tr(ctx, "退出 ai-terminal？", "Quit ai-terminal?"),
+                    tr(
+                        ctx,
+                        "所有会话和终端标签中的进程将结束。下次可以恢复对话历史。",
+                        "All sessions and their terminal tabs will stop. You can resume conversations next time.",
+                    ),
+                    tr(ctx, "退出", "Quit"),
+                )
+            };
             if choice == Some(true) {
                 self.begin_shutdown(ctx);
             }
             if choice == Some(false) {
+                self.cancel_reload();
                 self.confirm_exit = false;
                 self.terminal_focus_pending = true;
                 self.sync_visibility();
@@ -2625,6 +2668,9 @@ impl eframe::App for App {
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.reload_pending() {
+                return;
+            }
             if self.confirm_file_exit || self.project_view.has_unsaved_edits() {
                 self.begin_shutdown(&ctx);
             } else if self.sessions.iter().any(Session::has_live_terminals) {
@@ -2769,7 +2815,7 @@ impl eframe::App for App {
 }
 impl Drop for App {
     fn drop(&mut self) {
-        self.gateway = wechat::Gateway::default();
+        self.gateway = gateway::Gateway::default();
         if !self.shutdown_saved && self.closing.is_none() {
             self.dirty = true;
             self.persist();
@@ -3135,7 +3181,7 @@ Send-State 'state=clear'; Wait-Step 5
             let arguments = std::fs::read_to_string(root.path().join("args.txt")).unwrap();
             assert!(arguments.starts_with("--remote|unix://|-C|"));
             assert!(arguments.ends_with("|resume|fixture-history"));
-            let mut pairing = wechat::Gateway::default();
+            let mut gateway = gateway::Gateway::default();
             for (step, activity) in [
                 Activity::Idle,
                 Activity::Working,
@@ -3154,13 +3200,13 @@ Send-State 'state=clear'; Wait-Step 5
                 assert_eq!(app.sessions[0].display_agent(), Agent::Codex);
                 assert!(app.sessions[0].invocation.is_none());
                 if step == 0 {
-                    pairing.select(
+                    gateway.select(
                         &app.sessions[0],
                         ai_terminal::sidebar::RemoteChannel::Wechat,
                     );
                 }
-                pairing.tick(&mut app.sessions, &ctx, app.bridge.as_ref());
-                assert!(pairing.open);
+                gateway.tick(&mut app.sessions, &ctx, app.bridge.as_ref());
+                assert!(gateway.open);
                 if activity == Activity::Completed {
                     assert!(app.sessions[0].status.unread);
                 }
@@ -3169,8 +3215,8 @@ Send-State 'state=clear'; Wait-Step 5
             wait_for_app(&mut app, &ctx, |app| {
                 app.sessions[0].display_agent() == Agent::Shell
             });
-            pairing.tick(&mut app.sessions, &ctx, app.bridge.as_ref());
-            assert!(pairing.open);
+            gateway.tick(&mut app.sessions, &ctx, app.bridge.as_ref());
+            assert!(gateway.open);
             assert!(!app.sessions[0].status.native_lifecycle);
             assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
             assert_eq!(app.sessions[0].spec.name, "Custom name");

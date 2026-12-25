@@ -507,6 +507,8 @@ pub fn run_agent(agent: Agent, args: Vec<OsString>) -> i32 {
             Vec::new()
         } else if agent == Agent::Codex && args.iter().any(|arg| arg == "--no-daemon") {
             launch::codex_legacy_overrides()
+        } else if agent == Agent::Codex {
+            launch::codex_title_arguments(&args)
         } else {
             launch::agent_arguments(&spec, &runtime, &helper)?
         };

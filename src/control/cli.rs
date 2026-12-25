@@ -17,15 +17,23 @@ pub const HELP: &str = r#"AI Terminal native management CLI
 Usage: ai-terminal-cli [--data-dir PATH] [--json] COMMAND
 
   instance info                           Manager identity and caller session
-  im status                               Paired channels and active session IDs
-  im current                              My active IM bindings and reply instructions
+  im status                               Connected channels and active session IDs
+  im current                              Check bindings, can_send_file and turn_id
   im status ID|current                    Check bindings for a specific session
-  im connect --channel wechat|feishu|dingtalk|wecom       Open desktop pairing
+  im connect --channel wechat|feishu|dingtalk|wecom       Open desktop connection settings
+  im configure --channel NAME --stdin      Connect a bot using piped JSON (id, secret)
+  im reconnect --channel NAME              Reuse saved bot credentials or start WeChat QR login
+  im forget --channel NAME                 Clear a disconnected bot's saved credentials
+  im targets --channel NAME                List available conversations for a channel
+  im bind ID|current --channel NAME [--thread CODEX_UUID]
+                                          Apply a listed target (thread required for Codex)
   im route ID|current --channel wechat|feishu|dingtalk|wecom [--thread CODEX_UUID]
-                                          Propose a target for desktop confirmation
-  im pause --channel wechat|feishu|dingtalk|wecom         Revoke the route, keep pairing
+                                          Suggest a session in the desktop picker
+  im pause --channel wechat|feishu|dingtalk|wecom         Revoke the route, stay connected
   im disconnect --channel wechat|feishu|dingtalk|wecom    End this channel
-  im attachment RELATIVE_PATH              Put reply_markdown in the final answer for the requesting chat
+  im send-file PATH --turn UUID [--as-file]  Send one original in this turn (platform limits apply)
+  im delivery UUID                        Check a delivery without repeating the upload
+  im attachment PATH                       Format a local link (relative or absolute), no send
   workspace show                          Navigation metadata and live status
   workspace apply --file PATH|-            Validate and apply a team plan
       [--dry-run] [--if-revision STAMP]
@@ -73,7 +81,10 @@ impl Args {
                 .into_string()
                 .map_err(|_| invalid("Arguments must be Unicode"))?;
             if let Some(key) = arg.strip_prefix("--") {
-                let value = if matches!(key, "json" | "dry-run" | "force" | "activate" | "submit") {
+                let value = if matches!(
+                    key,
+                    "json" | "dry-run" | "force" | "activate" | "submit" | "stdin" | "as-file"
+                ) {
                     "true".into()
                 } else {
                     it.next()
@@ -239,11 +250,35 @@ pub fn parse(arguments: Vec<OsString>) -> ApiResult<Parsed> {
                     ImCommand::Session { id: args.id()? }
                 }
                 "status" => ImCommand::Status,
+                "send-file" => {
+                    count = 3;
+                    let turn = args
+                        .take("turn")
+                        .and_then(|v| uuid::Uuid::parse_str(&v).ok())
+                        .ok_or_else(|| invalid("Use --turn with the turn_id from im current"))?
+                        .to_string();
+                    let path = args.id()?;
+                    if path.is_empty() {
+                        return Err(invalid("Expected a file path"));
+                    }
+                    ImCommand::SendFile {
+                        path,
+                        turn,
+                        as_file: args.yes("as-file"),
+                    }
+                }
+                "delivery" => {
+                    count = 3;
+                    let id = uuid::Uuid::parse_str(&args.id()?)
+                        .map_err(|_| invalid("Expected a delivery UUID"))?;
+                    ImCommand::Delivery { id: id.to_string() }
+                }
                 "attachment" => {
                     count = 3;
                     ImCommand::Attachment { path: args.id()? }
                 }
-                "connect" | "route" | "pause" | "disconnect" => {
+                "connect" | "configure" | "reconnect" | "forget" | "targets" | "bind" | "route"
+                | "pause" | "disconnect" => {
                     let channel = match args.required("channel")?.as_str() {
                         "wechat" => RemoteChannel::Wechat,
                         "feishu" => RemoteChannel::Feishu,
@@ -255,21 +290,46 @@ pub fn parse(arguments: Vec<OsString>) -> ApiResult<Parsed> {
                     };
                     match op {
                         "connect" => ImCommand::Connect { channel },
+                        "configure" => {
+                            if channel == RemoteChannel::Wechat || !args.yes("stdin") {
+                                return Err(invalid("Use --stdin with feishu, dingtalk or wecom"));
+                            }
+                            ImCommand::Configure {
+                                channel,
+                                sealed: Vec::new(),
+                            }
+                        }
+                        "reconnect" => ImCommand::Reconnect { channel },
+                        "forget" if channel == RemoteChannel::Wechat => {
+                            return Err(invalid("WeChat has no saved bot credentials"));
+                        }
+                        "forget" => ImCommand::Forget { channel },
+                        "targets" => ImCommand::Targets { channel },
                         "pause" => ImCommand::Pause { channel },
                         "disconnect" => ImCommand::Disconnect { channel },
                         _ => {
                             count = 3;
-                            let thread = args.take("thread");
-                            if thread
-                                .as_ref()
-                                .is_some_and(|s| uuid::Uuid::parse_str(s).is_err())
-                            {
-                                return Err(invalid("Expected Codex thread UUID"));
-                            }
-                            ImCommand::Route {
-                                channel,
-                                id: args.id()?,
-                                thread,
+                            let thread = args
+                                .take("thread")
+                                .map(|s| {
+                                    uuid::Uuid::parse_str(&s)
+                                        .map(|v| v.to_string())
+                                        .map_err(|_| invalid("Expected Codex thread UUID"))
+                                })
+                                .transpose()?;
+                            let id = args.id()?;
+                            if op == "bind" {
+                                ImCommand::Bind {
+                                    channel,
+                                    id,
+                                    thread,
+                                }
+                            } else {
+                                ImCommand::Route {
+                                    channel,
+                                    id,
+                                    thread,
+                                }
                             }
                         }
                     }
@@ -437,6 +497,34 @@ pub fn parse(arguments: Vec<OsString>) -> ApiResult<Parsed> {
     })
 }
 
+// A shared Codex server may launch tools outside the managed PTY. Only
+// the manager can map the native thread to a unique live IM binding.
+fn shared_thread(cmd: &Command) -> Option<String> {
+    use super::ImCommand;
+    match cmd {
+        Command::Im {
+            action: ImCommand::Session { id },
+        } if id == "current" => {}
+        Command::Im {
+            action: ImCommand::SendFile { .. } | ImCommand::Delivery { .. },
+        } => {}
+        _ => return None,
+    }
+    let id = std::env::var("CODEX_THREAD_ID").ok()?;
+    Some(format!("codex:{}", uuid::Uuid::parse_str(&id).ok()?))
+}
+
+fn preview_data() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let slot = exe.parent()?;
+    let root = slot.parent()?;
+    let data = root.join("data");
+    (matches!(slot.file_name()?.to_str()?, "bin-a" | "bin-b")
+        && root.ends_with("output/preview-current")
+        && data.join(".ai-terminal-preview").is_file())
+    .then_some(data)
+}
+
 fn target(directory: Option<&Path>) -> ApiResult<(Descriptor, Option<String>)> {
     let inherited = std::env::var("AI_TERMINAL_CONTROL_INSTANCE").ok();
     let descriptor = if let Some(directory) = directory {
@@ -454,13 +542,106 @@ fn target(directory: Option<&Path>) -> ApiResult<(Descriptor, Option<String>)> {
                 .map_err(|_| invalid("Incomplete inherited control capability"))?,
         }
     } else {
-        super::read_descriptor(&crate::model::data_directory())?
+        super::read_descriptor(&preview_data().unwrap_or_else(crate::model::data_directory))?
     };
     let caller = (inherited.as_deref() == Some(&descriptor.instance_id))
         .then(|| std::env::var("AI_TERMINAL_SESSION").ok())
         .flatten();
     Ok((descriptor, caller))
 }
+// Read only after the manager passes capability negotiation. Never put bot
+// secrets in command arguments, diagnostic text or plaintext control frames.
+fn bot_input(channel: crate::sidebar::RemoteChannel, input: impl Read) -> ApiResult<Vec<u8>> {
+    let rejected = || invalid("Expected piped JSON with bot id and secret");
+    let mut raw = Vec::new();
+    input
+        .take(4097)
+        .read_to_end(&mut raw)
+        .map_err(|_| rejected())?;
+    if raw.len() > 4096 {
+        return Err(rejected());
+    }
+    let value: serde_json::Value = serde_json::from_slice(&raw).map_err(|_| rejected())?;
+    if value.as_object().is_none_or(|o| o.len() != 2)
+        || ["id", "secret"]
+            .iter()
+            .any(|key| value[*key].as_str().is_none_or(str::is_empty))
+    {
+        return Err(rejected());
+    }
+    let bytes = serde_json::to_vec(&(channel, value)).map_err(|_| rejected())?;
+    crate::user_protection::protect(&bytes, true)
+        .map_err(|_| ApiError::new("unavailable", "Cannot protect bot input"))
+}
+
+// Submit exactly once. A slow or unconfirmed upload must not be repeated.
+fn send_file(descriptor: &Descriptor, request: Request) -> ApiResult<Response> {
+    use std::time::{Duration, Instant};
+    let mut response = super::call(descriptor, request.clone())?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut wait = Duration::from_millis(60);
+    while response.ok
+        && response
+            .result
+            .as_ref()
+            .is_some_and(|v| v["state"] == "sending")
+    {
+        let id = response
+            .result
+            .as_ref()
+            .and_then(|v| v["delivery_id"].as_str())
+            .ok_or_else(|| ApiError::new("delivery_unknown", "Missing delivery ID"))?
+            .to_owned();
+        let unknown = || {
+            ApiError::new(
+                "delivery_unknown",
+                format!("Check im delivery {id} before retrying"),
+            )
+        };
+        if Instant::now() >= deadline {
+            return Err(unknown());
+        }
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(Duration::from_millis(600));
+        response = super::call(
+            descriptor,
+            Request {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                action: Command::Im {
+                    action: super::ImCommand::Delivery { id: id.clone() },
+                },
+                ..request.clone()
+            },
+        )
+        .map_err(|_| unknown())?;
+        response.request_id.clone_from(&request.request_id);
+    }
+    Ok(response)
+}
+
+fn read_targets(descriptor: &Descriptor, request: Request) -> ApiResult<Response> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        let response = super::call(descriptor, request.clone())?;
+        if !response.ok
+            || response
+                .result
+                .as_ref()
+                .is_none_or(|v| v["state"] != "loading")
+        {
+            return Ok(response);
+        }
+        if Instant::now() >= deadline {
+            return Err(ApiError::new(
+                "busy",
+                "Conversation lookup still in progress",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
 pub fn run(arguments: Vec<OsString>) -> i32 {
     if arguments.is_empty() || arguments.iter().any(|a| a == "--help" || a == "-h") {
         println!("{HELP}\n{}", native::HELP);
@@ -477,9 +658,10 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
     let mut request_id = String::new();
     let mut instance_id = String::new();
     let result: ApiResult<Response> = (|| {
-        let parsed = parse(arguments)?;
+        let mut parsed = parse(arguments)?;
         request_id = parsed.request_id.clone();
         let (descriptor, caller_session) = target(parsed.directory.as_deref())?;
+        let caller_session = caller_session.or_else(|| shared_thread(&parsed.command));
         instance_id = descriptor.instance_id.clone();
         if matches!(
             parsed.command,
@@ -499,6 +681,11 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
             if let Command::Im {
                 action:
                     ImCommand::Connect { channel }
+                    | ImCommand::Targets { channel }
+                    | ImCommand::Bind { channel, .. }
+                    | ImCommand::Configure { channel, .. }
+                    | ImCommand::Reconnect { channel }
+                    | ImCommand::Forget { channel }
                     | ImCommand::Route { channel, .. }
                     | ImCommand::Disconnect { channel }
                     | ImCommand::Pause { channel },
@@ -515,7 +702,25 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                     "This manager does not support the selected remote chat channel. Check im status and select a compatible instance.",
                 ));
             }
-            let capability = if matches!(parsed.command, Command::Im { .. }) {
+            let capability = if matches!(
+                &parsed.command,
+                Command::Im {
+                    action: ImCommand::SendFile { .. } | ImCommand::Delivery { .. }
+                }
+            ) {
+                "im_send_file"
+            } else if matches!(
+                parsed.command,
+                Command::Im {
+                    action: ImCommand::Targets { .. }
+                        | ImCommand::Bind { .. }
+                        | ImCommand::Configure { .. }
+                        | ImCommand::Reconnect { .. }
+                        | ImCommand::Forget { .. }
+                }
+            ) {
+                "im_routing"
+            } else if matches!(parsed.command, Command::Im { .. }) {
                 "im_gateway"
             } else if matches!(parsed.command, Command::Resume { .. }) {
                 "agent_resume"
@@ -536,14 +741,51 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                 ));
             }
         }
+        if let Command::Im {
+            action: super::ImCommand::Configure { channel, sealed },
+        } = &mut parsed.command
+        {
+            use std::io::IsTerminal;
+            let stdin = std::io::stdin();
+            if stdin.is_terminal() {
+                return Err(invalid(
+                    "Pipe credentials from a trusted local source. Interactive echo is disabled.",
+                ));
+            }
+            *sealed = bot_input(*channel, stdin.lock())?;
+        }
         let request = Request {
             schema_version: SCHEMA_VERSION,
             request_id: parsed.request_id,
             caller_session: caller_session.clone(),
             action: parsed.command,
         };
-        let response = super::call(&descriptor, request)?;
-        Ok(response)
+        // Metadata lookup runs off the manager UI thread. Only poll the read,
+        // never retry a mutation or reuse its receipt ID for another operation.
+        if let Command::Im { action } = &request.action {
+            match action {
+                super::ImCommand::SendFile { .. } => return send_file(&descriptor, request),
+                super::ImCommand::Targets { .. } => return read_targets(&descriptor, request),
+                super::ImCommand::Bind {
+                    channel,
+                    thread: Some(_),
+                    ..
+                } => {
+                    let lookup = Request {
+                        request_id: uuid::Uuid::new_v4().to_string(),
+                        action: Command::Im {
+                            action: super::ImCommand::Targets { channel: *channel },
+                        },
+                        ..request.clone()
+                    };
+                    if let Some(error) = read_targets(&descriptor, lookup)?.error {
+                        return Err(error);
+                    }
+                }
+                _ => {}
+            }
+        }
+        super::call(&descriptor, request)
     })();
     let response = result.unwrap_or_else(|e| Response::new(&request_id, &instance_id, Err(e)));
     println!(
@@ -571,4 +813,21 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
             _ => 1,
         }
     }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn bot_input_is_bounded_channel_specific_and_redacted() {
+    use crate::sidebar::RemoteChannel;
+    let channel = RemoteChannel::Feishu;
+    let raw = br#"{"id":"private-test-id","secret":"private-test-key"}"#;
+    let sealed = bot_input(channel, &raw[..]).unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("private-test"));
+    let data = crate::user_protection::protect(&sealed, false).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(v[0], "feishu");
+    assert_eq!(v[1]["secret"], "private-test-key");
+    assert!(bot_input(channel, &[b'x'; 4097][..]).is_err());
+    let err = bot_input(channel, &br#"{"secret":"private-test-key"}"#[..]).unwrap_err();
+    assert!(!err.message.contains("private-test"));
 }

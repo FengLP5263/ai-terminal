@@ -15,8 +15,9 @@ pub use alacritty_terminal::vte::ansi::{
 };
 pub use backend::settings::BackendSettings;
 pub use backend::{
-    BackendCommand, CodexProgramStatus, ProgramApp, ProgramEvent, PtyEvent, RecentRow, RenderCell,
-    RenderableContent, TerminalBackend, TerminalMode, CODEX_ATTENTION_EVENT, CODEX_PROGRAM_EVENT,
+    split_codex_thread_title, BackendCommand, CodexProgramStatus, ProgramApp, ProgramEvent,
+    PtyEvent, RecentRow, RenderCell, RenderableContent, TerminalBackend, TerminalMode,
+    CODEX_ATTENTION_EVENT, CODEX_PROGRAM_EVENT,
 };
 pub use bindings::{Binding, BindingAction, InputKind, KeyboardBinding};
 pub use font::{FontSettings, TerminalFont, TextRendererSession};

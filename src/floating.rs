@@ -6,6 +6,8 @@ use crate::{
     sidebar::{self, Icons},
     status::Activity,
 };
+#[cfg(windows)]
+pub use crate::{floating_log::enable_diagnostics, floating_native::diagnostics};
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::sync::{
     Arc, Mutex,

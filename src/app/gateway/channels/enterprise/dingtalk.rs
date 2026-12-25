@@ -11,16 +11,15 @@ fn api(guard: &Guard, path: &str, body: Value, token: Option<&str>) -> Result<Va
         }
         headers.push_str(&format!("x-acs-dingtalk-access-token: {t}\r\n"));
     }
-    let (bytes, _) = https::exchange(
+    let bytes = https::exchange(
         guard,
         "api.dingtalk.com",
         path,
         &headers,
         Some(body.to_string().as_bytes()),
         128 * 1024,
-        false,
     )?;
-    serde_json::from_slice(&bytes).map_err(|_| Error::Bot)
+    serde_json::from_slice(&bytes).map_err(|_| Error::Network)
 }
 pub(super) fn open(guard: &Guard, c: &Credentials) -> Result<String> {
     let info = api(
@@ -71,7 +70,30 @@ pub(super) fn token(guard: &Guard, c: &Credentials) -> Result<String> {
         .map(str::to_string)
         .ok_or(Error::Bot)
 }
-pub(super) fn receive(guard: &Guard, c: &Credentials, r: &Resource) -> Result<Vec<u8>> {
+fn reaction(c: &Credentials, chat: &str, id: &str) -> Value {
+    json!({"robotCode":c.id,"openMsgId":id,"openConversationId":chat,
+        "emotionType":1,"emotionName":"OK"})
+}
+
+pub(super) fn acknowledge(guard: &Guard, c: &Credentials, chat: &str, id: &str) -> Result<()> {
+    let t = token(guard, c)?;
+    let result = api(
+        guard,
+        "/v1.0/robot/emotion/reply",
+        reaction(c, chat, id),
+        Some(&t),
+    )?;
+    if result["success"] == false
+        || result
+            .get("code")
+            .is_some_and(|code| code != 0 && code != "0" && code != "OK")
+    {
+        return Err(Error::Rejected);
+    }
+    Ok(())
+}
+
+pub(super) fn receive(guard: &Guard, c: &Credentials, r: &Resource) -> Result<Payload> {
     let t = token(guard, c)?;
     let v = api(
         guard,
@@ -88,31 +110,40 @@ pub(super) fn receive(guard: &Guard, c: &Credentials, r: &Resource) -> Result<Ve
             "aliyuncs.com",
             "dingtalkapps.com",
         ],
-        r.kind.limit(),
     )
 }
 
 fn upload(guard: &Guard, access: &str, a: &Attachment) -> Result<String> {
     let boundary = format!("AT{}", uuid::Uuid::new_v4().simple());
     let (kind, mime) = if a.kind == Kind::Image {
-        ("image", "image/png")
+        (
+            "image",
+            match image::guess_format(a.data.prefix()) {
+                Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+                Ok(image::ImageFormat::Gif) => "image/gif",
+                Ok(image::ImageFormat::WebP) => "image/webp",
+                Ok(image::ImageFormat::Png) => "image/png",
+                _ => "application/octet-stream",
+            },
+        )
     } else {
         ("file", "application/octet-stream")
     };
-    let mut data=format!("--{boundary}\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\n{kind}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"media\"; filename=\"{}\"\r\nContent-Type: {mime}\r\n\r\n",a.name).into_bytes();
-    data.extend_from_slice(&a.data);
-    data.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let head=format!("--{boundary}\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\n{kind}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"media\"; filename=\"{}\"\r\nContent-Type: {mime}\r\n\r\n",a.name).into_bytes();
+    let body = https::Body::Multipart {
+        head,
+        file: &a.data,
+        tail: format!("\r\n--{boundary}--\r\n").into_bytes(),
+    };
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("access_token", access)
         .finish();
-    let (raw, _) = https::exchange(
+    let raw = https::multipart(
         guard,
         "oapi.dingtalk.com",
         &format!("/media/upload?{query}"),
         &format!("Content-Type: multipart/form-data; boundary={boundary}\r\n"),
-        Some(&data),
-        65536,
-        false,
+        body,
     )?;
     let v: Value = serde_json::from_slice(&raw).map_err(|_| Error::Attachment)?;
     field(&v, "media_id")
@@ -166,10 +197,17 @@ mod tests {
             id: "robot".into(),
             secret: "private".into(),
         };
+        assert_eq!(
+            reaction(&c, "private-chat", "incoming"),
+            json!({
+                "robotCode":"robot","openConversationId":"private-chat","openMsgId":"incoming",
+                "emotionType":1,"emotionName":"OK"
+            })
+        );
         let a = Attachment {
             kind: Kind::File,
             name: "report.pdf".into(),
-            data: vec![1],
+            data: vec![1].into(),
         };
         for (text, file, key) in [
             ("hello", None, "sampleText"),

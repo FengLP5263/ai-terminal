@@ -114,4 +114,4 @@ src/bin/ai-terminal-cli.rs 是独立控制台入口，不初始化 GUI／字体�
 
 ## 可选远程对话
 
-AI Terminal 使用应用级消息网关和可撤销的会话路由。src/app/wechat.rs 的 Gateway 按需管理四个独立渠道。同一会话可以接收多个渠道的输入，回传只走请求来源渠道。微信、飞书、钉钉和企业微信适配器负责配对、私聊身份、去重和媒体传输。routing.rs 为当前任务取得会话绑定并调用 Codex App Server 或经有界队列使用已有的受管终端。状态队列只传元数据。src/bridge/reply.rs 只在远程提交时登记一次性回复请求。Kimi 使用原生完成通知与有界终端文本。普通 Shell 不能作为目标。
+AI Terminal 使用应用级消息网关和可撤销的会话路由。`src/app/gateway.rs` 的 Gateway 按需管理四个独立渠道。在 `src/app/gateway/` 下，`channels/wechat/` 负责个人微信 iLink，`channels/enterprise/` 负责飞书、钉钉和企业微信，`agents/` 负责对接 Codex 和受管终端。各渠道共用会话路由、附件处理和 CLI 控制。多个渠道可以共用会话。每轮只接受发起私聊的补充，网关只向该私聊发送提交回执、已核对的答复和附件。Agent 无需识别渠道。微信、飞书、钉钉和企业微信适配器负责连接、私聊识别、去重和媒体传输。routing.rs 为当前任务取得会话绑定并调用 Codex App Server 或经有界队列使用已有的受管终端。状态队列只传元数据。src/bridge/reply.rs 只在远程提交时登记一次性回复请求。Kimi 使用原生完成通知与有界终端文本。普通 Shell 不能作为目标。

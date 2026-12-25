@@ -4,6 +4,26 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.37.0] - 2026-12-25
+
+### Added
+
+- Connect Feishu, DingTalk and WeCom bots directly. After verification, AI Terminal encrypts credentials locally. Reconnect with one click, replace the secret or clear the saved credentials. Feishu no longer requires a local CLI.
+- Choose an available conversation from a single list. Stop forwarding while keeping the connection open. The management CLI can also list and bind targets, configure bots, reconnect and forget credentials.
+- The bundled Skill is now 0.21.0. When asked for a file, agents can check the current request with `im current`, submit the original file with `im send-file` and check its status with `im delivery`. Files outside the project are supported. Transfers use chunks and channel size limits apply.
+
+### Improvements and fixes
+
+- Forwarding follows a confirmed Codex conversation change after `/resume` in the same terminal. Fixed missed replies on turns with large images. When channels share a session, replies and files go only to the originating chat, which can send follow-ups during a task.
+- After submission, Feishu and DingTalk react with OK on the message. WeChat and WeCom send a separate 👌. Feishu sends answers directly without quoting the question.
+- Text fields share a consistent focus border. The collapsed sidebar hides channel icons and counts. The session status popup keeps notifications and diagnostics and drops the Copy /hooks button. Added recovery and diagnostics for the always-on-top floating bar.
+
+### Upgrade notes
+
+- **Restrict bot access to trusted accounts on the IM platform before connecting.** Pairing codes and per-account desktop approvals have been removed. Anyone who can message the bot privately can use the selected session and share its context. Group messages are ignored.
+- The gateway no longer uploads paths or Markdown links from answers automatically. Update the Skill and send files explicitly for the current turn. Empty files stay uncompressed. If the channel rejects them, delivery reports a failure.
+- Back up the data directory before upgrading. Reconnect and select a session after restarting. WeChat requires a new QR scan. To roll back, exit the app, restore the backup with 0.36.0 and pair again using the previous procedure.
+
 ## [0.36.0] - 2026-12-23
 
 ### Added

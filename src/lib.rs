@@ -18,6 +18,7 @@ pub mod shortcut;
 pub mod sidebar;
 pub mod status;
 pub mod ui_text;
+pub mod user_protection;
 pub mod window_frame;
 pub mod zoom;
 
@@ -26,6 +27,8 @@ pub mod floating;
 mod floating_group;
 #[cfg(windows)]
 mod floating_hint;
+#[cfg(windows)]
+mod floating_log;
 mod floating_native;
 pub mod i18n;
 pub mod session_search;

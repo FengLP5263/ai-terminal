@@ -3,6 +3,7 @@
 
 #[cfg(windows)]
 mod windows {
+    use crate::floating_log::{Log, State};
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT},
         Graphics::{
@@ -19,6 +20,7 @@ mod windows {
     const SUBCLASS: usize = 0xA174;
     const APPLY: u32 = WM_APP + 0x174;
     const PAINT_POPUP: u32 = WM_APP + 0x175;
+    const VERIFY_DISPLAY: usize = 0xA176;
     const SYSTEM_FRAME: u32 =
         WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     const SYSTEM_EDGES: u32 =
@@ -37,6 +39,10 @@ mod windows {
         posted: bool,
         popup: Option<bool>,
         popup_posted: bool,
+        refresh_surface: bool,
+        log: Option<Log>,
+        trigger: &'static str,
+        obscured: bool,
     }
 
     pub fn register_main_window(
@@ -74,7 +80,99 @@ mod windows {
     }
 
     fn on_screen(hwnd: HWND) -> bool {
-        unsafe { !MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL).is_null() }
+        let mut rect = RECT::default();
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+            if monitor.is_null() || GetWindowRect(hwnd, &mut rect) == 0 {
+                return false;
+            }
+            if GetMonitorInfoW(monitor, &mut info) == 0 {
+                // A transient display change is not a valid reason to move the bar.
+                return true;
+            }
+        }
+        usable_area(rect, info.rcWork)
+    }
+
+    fn usable_area(rect: RECT, work: RECT) -> bool {
+        // A one-pixel intersection counts as on-screen to MonitorFromWindow.
+        // Keep a clickable patch at least as large as most of one avatar.
+        let side = (rect.bottom - rect.top).max(0) * 2 / 3;
+        side > 0
+            && rect.right.min(work.right) - rect.left.max(work.left) >= side
+            && rect.bottom.min(work.bottom) - rect.top.max(work.top) >= side
+    }
+
+    fn snapshot(hwnd: HWND, moving: bool) -> State {
+        use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+        let mut rect = RECT::default();
+        let mut cloaked = 0u32;
+        // SAFETY: called for this UI thread's own bar. Only compare the center
+        // hit handle, never inspect the covering window or save its identity.
+        unsafe {
+            GetWindowRect(hwnd, &mut rect);
+            let center = POINT {
+                x: rect.left.midpoint(rect.right),
+                y: rect.top.midpoint(rect.bottom),
+            };
+            let result = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED as u32,
+                (&mut cloaked as *mut u32).cast(),
+                std::mem::size_of_val(&cloaked) as u32,
+            );
+            State {
+                visible: IsWindowVisible(hwnd) != 0,
+                minimized: IsIconic(hwnd) != 0,
+                topmost: GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0,
+                cloaked: (result >= 0).then_some(cloaked != 0),
+                usable: on_screen(hwnd),
+                center_hit: WindowFromPoint(center) == hwnd,
+                moving,
+                rect_px: [rect.left, rect.top, rect.right, rect.bottom],
+                dpi: GetDpiForWindow(hwnd),
+            }
+        }
+    }
+
+    fn record(hwnd: HWND, data: *mut Geometry, event: &'static str, trigger: &'static str) {
+        let (log, moving) = unsafe { ((*data).log.clone(), (*data).moving) };
+        if let Some(log) = log {
+            log.record(event, trigger, Some(snapshot(hwnd, moving)));
+        }
+    }
+
+    // A topmost window can still be covered or cloaked. Observe transitions on
+    // native events only. Never fight another app for the top of the Z order.
+    fn observe_exposure(hwnd: HWND, data: *mut Geometry, trigger: &'static str) {
+        if unsafe { (*data).moving || (*data).recovering || (*data).posted } {
+            return;
+        }
+        let Some(log) = (unsafe { (*data).log.clone() }) else {
+            return;
+        };
+        let status = snapshot(hwnd, false);
+        let obscured = !status.center_hit || status.cloaked == Some(true);
+        if state(hwnd) == Some(data) && unsafe { (*data).obscured != obscured } {
+            unsafe { (*data).obscured = obscured };
+            let event = if obscured {
+                "possibly_covered"
+            } else {
+                "exposed"
+            };
+            log.record(event, trigger, Some(status));
+        }
+    }
+
+    pub fn diagnostics(ctx: &egui::Context, enabled: bool) -> Option<serde_json::Value> {
+        let log = Log::get(ctx)?;
+        let current =
+            cached_window(ctx).map(|(hwnd, data)| snapshot(hwnd, unsafe { (*data).moving }));
+        Some(log.report(enabled, current))
     }
 
     fn needs_recovery(hwnd: HWND) -> bool {
@@ -86,12 +184,35 @@ mod windows {
         }
     }
 
+    #[test]
+    fn avatar_must_still_be_reachable_in_a_monitor_work_area() {
+        let work = RECT {
+            left: -1920,
+            top: -100,
+            right: 0,
+            bottom: 940,
+        };
+        let bar = |left, top| RECT {
+            left,
+            top,
+            right: left + 320,
+            bottom: top + 60,
+        };
+        assert!(usable_area(bar(-320, -100), work));
+        assert!(usable_area(bar(-110, 885), work));
+        assert!(!usable_area(bar(-1, 0), work));
+        assert!(!usable_area(bar(-2239, 0), work));
+        assert!(!usable_area(bar(-320, -159), work));
+        assert!(!usable_area(bar(-320, 939), work));
+        assert!(!usable_area(bar(-320, 945), work));
+    }
+
     /// Reconcile on root events too: a hidden viewport may no longer run its UI.
     pub fn maintain(ctx: &egui::Context, points: [f32; 2], zoom: f32, fallback: [f32; 2]) {
         if let Some((hwnd, data)) = cached_window(ctx) {
             unsafe { (*data).enabled = true };
             if needs_recovery(hwnd) {
-                post(hwnd, data);
+                post(hwnd, data, "root_check");
             }
         } else {
             // Also attach if the HWND exists but has not had its first child pass.
@@ -100,8 +221,15 @@ mod windows {
     }
 
     pub fn dismiss(ctx: &egui::Context) {
-        if let Some((_, data)) = cached_window(ctx) {
-            unsafe { (*data).enabled = false };
+        if let Some((hwnd, data)) = cached_window(ctx)
+            && unsafe { (*data).enabled }
+        {
+            record(hwnd, data, "dismissed", "preference_or_empty");
+            unsafe {
+                (*data).enabled = false;
+                (*data).refresh_surface = false;
+                KillTimer(hwnd, VERIFY_DISPLAY);
+            }
         }
     }
 
@@ -134,6 +262,10 @@ mod windows {
                 posted: false,
                 popup: None,
                 popup_posted: false,
+                refresh_surface: false,
+                log: Log::get(ctx),
+                trigger: "attach",
+                obscured: false,
             }));
             if unsafe { SetPropW(hwnd, PROPERTY.as_ptr(), data.cast()) } == 0 {
                 unsafe { drop(Box::from_raw(data)) };
@@ -148,7 +280,8 @@ mod windows {
                 return None;
             }
             enable_alpha(hwnd);
-            post(hwnd, data);
+            record(hwnd, data, "attached", "create");
+            post(hwnd, data, "attach");
             data
         };
         // No reference to this allocation is held across a reentrant Windows call.
@@ -162,7 +295,7 @@ mod windows {
         }
         let missing = needs_recovery(hwnd);
         if changed || position.is_some() {
-            post(hwnd, data);
+            post(hwnd, data, "layout");
         }
         if missing
             || unsafe {
@@ -297,10 +430,16 @@ mod windows {
         result
     }
 
-    fn post(hwnd: HWND, data: *mut Geometry) {
+    fn post(hwnd: HWND, data: *mut Geometry, trigger: &'static str) {
         if unsafe { (*data).enabled && !(*data).posted && !(*data).recovering } {
             unsafe {
+                (*data).trigger = trigger;
                 (*data).posted = PostMessageW(hwnd, APPLY, 0, 0) != 0;
+                if !(*data).posted
+                    && let Some(log) = &(*data).log
+                {
+                    log.record("post_failed", trigger, None);
+                }
             }
         }
     }
@@ -323,7 +462,9 @@ mod windows {
                 (*data).last_visible_position,
             )
         };
-        let recovering = needs_recovery(hwnd);
+        let refresh_surface = unsafe { std::mem::take(&mut (*data).refresh_surface) };
+        let trigger = unsafe { (*data).trigger };
+        let recovering = refresh_surface || needs_recovery(hwnd);
         let minimized = unsafe { IsIconic(hwnd) != 0 };
         let lost_position = minimized || !on_screen(hwnd);
         let mut position = if lost_position {
@@ -334,6 +475,10 @@ mod windows {
         if recovering {
             unsafe {
                 (*data).recovering = true;
+                record(hwnd, data, "recovery", trigger);
+                if refresh_surface {
+                    enable_alpha(hwnd);
+                }
                 if minimized {
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 }
@@ -408,11 +553,20 @@ mod windows {
                 // A hidden HWND cannot service the usual invalidation reliably.
                 PostMessageW(hwnd, WM_PAINT, 0, 0);
             }
+            let restored = !needs_recovery(hwnd);
+            record(
+                hwnd,
+                data,
+                if restored {
+                    "restored"
+                } else {
+                    "still_missing"
+                },
+                trigger,
+            );
             // A recovery may cross a DPI boundary while native events were coalesced.
-            if !needs_recovery(hwnd)
-                && unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0 * zoom != scale
-            {
-                post(hwnd, data);
+            if restored && unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0 * zoom != scale {
+                post(hwnd, data, "dpi_followup");
             }
         }
         // A move can finish without another WM_SIZE. Wake the child once so
@@ -431,6 +585,12 @@ mod windows {
         let data = data as *mut Geometry;
         if message == WM_NCDESTROY {
             unsafe {
+                if (*data).enabled
+                    && let Some(log) = &(*data).log
+                {
+                    log.record("destroyed", "while_enabled", None);
+                }
+                KillTimer(hwnd, VERIFY_DISPLAY);
                 RemoveWindowSubclass(hwnd, Some(window_event), id);
                 RemovePropW(hwnd, PROPERTY.as_ptr());
                 drop(Box::from_raw(data));
@@ -465,36 +625,93 @@ mod windows {
             apply(hwnd, data);
             return 0;
         }
+        if message == WM_TIMER && wparam == VERIFY_DISPLAY {
+            // A display change can finish after its broadcast. Recheck once,
+            // without a recurring timer or a dependency on root activity.
+            unsafe {
+                KillTimer(hwnd, VERIFY_DISPLAY);
+                if (*data).enabled && !(*data).moving {
+                    (*data).refresh_surface = true;
+                    post(hwnd, data, "display_recheck");
+                }
+            }
+            return 0;
+        }
+        let resumed = message == WM_POWERBROADCAST
+            && matches!(
+                wparam as u32,
+                PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL
+            );
+        let end_move = matches!(message, WM_CANCELMODE | WM_EXITSIZEMOVE) || resumed;
+        let cancelled = end_move && unsafe { (*data).moving };
         if message == WM_ENTERSIZEMOVE {
             unsafe { (*data).moving = true };
-        } else if message == WM_EXITSIZEMOVE {
+        } else if end_move {
+            // A cancelled move may never deliver WM_EXITSIZEMOVE.
             unsafe { (*data).moving = false };
         }
         // Winit must adopt the new DPI before we reconcile the actual client size.
         let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-        if !unsafe { (*data).enabled } {
+        // DefSubclassProc can synchronously destroy the window and release Geometry.
+        if state(hwnd) != Some(data) || !unsafe { (*data).enabled } {
             return result;
         }
-        if message == WM_DWMCOMPOSITIONCHANGED {
-            enable_alpha(hwnd);
-            unsafe {
-                (*data)
-                    .ctx
-                    .request_repaint_of(crate::floating::viewport_id())
-            };
+        let hidden = matches!(message, WM_SHOWWINDOW | WM_WINDOWPOSCHANGED | WM_SIZE)
+            && unsafe { (*data).moving && (IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0) };
+        if hidden {
+            // A hidden or minimized bar can no longer be under the drag cursor.
+            unsafe { (*data).moving = false };
         }
-        if matches!(
-            message,
-            WM_DPICHANGED | WM_SIZE | WM_EXITSIZEMOVE | WM_DISPLAYCHANGE
-        ) || (matches!(message, WM_SHOWWINDOW | WM_WINDOWPOSCHANGED)
-            && !unsafe { (*data).moving || (*data).recovering }
-            && needs_recovery(hwnd))
+        let display_changed =
+            resumed || matches!(message, WM_DWMCOMPOSITIONCHANGED | WM_DISPLAYCHANGE);
+        if display_changed {
+            unsafe {
+                (*data).refresh_surface = true;
+                SetTimer(hwnd, VERIFY_DISPLAY, 350, None);
+            }
+        }
+        if cancelled && message == WM_CANCELMODE {
+            record(hwnd, data, "move_cancelled", "cancel_mode");
+        }
+        if cancelled
+            || hidden
+            || display_changed
+            || matches!(message, WM_DPICHANGED | WM_SIZE | WM_EXITSIZEMOVE)
+            || (matches!(
+                message,
+                WM_SHOWWINDOW
+                    | WM_WINDOWPOSCHANGED
+                    | WM_STYLECHANGED
+                    | WM_SETTINGCHANGE
+                    | WM_ACTIVATEAPP
+            ) && !unsafe { (*data).moving || (*data).recovering }
+                && needs_recovery(hwnd))
         {
-            post(hwnd, data);
+            let trigger = match message {
+                WM_DISPLAYCHANGE => "display",
+                WM_POWERBROADCAST => "resume",
+                WM_DWMCOMPOSITIONCHANGED => "composition",
+                WM_DPICHANGED => "dpi",
+                WM_CANCELMODE => "move_cancelled",
+                WM_EXITSIZEMOVE => "move_end",
+                WM_SHOWWINDOW => "show",
+                WM_WINDOWPOSCHANGED => "position",
+                WM_STYLECHANGED => "style",
+                WM_SETTINGCHANGE => "settings",
+                WM_ACTIVATEAPP => "activation",
+                _ => "size",
+            };
+            post(hwnd, data, trigger);
+        } else if message == WM_ACTIVATEAPP {
+            observe_exposure(hwnd, data, "activation");
+        } else if message == WM_WINDOWPOSCHANGED {
+            observe_exposure(hwnd, data, "position");
         }
         result
     }
 }
 
 #[cfg(windows)]
-pub use windows::{dismiss, maintain, register_main_window, sync, update_popup, wake_main_window};
+pub use windows::{
+    diagnostics, dismiss, maintain, register_main_window, sync, update_popup, wake_main_window,
+};

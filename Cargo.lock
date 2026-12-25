@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "ai-terminal"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "arboard",
  "base64",
@@ -49,6 +49,7 @@ dependencies = [
  "egui_term",
  "image",
  "png 0.18.1",
+ "prost",
  "pulldown-cmark",
  "qrcode",
  "ratex-katex-fonts",
@@ -2521,6 +2522,29 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+[[package]]
+name = "prost"
+version = "0.14.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2ea70524a2f82d518bce41317d0fae74151505651af45faf1ffbd6fd33f0568"
+dependencies = [
+ "bytes",
+ "prost-derive",
+]
+
+[[package]]
+name = "prost-derive"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
+dependencies = [
+ "anyhow",
+ "itertools",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "pulldown-cmark"

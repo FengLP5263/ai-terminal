@@ -172,6 +172,7 @@ pub fn show_with_diagnostics(
                 ui,
                 locale.text("浮窗缩放", "Floating bar scale"),
                 |ui, width| {
+                    appearance::text_input_style(ui);
                     ui.spacing_mut().slider_width = (width - 80.0).max(60.0);
                     ui.add_enabled(
                         preferences.floating_enabled,
@@ -195,6 +196,7 @@ pub fn show_with_diagnostics(
                 },
             );
             row(ui, locale.text("背景透明度", "Background transparency"), |ui, width| {
+                appearance::text_input_style(ui);
                 ui.spacing_mut().slider_width = (width - 80.0).max(60.0);
                 let mut transparency = ((1.0 - preferences.floating_opacity) * 100.0).round();
                 let response = ui.add_enabled(preferences.floating_enabled,

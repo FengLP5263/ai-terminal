@@ -15,6 +15,10 @@ description: 在 ai-terminal 仓库进行 Windows 原生终端的本地开发、
 
 新增或修改控件时按[交互布局回归](../ai-terminal-testing/SKILL.md#交互布局回归)补测试。
 
+## CLI 和 Skill 同步开发
+
+为每项桌面操作设计 ai-terminal-cli 等价命令和结果查询，共用校验和执行逻辑。同步能力探测、--help、docs/cli 和 skills/ai-terminal 的中英文说明，按改动更新 Skill 独立版本。保留必要的本人确认。
+
 ## 开发流程
 
 先读根 AGENTS.md 与架构记录。Windows x64、Rust stable MSVC、C++ Build Tools/SDK；治理和打包需要 Python 3.11+。
@@ -32,6 +36,8 @@ POSIX 对应 `sh scripts/posix/project.sh <action>`。Git Bash 可委托 Windows
 Git Bash 加载系统／用户登录配置后再追加会话集成，保留提示符与 PROMPT_COMMAND；不修改用户文件。发现 Git 时支持 PATH、安装记录和环境目录，缺失时显式提供可用 Shell 的回退；测试使用临时 HOME。
 修改字体／输入／渲染时做真实截图与操作验收，测试计数不能证明观感或全部输入兼容。
 用户可见行为调整时同步维护 `tests/fixtures/preview/` 的样例与覆盖清单。Windows 用 `.\scripts\windows\project.ps1 preview` 从当前工作区构建并打开隔离验收项目；Git Bash 可委托，POSIX 的 `-GenerateOnly` 仅生成数据。
+
+Windows 下重复运行 `project.ps1 preview` 默认复用 `output/preview-current/`。构建未变时聚焦原窗口，构建变化时在原窗口提示「重启更新」。取消保留原进程。确认会结束预览终端，保留工作区和机器人配置，并通过一次性进程管道交接微信登录。新版尝试重连已在线的渠道，请重新选择转发会话。微信登录过期或手动退出后需要重新扫码。
 
 预览工作区生成器会创建 `data/.ai-terminal-preview`。手工准备隔离预览时也要在启动前创建或保留该空文件，核对主窗口标题中的「预览」及本地启动时间。
 

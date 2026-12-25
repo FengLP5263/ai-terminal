@@ -1,6 +1,6 @@
 //! Talk only to the existing, local Codex app-server. Never start/resume a
 //! thread or write into the PTY (which might already be back in a shell).
-use super::{Error, Guard, Result, media::Reply, routing::Inbox};
+use super::{Error, Guard, Result, routing::Inbox};
 use serde_json::{Value, json};
 use std::{
     path::{Component, Path, PathBuf, Prefix},
@@ -14,16 +14,13 @@ use uuid::Uuid;
 pub(super) struct Target {
     pub directory: PathBuf,
     pub thread: String,
+    // If the picker explicitly accepted an unnamed thread while the terminal
+    // still showed a name, the exception only applies to that exact snapshot.
+    pub unnamed_for: Option<String>,
 }
 
 fn socket() -> Result<PathBuf> {
-    let home = std::env::var_os("CODEX_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|p| p.join(".codex")))
-        .filter(|p| p.is_absolute())
-        .ok_or(Error::Codex)?;
-    Ok(home.join("app-server-control/app-server-control.sock"))
+    ai_terminal::launch::codex_socket().ok_or(Error::Codex)
 }
 
 struct Client {
@@ -66,6 +63,21 @@ impl Client {
     }
 
     fn rpc(&mut self, method: &str, params: Value, guard: &Guard) -> Result<Value> {
+        self.rpc_as(method, params, guard)
+    }
+
+    fn rpc_as<T: serde::de::DeserializeOwned>(
+        &mut self,
+        method: &str,
+        params: Value,
+        guard: &Guard,
+    ) -> Result<T> {
+        #[derive(serde::Deserialize)]
+        struct Frame<T> {
+            id: Option<Value>,
+            method: Option<String>,
+            result: Option<T>,
+        }
         self.seq += 1;
         self.send(
             json!({"id":self.seq,"method":method,"params":params}),
@@ -76,10 +88,12 @@ impl Client {
             guard.check()?;
             match self.ws.read().map_err(|_| Error::Codex)? {
                 Message::Text(text) => {
-                    let mut frame: Value = serde_json::from_str(&text).map_err(|_| Error::Codex)?;
+                    let frame: Frame<T> = serde_json::from_str(&text).map_err(|_| Error::Codex)?;
                     // Never answer a server request, including a tool or trust prompt.
-                    if frame.get("method").is_none() && frame["id"] == self.seq {
-                        return frame.get_mut("result").map(Value::take).ok_or(Error::Codex);
+                    if frame.method.is_none()
+                        && frame.id.as_ref().and_then(Value::as_u64) == Some(self.seq)
+                    {
+                        return frame.result.ok_or(Error::Codex);
                     }
                 }
                 Message::Close(_) => break,
@@ -97,8 +111,10 @@ impl Client {
         )?;
         let thread = &result["thread"];
         let cwd = thread["cwd"].as_str().ok_or(Error::Target)?;
+        let actual_name = thread_name(thread)?;
+        let confirmed_unnamed = actual_name.is_none() && name == target.unnamed_for.as_deref();
         if thread["id"] != target.thread
-            || !title_matches(name, thread["name"].as_str())
+            || !confirmed_unnamed && !title_matches(name, actual_name)
             || !same_directory(&target.directory, Path::new(cwd))
             || thread["canAcceptDirectInput"] == false
             || !thread["parentThreadId"].is_null()
@@ -139,9 +155,33 @@ pub(super) struct Candidate {
     pub resumed_in: Option<PathBuf>,
 }
 
+// /resume can load a thread with no name. Reject malformed metadata
+// separately and never substitute the content of the first prompt.
+fn thread_name(thread: &Value) -> Result<Option<&str>> {
+    match &thread["name"] {
+        Value::Null => Ok(None),
+        Value::String(text) if !text.chars().any(char::is_control) => {
+            let text = text.trim();
+            Ok((!text.is_empty()).then_some(text))
+        }
+        _ => Err(Error::Target),
+    }
+}
+
 // A fresh TUI thread can be loaded before it has any indexed history.
 // Never use the latest historical thread, the preview text, or the session tree ID.
+#[cfg(test)]
 fn candidate(directory: &Path, id: &str, thread: &Value, title: Option<&str>) -> Option<Candidate> {
+    candidate_for(directory, id, thread, title, false)
+}
+
+fn candidate_for(
+    directory: &Path,
+    id: &str,
+    thread: &Value,
+    title: Option<&str>,
+    identified: bool,
+) -> Option<Candidate> {
     let cwd = Path::new(thread["cwd"].as_str()?);
     if thread["id"] != id
         || !matches!(thread["status"]["type"].as_str(), Some("active" | "idle"))
@@ -153,13 +193,11 @@ fn candidate(directory: &Path, id: &str, thread: &Value, title: Option<&str>) ->
     {
         return None;
     }
-    let name: Option<String> = thread["name"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
-        .map(|s| s.chars().take(512).collect());
-    // Only a matching native title can expose an alternate project for
-    // manual selection. Do not offer network or device paths as new roots.
+    let name = thread_name(thread)
+        .ok()?
+        .map(|s| s.chars().take(512).collect::<String>());
+    // Without a live ID an unnamed alternate project is manual only. Do not probe
+    // network or device paths as new roots.
     let local = |p: &Path| {
         matches!(p.components().next(), Some(Component::Prefix(prefix))
             if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
@@ -170,11 +208,9 @@ fn candidate(directory: &Path, id: &str, thread: &Value, title: Option<&str>) ->
     let resumed_in = if same_directory(directory, cwd) {
         None
     } else {
-        if title.is_none()
-            || !title_matches(title, name.as_deref())
-            || !cwd.is_dir()
-            || !local(&cwd.canonicalize().ok()?)
-        {
+        let conflicting =
+            name.is_some() && (title.is_none() || !title_matches(title, name.as_deref()));
+        if (!identified && conflicting) || !cwd.is_dir() || !local(&cwd.canonicalize().ok()?) {
             return None;
         }
         Some(cwd.to_owned())
@@ -219,15 +255,35 @@ fn loaded_ids(client: &mut Client, guard: &Guard, deadline: Instant) -> Result<V
     Ok(ids)
 }
 
-pub(super) fn discover(
-    directory: &Path,
-    pin: Option<&str>,
-    title: Option<&str>,
-    guard: &Guard,
-) -> Result<Vec<Candidate>> {
-    discover_at(&socket()?, directory, pin, title, guard)
+struct Query<'a> {
+    directory: &'a Path,
+    pin: Option<String>,
+    title: Option<&'a str>,
+    prefix: Option<&'a str>,
 }
 
+// Compare the TUI's truncated thread-id against the complete loaded set.
+// Never resolve a collision by title, activity, folder or enumeration order.
+fn unique_id(ids: &[Uuid], prefix: &str) -> Option<Uuid> {
+    let mut matches = ids.iter().filter(|id| id.to_string().starts_with(prefix));
+    let id = *matches.next()?;
+    matches.next().is_none().then_some(id)
+}
+
+pub(super) fn discover(bindings: &[super::Binding], guard: &Guard) -> Result<Vec<Vec<Candidate>>> {
+    let queries: Vec<_> = bindings
+        .iter()
+        .map(|b| Query {
+            directory: &b.directory,
+            pin: b.known_thread(),
+            title: b.codex_name.as_deref(),
+            prefix: b.codex_thread.as_deref(),
+        })
+        .collect();
+    discover_many(&socket()?, &queries, guard)
+}
+
+#[cfg(test)]
 fn discover_at(
     path: &Path,
     directory: &Path,
@@ -235,27 +291,72 @@ fn discover_at(
     title: Option<&str>,
     guard: &Guard,
 ) -> Result<Vec<Candidate>> {
+    let queries = [Query {
+        directory,
+        pin: pin.map(str::to_owned),
+        title,
+        prefix: None,
+    }];
+    Ok(discover_many(path, &queries, guard)?.remove(0))
+}
+
+fn discover_many(path: &Path, queries: &[Query<'_>], guard: &Guard) -> Result<Vec<Vec<Candidate>>> {
     let mut client = Client::connect(path, guard)?;
     let deadline = Instant::now() + Duration::from_secs(8);
-    let ids = if let Some(id) = pin {
-        // Reuse an exact hook/CLI/channel ID without enumerating other threads.
-        vec![Uuid::parse_str(id).map_err(|_| Error::Target)?]
-    } else {
+    let mut ids = if queries
+        .iter()
+        .any(|q| q.pin.is_none() || q.prefix.is_some())
+    {
         loaded_ids(&mut client, guard, deadline)?
+    } else {
+        Vec::new()
     };
-    let mut options = Vec::new();
+    let selected: Vec<_> = queries
+        .iter()
+        .map(|q| q.prefix.and_then(|prefix| unique_id(&ids, prefix)))
+        .collect();
+    for q in queries {
+        if q.prefix.is_none()
+            && let Some(pin) = &q.pin
+        {
+            let id = Uuid::parse_str(pin).map_err(|_| Error::Target)?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    let mut options: Vec<Vec<Candidate>> = queries.iter().map(|_| Vec::new()).collect();
     for id in ids {
+        let text = id.to_string();
+        let mut interested = queries
+            .iter()
+            .enumerate()
+            .filter(|(i, q)| {
+                (q.prefix.is_none() || selected[*i] == Some(id))
+                    && q.pin.as_ref().is_none_or(|p| p == &text)
+            })
+            .peekable();
+        if interested.peek().is_none() {
+            continue;
+        }
         if Instant::now() >= deadline {
             return Err(Error::Codex);
         }
-        let id = id.to_string();
         let result = client.rpc(
             "thread/read",
-            json!({"threadId":id,"includeTurns":false}),
+            json!({"threadId":text,"includeTurns":false}),
             guard,
         )?;
-        if let Some(item) = candidate(directory, &id, &result["thread"], title) {
-            options.push(item);
+        for (index, q) in interested {
+            if let Some(item) = candidate_for(
+                q.directory,
+                &text,
+                &result["thread"],
+                q.title,
+                q.prefix.is_some(),
+            ) {
+                options[index].push(item);
+            }
         }
     }
     Ok(options)
@@ -271,8 +372,8 @@ pub(super) fn ask(
     text: &str,
     image: Option<&Path>,
     guard: &Guard,
-    inbox: &mut Inbox<'_>,
-) -> Result<Reply> {
+    inbox: &mut Inbox,
+) -> Result<String> {
     run_turn(&socket()?, target, text, image, guard, inbox)
 }
 
@@ -297,8 +398,8 @@ fn ask_at(
     text: &str,
     image: Option<&Path>,
     guard: &Guard,
-) -> Result<Reply> {
-    run_turn(path, target, text, image, guard, &mut Inbox::default())
+) -> Result<super::media::Reply> {
+    run_turn(path, target, text, image, guard, &mut Inbox::default()).map(Into::into)
 }
 
 fn run_turn(
@@ -307,8 +408,8 @@ fn run_turn(
     text: &str,
     image: Option<&Path>,
     guard: &Guard,
-    inbox: &mut Inbox<'_>,
-) -> Result<Reply> {
+    inbox: &mut Inbox,
+) -> Result<String> {
     let mut c = Client::connect(path, guard)?;
     if !c.state(target, guard, None)? {
         return Err(Error::Busy);
@@ -326,6 +427,7 @@ fn run_turn(
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or(Error::Codex)?;
+    inbox.submitted();
     let deadline = Instant::now() + Duration::from_secs(1800);
     // The desktop owns the subscription and can start its next turn before
     // we collect ours. Only a completed turn with both IDs can be returned.
@@ -399,59 +501,81 @@ fn run_turn(
             continue;
         }
         let items = confirmed_items(item, turn, &requests)?;
-        let paths = verify_inputs(&mut c, target, turn, &requests, guard)?;
-        let (text, paths) = answer_parts(items, paths)?;
-        let generated = path
-            .parent()
-            .and_then(Path::parent)
-            .map(|home| home.join("generated_images").join(&target.thread));
-        return Reply::collect(text, &target.directory, paths, generated.as_deref(), guard);
+        verify_inputs(&mut c, target, turn, &requests, guard)?;
+        return answer_text(items);
     }
     Err(Error::Unconfirmed)
 }
 
+// Ignore inline base64 results, tool output and prompts while deserializing.
+// A generated image is not an instruction to send a file.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemPage {
+    data: Vec<Entry>,
+    next_cursor: Option<String>,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    turn_id: String,
+    item: Item,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Item {
+    #[serde(rename = "type")]
+    kind: String,
+    client_id: Option<String>,
+}
+
 // Summaries can omit all steers, including a local user's. Inspect only the
-// completed turn, discard each page after verifying its IDs and image paths.
+// completed turn, discard each page after verifying its IDs.
 fn verify_inputs(
     c: &mut Client,
     target: &Target,
     turn: &str,
     requests: &[String],
     guard: &Guard,
-) -> Result<Vec<PathBuf>> {
+) -> Result<()> {
+    // Only this final, turn-scoped query can contain the full base64 result of
+    // each generated image. Bound this JSON frame independently of file transfers.
+    // The client is dropped immediately after verification.
+    c.ws.set_config(|config| {
+        const LIMIT: usize = 48 * 1024 * 1024;
+        config.max_message_size = Some(LIMIT);
+        config.max_frame_size = Some(LIMIT);
+    });
     let mut expected = requests.iter();
-    let mut paths = Vec::new();
     let mut cursor = None::<String>;
     for _ in 0..32 {
-        let page=c.rpc("thread/items/list",json!({
-            "threadId":target.thread,"turnId":turn,"limit":32,"sortDirection":"asc","cursor":cursor
-        }),guard).map_err(|_|Error::Unconfirmed)?;
-        let items = page["data"].as_array().ok_or(Error::Unconfirmed)?;
-        let entries = items
-            .iter()
-            .filter(|entry| entry["turnId"] == turn)
-            .map(|entry| &entry["item"]);
-        for message in entries.clone().filter(|i| i["type"] == "userMessage") {
-            if !expected
-                .next()
-                .is_some_and(|id| message["clientId"] == id.as_str())
+        let page: ItemPage = c.rpc_as(
+            "thread/items/list",
+            json!({"threadId":target.thread,"turnId":turn,"limit":32,"sortDirection":"asc","cursor":cursor}),
+            guard,
+        ).map_err(|_|Error::Unconfirmed)?;
+        let empty = page.data.is_empty();
+        for entry in page.data.into_iter().filter(|entry| entry.turn_id == turn) {
+            let item = entry.item;
+            if item.kind == "userMessage"
+                && !expected
+                    .next()
+                    .is_some_and(|id| item.client_id.as_ref() == Some(id))
             {
                 return Err(Error::Unconfirmed);
             }
         }
-        paths.extend(generated_images(entries).into_iter().take(4 - paths.len()));
-        if page["nextCursor"].is_null() {
-            return if expected.next().is_none() {
-                Ok(paths)
-            } else {
-                Err(Error::Unconfirmed)
-            };
-        }
-        let next = page["nextCursor"].as_str().ok_or(Error::Unconfirmed)?;
-        if items.is_empty() || cursor.as_deref() == Some(next) {
+        let Some(next) = page.next_cursor else {
+            return expected
+                .next()
+                .is_none()
+                .then_some(())
+                .ok_or(Error::Unconfirmed);
+        };
+        if empty || cursor.as_ref() == Some(&next) {
             break;
         }
-        cursor = Some(next.to_owned());
+        cursor = Some(next);
     }
     Err(Error::Unconfirmed)
 }
@@ -473,36 +597,33 @@ fn confirmed_items<'a>(turn: &'a Value, id: &str, requests: &[String]) -> Result
     Ok(items)
 }
 
-fn generated_images<'a>(items: impl Iterator<Item = &'a Value>) -> Vec<PathBuf> {
+fn answer_text(items: &[Value]) -> Result<String> {
     items
-        .filter(|i| i["type"] == "imageGeneration" && i["status"] == "completed")
-        .filter_map(|i| i["savedPath"].as_str())
-        .take(4)
-        .map(PathBuf::from)
-        .collect()
-}
-
-fn answer_parts(items: &[Value], generated: Vec<PathBuf>) -> Result<(String, Vec<PathBuf>)> {
-    let text = items
         .iter()
         .rev()
         .find(|i| i["type"] == "agentMessage" && i["phase"] == "final_answer")
         .and_then(|i| i["text"].as_str())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_default();
-    if text.is_empty() && generated.is_empty() {
-        return Err(Error::Unconfirmed);
-    }
-    Ok((text.to_owned(), generated))
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or(Error::Unconfirmed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn final_answer(turn: &Value, id: &str, request: &str) -> Result<String> {
+        answer_text(confirmed_items(turn, id, &[request.to_owned()])?)
+    }
 
-    fn final_answer(turn: &Value, id: &str, request: &str) -> Result<(String, Vec<PathBuf>)> {
-        let items = confirmed_items(turn, id, &[request.to_owned()])?;
-        answer_parts(items, generated_images(items.iter()))
+    #[test]
+    fn terminal_prefix_requires_one_loaded_id_even_if_titles_or_directories_differ() {
+        let a = Uuid::parse_str("01a2ab41-24d2-7760-afb8-0e44d0000001").unwrap();
+        let b = Uuid::parse_str("01a2ab41-24d2-7760-afb8-0e44d0000002").unwrap();
+        let prefix = "01a2ab41-24d2-7760-afb8-0e44d";
+        assert_eq!(unique_id(&[a, b], prefix), None);
+        assert_eq!(unique_id(&[b], prefix), Some(b));
+        assert_eq!(unique_id(&[a, b], &a.to_string()), Some(a));
+        assert_eq!(unique_id(&[], prefix), None);
     }
 
     #[test]
@@ -570,7 +691,43 @@ mod tests {
     }
 
     #[test]
-    fn resumed_thread_needs_matching_native_title_and_a_live_local_project() {
+    fn unnamed_resume_offers_only_live_local_roots_without_using_preview_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let launch = tmp.path().join("new");
+        let original = tmp.path().join("original");
+        std::fs::create_dir(&original).unwrap();
+        let mut thread = json!({"id":"resumed","source":"vscode","originator":"codex-tui",
+            "cwd":original,"status":{"type":"idle"},"canAcceptDirectInput":true,
+            "preview":"not a title"});
+        for missing in [Value::Null, json!(""), json!("   ")] {
+            thread["name"] = missing;
+            let item = candidate(&launch, "resumed", &thread, None).unwrap();
+            assert_eq!(item.resumed_in.as_ref(), Some(&original));
+            assert_eq!(item.name, None);
+        }
+        for (field, invalid) in [
+            ("name", json!("bad\nname")),
+            ("name", json!(true)),
+            ("cwd", json!(tmp.path().join("missing"))),
+            ("cwd", json!(r"\\server\share\project")),
+            ("parentThreadId", json!("parent")),
+            ("attachedToThreadId", json!("owner")),
+            ("canAcceptDirectInput", json!(false)),
+            ("status", json!({"type":"notLoaded"})),
+            ("originator", json!("other")),
+        ] {
+            let saved = thread[field].take();
+            thread[field] = invalid;
+            assert!(
+                candidate(&launch, "resumed", &thread, None).is_none(),
+                "{field}"
+            );
+            thread[field] = saved;
+        }
+    }
+
+    #[test]
+    fn named_resume_needs_matching_native_title_and_a_live_local_project() {
         let tmp = tempfile::tempdir().unwrap();
         let launch = tmp.path().join("new");
         let original = tmp.path().join("original");
@@ -593,7 +750,6 @@ mod tests {
         );
         for (field, invalid) in [
             ("id", json!("other")),
-            ("name", Value::Null),
             ("cwd", json!("relative")),
             ("cwd", json!(tmp.path().join("missing"))),
             ("cwd", json!(r"\\server\share\project")),
@@ -622,7 +778,7 @@ mod tests {
         let thread = Uuid::new_v4().to_string();
         let expected = thread.clone();
         let server = std::thread::spawn(move || {
-            for read in 0..3 {
+            for read in 0..7 {
                 let (stream, _) = listener.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(6)))
@@ -645,7 +801,12 @@ mod tests {
                             } else {
                                 cwd.clone()
                             };
-                            json!({"thread":{"id":expected,"name":"resumed","source":"cli","cwd":dir,
+                            let name = match read {
+                                3..=5 => None,
+                                6 => Some("another"),
+                                _ => Some("resumed"),
+                            };
+                            json!({"thread":{"id":expected,"name":name,"source":"cli","cwd":dir,
                                 "status":{"type":"active"},"canAcceptDirectInput":true}})
                         }
                         _ => panic!("unexpected call {method}"),
@@ -665,6 +826,7 @@ mod tests {
         let mut items = discover_at(&socket, &launch, Some(&thread), name, &guard).unwrap();
         let item = items.pop().unwrap();
         let target = Target {
+            unnamed_for: None,
             thread: item.id,
             directory: item.resumed_in.unwrap(),
         };
@@ -677,6 +839,19 @@ mod tests {
         };
         assert!(matches!(check(), Ok(false)));
         assert!(matches!(check(), Err(Error::Target)));
+        // A missing title is only valid after explicit selection, and the
+        // exception cannot survive a new title on either side.
+        assert!(matches!(check(), Err(Error::Target)));
+        let mut selected = target;
+        selected.unnamed_for = Some("previous".into());
+        let recheck = |title| {
+            Client::connect(&socket, &guard)
+                .unwrap()
+                .state(&selected, &guard, Some(title))
+        };
+        assert!(matches!(recheck("previous"), Ok(false)));
+        assert!(matches!(recheck("changed"), Err(Error::Target)));
+        assert!(matches!(recheck("previous"), Err(Error::Target)));
         server.join().unwrap();
     }
 
@@ -721,10 +896,12 @@ mod tests {
         let source = dir.join("sample.png");
         image::RgbaImage::new(4, 3).save(&source).unwrap();
         let target = Target {
+            unnamed_for: None,
             directory: dir.clone(),
             thread: "thread".into(),
         };
-        let incoming = super::super::media::incoming(&std::fs::read(&source).unwrap()).unwrap();
+        let incoming =
+            super::super::media::incoming(&std::fs::read(&source).unwrap().into()).unwrap();
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             stream
@@ -771,7 +948,8 @@ mod tests {
                         assert_eq!(params["itemsView"], "summary");
                         json!({"data":[{"id":"turn","status":"completed","items":[
                         {"type":"userMessage","clientId":client_id},
-                        {"type":"agentMessage","phase":"commentary","text":"unrelated"}]}]})
+                        {"type":"agentMessage","phase":"commentary","text":"unrelated"},
+                        {"type":"agentMessage","phase":"final_answer","text":"图已生成"}]}]})
                     }
                     "thread/items/list" => {
                         assert_eq!(params["turnId"], "turn");
@@ -779,7 +957,7 @@ mod tests {
                         json!({"data":[
                             {"turnId":"turn","item":{"type":"userMessage","clientId":client_id}},
                             {"turnId":"other","item":{"type":"imageGeneration","status":"completed","savedPath":"not-ours.png"}},
-                            {"turnId":"turn","item":{"type":"imageGeneration","status":"completed","savedPath":source}}
+                            {"turnId":"turn","item":{"type":"imageGeneration","status":"completed","savedPath":source,"result":"A".repeat(3_673_616)}}
                         ]})
                     }
                     _ => panic!("unexpected method"),
@@ -802,16 +980,10 @@ mod tests {
         )
         .unwrap();
         server.join().unwrap();
-        assert!(reply.text.is_empty());
-        assert_eq!(reply.attachments.len(), 1);
-        assert_eq!(
-            image::load_from_memory(&reply.attachments[0].data)
-                .unwrap()
-                .width(),
-            4
-        );
+        assert_eq!(reply.text, "图已生成");
+        assert!(reply.attachments.is_empty());
     }
-    fn burst(socket: &Path, target: &Target) -> Result<Reply> {
+    fn burst(socket: &Path, target: &Target) -> Result<super::super::media::Reply> {
         use super::super::{routing, tests::session};
         let routing = routing::Routing::default();
         routing.bind(
@@ -820,15 +992,32 @@ mod tests {
         );
         let guard = routing.current().unwrap().guard.clone();
         let (tx, mut inbox) = routing.test_inbox();
+        let (sent, received) = std::sync::mpsc::channel();
+        let first = sent.clone();
+        let jobs = inbox.capture_receipts(move || first.send("input 1").unwrap());
         for text in ["input 2", "input 3"] {
+            let sent = sent.clone();
             tx.push(
+                None,
                 routing::now_ms() + 1,
                 text,
+                Some(Box::new(move |_| {
+                    sent.send(text).unwrap();
+                    Ok(())
+                })),
                 |_| Ok(None),
                 |_, _| panic!("follow-up rejected"),
             )?;
         }
-        run_turn(socket, target, "input 1", None, &guard, &mut inbox)
+        let result = run_turn(socket, target, "input 1", None, &guard, &mut inbox);
+        for job in jobs.try_iter() {
+            job();
+        }
+        assert_eq!(
+            received.try_iter().collect::<Vec<_>>(),
+            ["input 1", "input 2", "input 3"]
+        );
+        result.map(Into::into)
     }
 
     #[test]
@@ -838,6 +1027,7 @@ mod tests {
             let socket = tmp.path().join("test.sock");
             let listener = uds_windows::UnixListener::bind(&socket).unwrap();
             let target = Target {
+                unnamed_for: None,
                 directory: tmp.path().to_owned(),
                 thread: "thread".into(),
             };
@@ -913,10 +1103,8 @@ mod tests {
                 assert!(matches!(result, Err(Error::Unconfirmed)));
             } else {
                 let reply = result.unwrap();
-                assert_eq!(reply.text, "all received");
-                assert_eq!(reply.attachments.len(), 1);
-                assert_eq!(reply.attachments[0].name, "第九秒.html");
-                assert_eq!(reply.attachments[0].data, b"offline story");
+                assert_eq!(reply.text, "📄 [第九秒.html](第九秒.html)\n\nall received");
+                assert!(reply.attachments.is_empty());
             }
         }
     }
@@ -936,6 +1124,7 @@ mod tests {
                 .starts_with(Path::new("output").canonicalize().unwrap())
         );
         let target = Target {
+            unnamed_for: None,
             directory: std::env::current_dir().unwrap(),
             thread: std::env::var("AI_TERMINAL_TEST_CODEX_THREAD").unwrap(),
         };
@@ -958,10 +1147,7 @@ mod tests {
             {"type":"commandExecution","savedPath":"other.png"},
             {"type":"imageGeneration","status":"failed","savedPath":"bad.png"},
             {"type":"imageGeneration","status":"completed","savedPath":"ok.png"}]});
-        assert_eq!(
-            final_answer(&t, "t", "r").unwrap().1,
-            vec![PathBuf::from("ok.png")]
-        );
+        assert!(final_answer(&t, "t", "r").is_err());
         assert!(final_answer(&t, "t", "other").is_err());
     }
 
@@ -976,7 +1162,7 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(json!({"type":"agentMessage","phase":"final_answer","text":"valid"}));
-        assert_eq!(final_answer(&t, "t", "r").unwrap().0, "valid");
+        assert_eq!(final_answer(&t, "t", "r").unwrap(), "valid");
         assert!(final_answer(&t, "other", "r").is_err());
         assert!(final_answer(&t, "t", "somebody").is_err());
         t["items"]
@@ -997,11 +1183,13 @@ mod tests {
         );
         let socket = path.join("app-server-control/app-server-control.sock");
         let target = Target {
+            unnamed_for: None,
             directory: path,
             thread: std::env::var("AI_TERMINAL_TEST_CODEX_THREAD").unwrap(),
         };
         let guard = Guard::default();
         let wrong = Target {
+            unnamed_for: None,
             directory: target.directory.join("other"),
             thread: target.thread.clone(),
         };
@@ -1009,7 +1197,7 @@ mod tests {
             ask_at(&socket, &wrong, "must-not-send", None, &guard),
             Err(Error::Target)
         ));
-        super::super::ilink::exercise_exchange(|text| {
+        super::super::wechat::exercise_exchange(|text| {
             ask_at(&socket, &target, text, None, &guard).map(|r| r.text)
         });
     }

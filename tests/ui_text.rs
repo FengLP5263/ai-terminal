@@ -273,3 +273,59 @@ fn styled_plain_text_and_explicit_text_symbols_keep_original_layout() {
         }
     });
 }
+
+#[test]
+fn input_focus_follows_dpi_without_moving_fields_or_styling_neighbors() {
+    use ai_terminal::i18n::{self, Language};
+    use egui::emath::GuiRounding;
+    for (language, sample) in [(Language::ZhCn, "项目名称"), (Language::En, "Project name")] {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        i18n::apply(&ctx, language);
+        for zoom in [0.88, 1.33, 1.5, 2.5] {
+            ctx.set_zoom_factor(zoom);
+            let id = Id::new(("name-field", zoom.to_bits()));
+            let mut value = sample.to_owned();
+            let mut frame = |events| {
+                let mut bounds = egui::Rect::NOTHING;
+                let out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let before = ui.visuals().selection.stroke;
+                        let edit = ui_text::edit_sized(ui, &mut value, id, 280.);
+                        bounds = edit.response.rect.round_ui();
+                        assert_eq!(before, ui.visuals().selection.stroke);
+                    },
+                );
+                let focus = out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.stroke.color == appearance::INPUT_FOCUS => {
+                        Some(r.stroke.width)
+                    }
+                    _ => None,
+                });
+                (bounds, focus)
+            };
+            frame(vec![]);
+            let (rect, focus) = frame(vec![]);
+            assert!(focus.is_none());
+            let pos = rect.center();
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for event in [Event::PointerMoved(pos), button(true), button(false)] {
+                assert_eq!(frame(vec![event]).0, rect);
+            }
+            let (focused, stroke) = frame(vec![Event::PointerGone]);
+            assert_eq!(focused, rect);
+            assert_eq!(stroke, Some(zoom.recip().clamp(0.5, 0.8)));
+            ctx.memory_mut(|m| m.surrender_focus(id));
+            assert_eq!(frame(vec![]), (rect, None));
+        }
+    }
+}

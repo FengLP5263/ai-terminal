@@ -585,14 +585,19 @@ impl FileView {
                 top: 4,
                 bottom: 4,
             };
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.search_text)
-                    .id(egui::Id::new(SEARCH_INPUT_ID))
-                    .hint_text(locale.text("搜索文件或文件夹", "Find files or folders"))
-                    .desired_width(f32::INFINITY)
-                    .char_limit(1024)
-                    .margin(margin),
-            );
+            let response = ui
+                .scope(|ui| {
+                    crate::appearance::text_input_style(ui);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.search_text)
+                            .id(egui::Id::new(SEARCH_INPUT_ID))
+                            .hint_text(locale.text("搜索文件或文件夹", "Find files or folders"))
+                            .desired_width(f32::INFINITY)
+                            .char_limit(1024)
+                            .margin(margin),
+                    )
+                })
+                .inner;
             if std::mem::take(&mut self.search_focus_pending) {
                 response.request_focus();
             }
