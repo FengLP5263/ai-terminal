@@ -44,3 +44,75 @@ jobs:
         env:
           CARGO_NET_OFFLINE: 'true'
         run: .\scripts\windows\project.ps1 package
+
+  coverage:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.99.1-x86_64-pc-windows-msvc
+    outputs:
+      percent: ${{ steps.measure.outputs.percent }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare LLVM coverage tools and locked dependencies
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component llvm-tools-preview
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = Join-Path $env:RUNNER_TEMP 'cargo-llvm-cov.zip'
+          $bin = Join-Path $env:RUNNER_TEMP 'cargo-llvm-cov'
+          Invoke-WebRequest 'https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-pc-windows-msvc.zip' -OutFile $zip
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne 'dd6d75f0819ff6249a023d01d346fd82abe945ecee5157081ac6b326de6449e2') {
+            throw 'cargo-llvm-cov checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $bin
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin
+          cargo fetch --locked
+      - name: Measure Rust line coverage
+        id: measure
+        shell: pwsh
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: .\scripts\windows\project.ps1 coverage
+
+  publish-coverage:
+    needs: [validate, coverage]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'FengLP5263/ai-terminal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: coverage-badge
+    permissions:
+      contents: write
+    steps:
+      # The writer receives only a number. It never checks out or executes project code.
+      - name: Update the Shields.io endpoint for the current main commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PERCENT: ${{ needs.coverage.outputs.percent }}
+        run: |
+          set -euo pipefail
+          [[ "$PERCENT" =~ ^([0-9]{1,2}\.[0-9]|100\.0)$ ]]
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+            echo 'Skipping an outdated main run.'
+            exit 0
+          fi
+          gh auth setup-git
+          git init -q -b coverage-badge
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code --heads origin refs/heads/coverage-badge > /dev/null; then
+            git fetch --depth=1 --no-tags origin refs/heads/coverage-badge
+            git update-ref HEAD FETCH_HEAD
+          fi
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"blue"}\n' "$PERCENT" > coverage.json
+          git add coverage.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update coverage for $GITHUB_SHA"
+            git push origin HEAD:refs/heads/coverage-badge
+          fi

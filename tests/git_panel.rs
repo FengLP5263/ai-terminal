@@ -86,6 +86,7 @@ fn standalone_diff_messages_are_centered_below_controls_even_when_wrapped() {
             binary,
             partial: false,
             first_parent: false,
+            changes: None,
             max_columns: 0,
         }))
     };
@@ -191,6 +192,7 @@ fn historical_diff_copies_displayed_text_in_inline_and_split_layouts() {
             binary: false,
             partial: false,
             first_parent: true,
+            changes: None,
             max_columns: 32,
         })),
         error: None,
@@ -206,6 +208,8 @@ fn historical_diff_copies_displayed_text_in_inline_and_split_layouts() {
             |ui| assert!(!ai_terminal::git_ui::diff::show(ui, result)),
         )
     };
+    use ai_terminal::{git_ui::diff::apply_layout, model::GitDiffLayout};
+    apply_layout(&ctx, GitDiffLayout::Inline);
     frame(&result, 900.0, vec![]);
     let rendered = frame(&result, 900.0, vec![]);
     let start = text_rect(&rendered, old_first).unwrap();
@@ -244,6 +248,7 @@ fn historical_diff_copies_displayed_text_in_inline_and_split_layouts() {
             .any(|command| matches!(command, egui::OutputCommand::CopyText(_)))
     );
 
+    apply_layout(&ctx, GitDiffLayout::SideBySide);
     frame(&result, 1200.0, vec![Event::PointerGone]);
     let split = frame(&result, 1200.0, vec![]);
     let old = text_rect(&split, old_first).unwrap();
@@ -279,62 +284,23 @@ fn historical_diff_copies_displayed_text_in_inline_and_split_layouts() {
         i18n::apply(&ctx, language);
         for scale in [1.0, 1.33, 2.0] {
             ctx.set_zoom_factor(scale);
-            let width = 760.0;
-            frame(&result, width, vec![Event::PointerGone]);
-            let output = frame(&result, width, vec![]);
-            let outside = text_rect(&output, inline).unwrap();
-            let inside = text_rect(&output, parallel).unwrap();
-            let parent = text_rect(&output, parent).unwrap();
-            assert!((outside.center().y - inside.center().y).abs() < 1.0);
-            assert!((outside.center().y - parent.center().y).abs() < 1.5);
-            assert!(
-                inside.right() <= width - 8.0 && outside.right() < inside.left(),
-                "{scale}: {inside:?} {outside:?}"
-            );
-            let mut row_border = f32::INFINITY;
-            for clipped in &output.shapes {
-                if let egui::Shape::LineSegment {
-                    points: [left, right],
-                    ..
-                } = &clipped.shape
-                    && (left.y - right.y).abs() < 0.01
-                    && (right.x - left.x) > 730.0
-                    && left.y > outside.center().y
-                {
-                    row_border = row_border.min(left.y);
+            for layout in [GitDiffLayout::SideBySide, GitDiffLayout::Inline] {
+                apply_layout(&ctx, layout);
+                let width = 760.0;
+                frame(&result, width, vec![Event::PointerGone]);
+                let output = frame(&result, width, vec![]);
+                assert!(text_rect(&output, inline).is_none());
+                assert!(text_rect(&output, parallel).is_none());
+                let parent = text_rect(&output, parent).unwrap();
+                let old = text_rect(&output, old_first).unwrap();
+                let new = text_rect(&output, new).unwrap();
+                assert!(parent.bottom() < old.top() && parent.right() <= width);
+                if layout == GitDiffLayout::SideBySide {
+                    assert!(new.left() - old.left() > 320.);
+                } else {
+                    assert!((new.left() - old.left()).abs() < 2.);
                 }
             }
-            assert!(row_border.is_finite() && row_border - outside.bottom() >= 2.0);
-            let split_point = inside.center();
-            frame(
-                &result,
-                width,
-                vec![Event::PointerMoved(split_point), pointer(split_point, true)],
-            );
-            frame(&result, width, vec![pointer(split_point, false)]);
-            let output = frame(&result, width, vec![Event::PointerGone]);
-            assert!(
-                text_rect(&output, new).unwrap().left()
-                    - text_rect(&output, old_first).unwrap().left()
-                    > 320.0
-            );
-            let inline_point = text_rect(&output, inline).unwrap().center();
-            frame(
-                &result,
-                width,
-                vec![
-                    Event::PointerMoved(inline_point),
-                    pointer(inline_point, true),
-                ],
-            );
-            frame(&result, width, vec![pointer(inline_point, false)]);
-            let output = frame(&result, width, vec![Event::PointerGone]);
-            assert!(
-                (text_rect(&output, new).unwrap().left()
-                    - text_rect(&output, old_first).unwrap().left())
-                .abs()
-                    < 2.0
-            );
         }
     }
 }
@@ -380,6 +346,7 @@ fn working_tree_diff() -> ai_terminal::git::PatchResult {
             binary: false,
             partial: false,
             first_parent: false,
+            changes: None,
             max_columns: 20,
             presentation,
         })),
@@ -784,6 +751,7 @@ fn syntax_coloring_and_indentation_do_not_show_raw_git_headers_or_use_diff_text_
         binary: false,
         partial: false,
         first_parent: false,
+        changes: None,
         max_columns: 20,
         presentation: Presentation {
             rows: vec![
@@ -859,7 +827,7 @@ fn syntax_coloring_and_indentation_do_not_show_raw_git_headers_or_use_diff_text_
     assert!(colors[0].contains(&egui::Color32::TRANSPARENT));
     #[cfg(windows)]
     assert_eq!(
-        out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.calc_bounds().top() > chrome::CONTROL && mesh.vertices.iter().all(|v| v.color == egui::Color32::WHITE))).count(),
+        out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.calc_bounds().center().y > chrome::CONTROL && mesh.vertices.iter().all(|v| v.color == egui::Color32::WHITE))).count(),
         6,
         "Both deleted and added rows must paint three native color emoji overlays"
     );
@@ -875,7 +843,7 @@ fn git_view_tabs_stay_put_during_hover_click_and_refresh() {
         appearance::setup(&ctx);
         i18n::apply(&ctx, locale);
         let mut git = ai_terminal::git::GitClient::new(ctx.clone());
-        for scale in [1.0, 1.33, 2.0] {
+        for scale in [1.0, 1.07, 1.33, 2.0] {
             ctx.set_zoom_factor(scale);
             let mut view = GitView::default();
             let mut frame = |events, count| {
@@ -1799,5 +1767,123 @@ fn header_name_and_directory_hover_keep_native_color_emoji() {
         assert!(text.galley.rows.len() >= 2);
         let bounds = Rect::from_min_size(text.pos, text.galley.size());
         assert!(output.shapes.iter().filter(|s| matches!(&s.shape,egui::Shape::Mesh(m) if m.texture_id!=egui::TextureId::default() && bounds.intersects(m.calc_bounds()))).count()>=3);
+    }
+}
+
+#[test]
+fn git_navigation_lines_up_with_the_editor_tab_strip() {
+    use ai_terminal::{
+        chrome,
+        git::GitClient,
+        git_ui::{self, Header},
+        model::{Agent, SessionAvatar},
+        project_files::FileClient,
+        project_ui::{self, FileView, SessionTab},
+        sidebar::Icons,
+    };
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("notes.txt"), "test").unwrap();
+    for (language, history) in [(Language::ZhCn, "提交历史"), (Language::En, "History")] {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        i18n::apply(&ctx, language);
+        let mut git = GitClient::new(ctx.clone());
+        git.snapshot = Some(std::sync::Arc::new(fixture()));
+        let mut git_view = GitView::default();
+        let mut files = FileClient::new(ctx.clone());
+        files.set_root(Some(root.path()));
+        let mut view = FileView::default();
+        let icons = Icons::new(&ctx);
+        view.open_document(&ctx, &mut files, None, std::path::Path::new("notes.txt"));
+        for scale in [1., 1.07, 1.33, 2.] {
+            ctx.set_zoom_factor(scale);
+            let mut frame = || {
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1440., 700.))),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let (mut show_git, mut show_files) = (true, false);
+                        project_ui::panel(
+                            ui,
+                            &mut files,
+                            &mut view,
+                            Some(&git),
+                            &mut git_view,
+                            &mut show_git,
+                            &mut show_files,
+                        );
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                                top: chrome::WORKSPACE_INSET,
+                                ..egui::Margin::ZERO
+                            }))
+                            .show(ui, |ui| {
+                                egui::Frame::new().show(ui, |ui| {
+                                    git_ui::session_header(
+                                        ui,
+                                        Header {
+                                            name: "Codex",
+                                            directory: root.path(),
+                                            scale,
+                                            connection: None,
+                                        },
+                                        Some(&git),
+                                        &mut show_git,
+                                        &mut show_files,
+                                        Some(root.path()),
+                                        "test",
+                                    );
+                                });
+                                ui.add_space(chrome::TAB_GAP);
+                                view.workspace(
+                                    ui,
+                                    &mut files,
+                                    Some(&mut git),
+                                    Some(SessionTab {
+                                        id: "test",
+                                        name: "Codex",
+                                        agent: Agent::Codex,
+                                        avatar: SessionAvatar::Sunny,
+                                        icons: &icons,
+                                    }),
+                                );
+                            });
+                    },
+                )
+            };
+            frame();
+            let out = frame();
+            let tabs = ctx
+                .read_response(egui::Id::new("project-session-tab"))
+                .unwrap()
+                .rect;
+            let label = text_rect(&out, history).unwrap();
+            let lines: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| {
+                    if let egui::Shape::LineSegment { points, .. } = &s.shape
+                        && points[0].y == points[1].y
+                        && points[0].x <= label.center().x
+                        && points[1].x >= label.center().x
+                    {
+                        Some(points[0].y)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let pp = ctx.pixels_per_point();
+            assert!(
+                lines.iter().any(|y| (tabs.bottom() - y).abs() * pp <= 1.),
+                "{scale}× {history} {tabs:?} {label:?} {lines:?}"
+            );
+            assert!(
+                (tabs.center().y - label.center().y).abs() * pp <= 1.1,
+                "{scale}× {history} {tabs:?} {label:?}"
+            );
+        }
     }
 }

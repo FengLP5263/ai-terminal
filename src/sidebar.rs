@@ -476,6 +476,58 @@ pub(crate) fn paint_group_mark(painter: &egui::Painter, avatar: Rect, name: &str
     );
 }
 
+fn edit_session_button(ui: &egui::Ui, card: Rect, entry: &Entry<'_>, grouped: bool) -> bool {
+    let above_badge = grouped || !entry.remote.is_empty();
+    // Keep the full click target. The smaller highlight shares the badge's right inset.
+    let hit = Rect::from_center_size(
+        Pos2::new(
+            card.right() - 18.0,
+            if above_badge {
+                card.top() + chrome::CONTROL / 2.0
+            } else {
+                card.center().y
+            },
+        ),
+        Vec2::splat(chrome::CONTROL),
+    );
+    let anchor = if above_badge {
+        egui::Align2::RIGHT_TOP
+    } else {
+        egui::Align2::RIGHT_CENTER
+    };
+    let highlight = anchor.align_size_within_rect(Vec2::splat(22.0), card.shrink(8.0));
+    let response = ui.interact(
+        hit,
+        egui::Id::new(("edit-session", entry.id)),
+        Sense::click(),
+    );
+    let label = crate::i18n::tr(ui.ctx(), "编辑会话名称", "Edit session name");
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    let pressed = response.is_pointer_button_down_on();
+    let highlighted = pressed || response.hovered() || response.has_focus();
+    if highlighted {
+        let fill = if entry.color.is_some() {
+            Color32::from_black_alpha(if pressed { 86 } else { 56 })
+        } else {
+            Color32::from_white_alpha(if pressed { 42 } else { 24 })
+        };
+        ui.painter().rect_filled(highlight, 4, fill);
+    }
+    chrome::paint_action(
+        ui.painter(),
+        Rect::from_center_size(highlight.center(), Vec2::splat(chrome::ACTION_ICON)),
+        chrome::ActionIcon::Edit,
+        if highlighted {
+            Color32::WHITE
+        } else {
+            Color32::from_gray(210)
+        },
+    );
+    response.on_hover_text(label).clicked()
+}
+
 fn paint_card(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -680,6 +732,9 @@ pub fn show_with_groups(
     // Switch to the rail once there is no room for all four horizontal controls.
     let toolbar_width = 4.0 * (chrome::CONTROL + ui.spacing().item_spacing.x) + 9.0;
     let collapsed = current_width < toolbar_width;
+    // Align the first row with the workspace header even with the larger rail buttons.
+    let toolbar_top = chrome::WORKSPACE_INSET
+        + ((chrome::CONTROL - chrome::sidebar_button_size(collapsed)) * 0.5) as i8;
     let panel = egui::Panel::left(if collapsed {
         "session-rail"
     } else {
@@ -694,7 +749,7 @@ pub fn show_with_groups(
             .inner_margin(egui::Margin {
                 left: 8,
                 right: 1,
-                top: 8,
+                top: toolbar_top,
                 bottom: 8,
             }),
     );
@@ -784,7 +839,8 @@ pub fn show_with_groups(
             )
             .clicked();
         }
-        ui.add_space(8.0);
+        // Keep the combined padding constant so the session list stays in place.
+        ui.add_space(16.0 - f32::from(toolbar_top));
         // Keep a permanent gutter without painting a scrollbar outside the panel.
         let pointer_inside = ui.rect_contains_pointer(ui.max_rect());
         let scroll_style = &mut ui.style_mut().spacing.scroll;
@@ -909,30 +965,15 @@ pub fn show_with_groups(
                             },
                         );
                     }
-                    let mut edit = false;
-                    if !collapsed && drag.is_none() && (hovered || selected) {
-                        let edit_rect = Rect::from_center_size(
-                            Pos2::new(
-                                rect.right() - 18.0,
-                                if !entry.remote.is_empty()
-                                    || session_group(groups, entry.id).is_some()
-                                {
-                                    rect.top() + 16.0
-                                } else {
-                                    rect.center().y
-                                },
-                            ),
-                            Vec2::splat(chrome::CONTROL),
-                        );
-                        edit = chrome::icon_at(
+                    let edit = !collapsed
+                        && drag.is_none()
+                        && (hovered || selected)
+                        && edit_session_button(
                             ui,
-                            edit_rect,
-                            egui::Id::new(("edit-session", entry.id)),
-                            chrome::ActionIcon::Edit,
-                            crate::i18n::tr(ui.ctx(), "编辑会话名称", "Edit session name"),
-                        )
-                        .clicked();
-                    }
+                            rect,
+                            entry,
+                            session_group(groups, entry.id).is_some(),
+                        );
                     if edit {
                         actions.rename = Some(entry.id.into());
                     } else if response.clicked() {

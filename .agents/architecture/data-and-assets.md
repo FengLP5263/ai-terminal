@@ -2,6 +2,8 @@
 
 简体中文 | [English](data-and-assets.en.md)
 
+界面设置 `git_diff_layout` 可取 `side_by_side` 或 `inline`，旧配置缺失该字段时默认并排。
+
 中英文 README 的工作区、Git 差异与 Markdown 截图由 Release 构建的 `examples/readme_capture.rs` 调用会话顶栏和工作区控件生成。文档视图的 PowerShell 标签为展示样例，仅启动不加载用户配置的样例终端。保留原生 PNG 字节，在 `assets/readme/SOURCE.json` 中逐图更新记录。应用版本标识构建基线，开发版截图可能包含该次发行后的变化。
 
 0.26.0 采用 Qoder IDE 1.106.3 内置的 AIcoding Seti 文件主题。assets/file-icons/SOURCE.json 记录标注 MIT 的扩展清单、上游 WOFF／主题／许可、从 WOFF 解包的运行时字体，以及从同一安装包内置扩展提取的文件名关联。appearance 注册独立图标字体，egui 按主题的 150% 字形尺寸和当前显示密度绘制。ZIP 保留扩展清单与原始许可声明，旧文件图标制品可继续校验。

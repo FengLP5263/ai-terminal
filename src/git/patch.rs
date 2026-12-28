@@ -38,6 +38,8 @@ pub struct FilePatch {
     pub binary: bool,
     pub partial: bool,
     pub first_parent: bool,
+    #[serde(skip)]
+    pub changes: Option<Arc<super::Changes>>,
     pub max_columns: usize,
     #[serde(skip)]
     pub presentation: super::syntax::Presentation,
@@ -149,6 +151,7 @@ pub(super) fn parse(source: PatchSource, path: &str, bytes: &[u8]) -> Result<Fil
         binary: false,
         partial: false,
         first_parent: false,
+        changes: None,
         max_columns: 0,
         presentation: Default::default(),
     };

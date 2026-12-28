@@ -4,6 +4,24 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.39.0] - 2026-12-28
+
+### Added
+
+- Hover over a local change in a side-by-side Git diff to stage, unstage or restore that block. Diagonal stripes mark missing rows on the opposite side. Refresh if the file or index has changed.
+- Diffs open side by side by default. Choose Inline under Settings → Git → Diff view to keep that preference across restarts. Narrow panes temporarily use the inline layout.
+- `ai-terminal-cli` can list diff blocks, apply changes, read operation results and set the diff layout, pasted image previews and network access for interactive HTML previews. The bundled Skill is now 0.23.0.
+
+### Improvements and fixes
+
+- File tabs fit their contents and use a top line to mark the active tab. Improved the close and session edit buttons and aligned toolbars and tabs at fractional zoom.
+- Settings now use black and white switches and thin sliders. Click a percentage to enter the floating bar scale or background transparency. The update dialog simplifies download messages while retaining fallback between both sources.
+- Added a Windows line coverage check for Rust application code and a README badge.
+
+### Usage notes
+
+- Restore replaces the selected working-tree block with its contents from HEAD and preserves the index. Restoring an entire new file deletes that file. CLI restore requires explicit `--force`. History, binary, conflicted and truncated diffs are read-only.
+
 ## [0.38.0] - 2026-12-25
 
 ### Added

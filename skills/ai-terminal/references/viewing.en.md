@@ -4,6 +4,8 @@
 
 Requires native_controls. These commands address the GUI's selected session/project. Inspect active using `workspace show`, then explicitly `session activate <UUID>` if needed. `current` still means the caller and does not implicitly select a project for file commands.
 
+Tab widths follow titles and short Git revisions. For automation use full relative paths and full commit IDs. Use `file close` or `git close-diff` to close the active file or diff.
+
 ```powershell
 ai-terminal-cli project show
 ai-terminal-cli file list --path src --offset 0 --limit 100
@@ -56,4 +58,19 @@ ai-terminal-cli git close-diff
 ai-terminal-cli git refresh
 ```
 
-These share existing read-only background Git snapshots, without committing, checking out branches, writing the index or contacting remotes. SHAs require all 40/64 hex characters. inspect/open-diff return queued; inspect commit/diff loading/error next. Missing inspection objects do not fabricate data. History next_offset paginates the current snapshot; explicitly more when more_history=true. Existing partial/omitted_files limits remain. Commit messages beyond 32,768 characters set message_truncated=true; use Git itself for raw access. Distinguish not_repository from an empty repository.
+Viewing commands share background Git snapshots and leave the file and index unchanged. SHAs require all 40/64 hex characters. inspect/open-diff return queued; inspect commit/diff loading/error next. Missing inspection objects do not fabricate data. History next_offset paginates the current snapshot; explicitly more when more_history=true. Existing partial/omitted_files limits remain. Commit messages beyond 32,768 characters set message_truncated=true; use Git itself for raw access. Distinguish not_repository from an empty repository.
+
+### Block operations
+
+Check `instance capabilities` for `capabilities.git_blocks=true`. Older managers can still display diffs. Require an explicit request for a change. Viewing a diff alone grants no permission to write.
+
+1. Open a working file with `git open-diff --path src/main.rs`. Query `git diff` and `git blocks` until `loading=false` without errors. Check the path, revision and line ranges in `blocks.items`. IDs start at 1. Stop if no blocks are available.
+2. Follow `index_action` to stage or unstage. A null value means the index cannot be changed independently for that block. Restore replaces the working block with HEAD and preserves the index. With `new_file=true`, it deletes the working file. Only use `--force` after the user authorizes discarding those edits.
+3. After `queued`, query `git blocks`. Match the path, revision, ID and action in `block_result`, wait for `pending=false` and check `error`. Read the current revision before another operation. Review the new diff on conflict.
+
+```text
+ai-terminal-cli git blocks --offset 0 --limit 100
+ai-terminal-cli git stage-block --block 1 --revision <TOKEN>
+ai-terminal-cli git unstage-block --block 1 --revision <TOKEN>
+ai-terminal-cli git restore-block --block 1 --revision <TOKEN> --force
+```

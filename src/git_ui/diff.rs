@@ -1,11 +1,18 @@
-//! Virtualized, read-only inline and side-by-side Git diffs.
+//! Virtualized inline and side-by-side Git diffs.
 use super::{chrome, display_text, header_font, i18n};
-use crate::git::{PatchKind, PatchResult};
+use crate::{
+    git::{GitClient, PatchKind, PatchResult},
+    model::GitDiffLayout,
+};
 use egui::{Color32, FontId, Id, RichText, text::CCursor};
 use std::sync::{Arc, Weak};
 
 mod selection;
 mod split;
+
+pub fn apply_layout(ctx: &egui::Context, layout: GitDiffLayout) {
+    ctx.data_mut(|data| data.insert_temp(Id::new("git-diff-layout"), layout));
+}
 
 const ADD_BG: Color32 = Color32::from_rgb(36, 55, 41);
 const REMOVE_BG: Color32 = Color32::from_rgb(51, 25, 32);
@@ -28,6 +35,12 @@ pub(crate) use selection::Selection;
 
 /// Returns true when the user closes the file and returns to the live terminal.
 pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
+    let close = header(ui, result, true);
+    review(ui, result, None, None);
+    close
+}
+
+fn header(ui: &mut egui::Ui, result: &PatchResult, read_only: bool) -> bool {
     let locale = i18n::locale(ui.ctx());
     let font = header_font(ui);
     ui.style_mut().override_font_id = Some(font.clone());
@@ -55,7 +68,9 @@ pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
             locale.text("返回终端", "Return to terminal"),
         )
         .clicked();
-        ui.colored_label(chrome::SECONDARY, locale.text("只读", "Read only"));
+        if read_only {
+            ui.colored_label(chrome::SECONDARY, locale.text("只读", "Read only"));
+        }
         let (mut short, description) = match &result.source {
             crate::git::PatchSource::Commit(id) => {
                 (id.chars().take(7).collect::<String>(), id.clone())
@@ -95,7 +110,6 @@ pub fn show(ui: &mut egui::Ui, result: &PatchResult) -> bool {
             },
         );
     }
-    review(ui, result, None);
     close
 }
 
@@ -123,12 +137,26 @@ pub(crate) fn show_metadata(ui: &mut egui::Ui, result: &PatchResult) {
     }
 }
 
-pub(crate) fn show_body(
+pub fn show_current(ui: &mut egui::Ui, git: &mut GitClient) -> bool {
+    show_workspace(ui, git, None)
+}
+
+pub(crate) fn show_workspace(
     ui: &mut egui::Ui,
-    result: &PatchResult,
-    picker: &mut crate::project_ui::PathPicker<'_>,
-) {
-    review(ui, result, Some(picker));
+    git: &mut GitClient,
+    picker: Option<&mut crate::project_ui::PathPicker<'_>>,
+) -> bool {
+    let Some(result) = git.patch.clone() else {
+        return false;
+    };
+    let close = picker.is_none()
+        && header(
+            ui,
+            &result,
+            result.data.as_ref().is_none_or(|p| p.changes.is_none()),
+        );
+    review(ui, &result, picker, Some(git));
+    close
 }
 
 pub(crate) fn loading(ui: &mut egui::Ui) {
@@ -145,45 +173,24 @@ fn review(
     ui: &mut egui::Ui,
     result: &PatchResult,
     picker: Option<&mut crate::project_ui::PathPicker<'_>>,
+    git: Option<&mut GitClient>,
 ) {
     let breadcrumbs = picker.is_some();
     ui.painter()
         .rect_filled(ui.available_rect_before_wrap(), 0, chrome::DOCUMENT_BG);
     let locale = i18n::locale(ui.ctx());
     ui.style_mut().override_font_id = Some(header_font(ui));
-    let wide = ui.available_width() >= 920.0;
-    let can_split = ui.available_width() >= 520.0;
-    let layout_id = ui.make_persistent_id("git-review-split-preference");
-    let mut preferred = ui.data(|data| data.get_temp::<bool>(layout_id));
+    let layout = ui
+        .data(|data| data.get_temp::<GitDiffLayout>(Id::new("git-diff-layout")))
+        .unwrap_or_default();
+    let side_by_side = layout == GitDiffLayout::SideBySide && ui.available_width() >= 520.0;
     let text_diff = result
         .data
         .as_ref()
         .is_some_and(|patch| !patch.binary && !patch.presentation.rows.is_empty());
-    let mut side_by_side = can_split && preferred.unwrap_or(wide);
-    if breadcrumbs || text_diff || result.data.as_ref().is_some_and(|patch| patch.first_parent) {
-        let show_modes = text_diff && can_split;
-        let height = if show_modes {
-            chrome::TOOL_SIZE + 2.0
-        } else {
-            chrome::NAV_HEIGHT
-        };
-        chrome::document_navigation(ui, "git-diff-navigation", height, |bar| {
-            if show_modes {
-                for (split, label) in [
-                    (true, locale.text("并排", "Side by side")),
-                    (false, locale.text("行内", "Inline")),
-                ] {
-                    let selected = side_by_side == split;
-                    let button = chrome::document_button(label)
-                        .selected(selected)
-                        .frame_when_inactive(selected);
-                    if bar.add(button).clicked() {
-                        preferred = Some(split);
-                        side_by_side = split;
-                    }
-                }
-            }
-            let first_parent = result.data.as_ref().is_some_and(|patch| patch.first_parent);
+    let first_parent = result.data.as_ref().is_some_and(|patch| patch.first_parent);
+    if breadcrumbs || first_parent {
+        chrome::document_navigation(ui, "git-diff-navigation", chrome::NAV_HEIGHT, |bar| {
             let width = bar.available_width().max(0.0);
             bar.allocate_ui_with_layout(
                 egui::vec2(width, bar.max_rect().height()),
@@ -222,8 +229,26 @@ fn review(
             );
         });
     }
-    if let Some(preferred) = preferred {
-        ui.data_mut(|data| data.insert_temp(layout_id, preferred));
+    if let Some(status) = git.as_ref().and_then(|g| g.block_result.as_ref())
+        && status.path == result.path
+        && result.source == crate::git::PatchSource::WorkingTree
+    {
+        if let Some(error) = &status.error {
+            chrome::document_details(ui, |ui| {
+                ui.colored_label(
+                    chrome::FAILED,
+                    locale.text(
+                        "未应用更改，请刷新后重试。",
+                        "Could not apply this block. Refresh and try again.",
+                    ),
+                )
+            })
+            .on_hover_text(error);
+        } else if status.pending {
+            chrome::document_details(ui, |ui| {
+                ui.weak(locale.text("正在应用更改…", "Applying changes…"))
+            });
+        }
     }
     if let Some(error) = &result.error {
         let message = if matches!(error, crate::git::GitError::InvalidUtf8) {
@@ -286,11 +311,12 @@ fn review(
         });
         let key = ("git-file-diff", &result.source, &result.path);
         if side_by_side && text_diff {
+            let ratio = ui.make_persistent_id("git-diff-divider-ratio");
             ui.push_id(key, |ui| {
                 state
                     .split
                     .get_or_insert_with(|| split::Split::new(patch))
-                    .show(ui, patch, layout_id.with("ratio"));
+                    .show(ui, patch, ratio, git);
             });
         } else {
             body(ui, patch, key, false, &mut state.inline);

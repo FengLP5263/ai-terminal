@@ -822,7 +822,7 @@ pub fn panel(
                 .fill(Color32::from_gray(22))
                 .inner_margin(egui::Margin::symmetric(
                     ((width - 100.0) / 2.0).clamp(4.0, 12.0) as i8,
-                    12,
+                    chrome::WORKSPACE_INSET,
                 )),
         )
         .show(ui, |panel| {
@@ -832,7 +832,14 @@ pub fn panel(
             let ui = &mut contents;
             ui.style_mut().override_font_id = Some(font(ui));
             let locale = i18n::locale(ui.ctx());
-            ui.scope(|ui| {
+            // Keep pixel rounding inside the toolbar from shifting the Git tabs
+            // relative to the workspace header at fractional zoom.
+            let (toolbar, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), chrome::CONTROL),
+                egui::Sense::hover(),
+            );
+            {
+                let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(toolbar));
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.spacing_mut().button_padding.x = 4.0;
                 ui.horizontal(|ui| {
@@ -971,7 +978,7 @@ pub fn panel(
                         }
                     });
                 });
-            });
+            }
             if *files_open {
                 ui.separator();
                 result.file = view.contents(ui, client);
@@ -1337,14 +1344,14 @@ impl FileView {
                     ctx.request_repaint();
                 }
             }
-        } else if let Some(patch) = patch {
+        } else if let Some(git) = readers.git.as_deref_mut().filter(|g| g.patch.is_some()) {
             if tabbed {
                 let mut picker = PathPicker::new(readers.client, readers.path_menu);
-                crate::git_ui::diff::show_body(ui, patch, &mut picker);
+                crate::git_ui::diff::show_workspace(ui, git, Some(&mut picker));
                 if let Some(path) = picker.selected {
                     tabs.open(&ctx, &mut readers, &path);
                 }
-            } else if crate::git_ui::diff::show(ui, patch) {
+            } else if crate::git_ui::diff::show_current(ui, git) {
                 tabs.close_current(&ctx, &mut readers, true);
             }
         } else {
@@ -1503,10 +1510,19 @@ fn document_close(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
-    if response.hovered() {
-        ui.painter().rect_filled(hit.shrink(3.0), 3, chrome::HOVER);
+    let hovered = response.hovered() || response.is_pointer_button_down_on();
+    if hovered {
+        // Keep the full-height hit target, but draw a compact square around ×.
+        let button = egui::Rect::from_center_size(hit.center(), egui::Vec2::splat(20.0));
+        let alpha = if response.is_pointer_button_down_on() {
+            44
+        } else {
+            26
+        };
+        ui.painter()
+            .rect_filled(button, 4, Color32::from_white_alpha(alpha));
     }
-    paint_close_indicator(ui, hit, dirty, show_close, response.hovered());
+    paint_close_indicator(ui, hit, dirty, show_close, hovered);
     response.clicked()
 }
 
@@ -1522,9 +1538,13 @@ fn paint_close_indicator(
     } else if show_close || hovered {
         chrome::paint_action(
             ui.painter(),
-            egui::Rect::from_center_size(hit.center(), egui::Vec2::splat(13.0)),
+            egui::Rect::from_center_size(hit.center(), egui::Vec2::splat(18.0)),
             chrome::ActionIcon::Close,
-            chrome::SECONDARY,
+            if hovered {
+                Color32::WHITE
+            } else {
+                chrome::TEXT
+            },
         );
     }
 }

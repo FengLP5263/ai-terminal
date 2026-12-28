@@ -6,6 +6,7 @@
 #    sh scripts/posix/project.sh governance                                       # 可移植静态治理检查
 #    sh scripts/posix/project.sh verify-package -Path output/packages/demo.zip    # 跨平台只读 ZIP 校验
 #    sh scripts/posix/project.sh check                                            # Git Bash 委托 Windows；macOS/Linux 明确不支持原生检查
+#    sh scripts/posix/project.sh coverage                                        # Git Bash 委托 Windows 统计 Rust 源码行覆盖率
 #    sh scripts/posix/project.sh test                                             # Git Bash 委托 Windows 原生回归
 #    sh scripts/posix/project.sh preview -GenerateOnly                            # 跨平台生成验收数据
 #    sh scripts/posix/project.sh package                                          # Git Bash 委托本地 Windows 打包
@@ -41,7 +42,7 @@ case "$action" in
     verify-package) [ "$#" -eq 2 ] && [ "$1" = '-Path' ] || { echo 'verify-package -Path ZIP required' >&2;exit 2; };run_python scripts/package.py verify "$2";exit $? ;;
     verify-installer) [ "$#" -eq 2 ] && [ "$1" = '-Path' ] || { echo 'verify-installer -Path JSON required' >&2;exit 2; };run_python scripts/installer.py verify "$2";exit $? ;;
 esac
-case "$action" in format-check|check|test|ci|build|run|preview|release|smoke|measure-idle|package|installer|installer-smoke|verify-claude) : ;;
+case "$action" in format-check|check|test|coverage|ci|build|run|preview|release|smoke|measure-idle|package|installer|installer-smoke|verify-claude) : ;;
     *) echo "Unknown action: $action" >&2;exit 2;; esac
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)

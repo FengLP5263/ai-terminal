@@ -3259,7 +3259,7 @@ fn nested_file_breadcrumb_has_a_path_menu() {
 }
 
 #[test]
-fn session_avatar_and_file_icons_share_the_same_tab_grid() {
+fn session_avatar_and_file_icons_align_across_variable_tab_widths() {
     let mut f = Fixture::new();
     f.session = Some("A very long session name with 中文");
     f.files_open = false;
@@ -3278,7 +3278,10 @@ fn session_avatar_and_file_icons_share_the_same_tab_grid() {
             .rect;
         let first = text_rect(&output, "app.rs").unwrap();
         let second = text_rect(&output, "package.json").unwrap();
-        assert!((second.left() - first.left() - session.width()).abs() < 1.);
+        assert!((first.left() - session.right() - 28.0).abs() < 1.);
+        let first_width = second.left() - first.left();
+        assert!((first_width - first.width() - 59.0).abs() < 2.);
+        assert!(first_width < session.width());
         let icon = file_icon_before(&output, first)
             .unwrap()
             .visual_bounding_rect();
@@ -4557,7 +4560,15 @@ impl Fixture {
 
 #[test]
 fn tabs_highlight_on_mouse_down_before_movement_or_activation() {
+    for (language, zoom) in [(Language::En, 1.0), (Language::ZhCn, 1.33)] {
+        check_tab_indicator(language, zoom);
+    }
+}
+
+fn check_tab_indicator(language: Language, zoom: f32) {
     let mut f = Fixture::new();
+    i18n::apply(&f.ctx, language);
+    f.ctx.set_zoom_factor(zoom);
     f.files_open = false;
     f.session = Some("Workspace");
     let width = 960.;
@@ -4599,7 +4610,8 @@ fn tabs_highlight_on_mouse_down_before_movement_or_activation() {
     };
     let out = f.frame(vec![], width);
     let cmd = text_rect(&out, "CMD").unwrap().center();
-    let active = background(&out, cmd).unwrap();
+    assert_eq!(background(&out, cmd), None);
+    assert_eq!(active_lines(&out).len(), 1);
     for (label, current) in [
         ("CMD", Some(71)),
         ("package.json", Some(71)),
@@ -4620,14 +4632,20 @@ fn tabs_highlight_on_mouse_down_before_movement_or_activation() {
         assert_eq!(active_lines(&down), active_lines(&hover));
         let pressed = background(&down, pos).unwrap();
         assert_ne!(Some(pressed), background(&hover, pos), "{label}");
-        assert_ne!(pressed, active);
-        assert!(pressed.b() > active.b() && pressed.b() > pressed.r());
+        assert!(pressed.b() > pressed.r());
+        assert_eq!(text_rect(&down, label), text_rect(&out, label));
         let held = f.frame(vec![], width);
         assert_eq!(background(&held, pos), Some(pressed));
         assert_eq!(f.view.active_terminal(), current);
         f.frame(vec![button(false)], width);
         let selected = f.frame(vec![], width);
-        assert_eq!(background(&selected, pos), Some(active), "{label}");
+        for frame in [selected, f.frame(vec![Event::PointerGone], width)] {
+            assert_eq!(background(&frame, pos), None, "{label}");
+            assert_eq!(text_rect(&frame, label), text_rect(&out, label));
+            let lines = active_lines(&frame);
+            assert_eq!(lines.len(), 1);
+            assert!(lines[0][0].x < pos.x && pos.x < lines[0][1].x, "{label}");
+        }
     }
     assert_eq!(f.view.active_terminal(), Some(71));
 }
@@ -4683,8 +4701,9 @@ fn shell_tabs_share_the_strip_and_drag_keeps_selection_and_drafts() {
         modifiers: Modifiers::NONE,
     };
     let cmd = center(&output, "CMD");
-    let pitch = pinned.width();
-    let delta = egui::vec2(2.75 * pitch, 10.);
+    let pitch =
+        text_rect(&output, "CMD").unwrap().left() - text_rect(&output, "first.txt").unwrap().left();
+    let delta = egui::vec2(last.x - first.x, 10.);
     let pointer = press + delta;
     let dot = |out: &egui::FullOutput| {
         out.shapes
@@ -4826,5 +4845,73 @@ fn dragging_at_either_edge_scrolls_past_the_visible_tabs() {
         assert!(moved.x > pinned.right() && moved.x < width, "{moved:?}");
         assert_eq!(moved.x < neighbor.x, left, "{moved:?} {neighbor:?}");
         assert_eq!(f.view.active_terminal(), Some(7));
+    }
+}
+
+#[test]
+fn variable_tab_titles_and_square_close_keep_their_bounds_until_release() {
+    let width = 1260.;
+    for (lang, zoom) in [(Language::En, 1.0), (Language::ZhCn, 1.33)] {
+        let mut f = Fixture::new();
+        f.files_open = false;
+        f.session = Some("Workspace");
+        f.ctx.set_zoom_factor(zoom);
+        i18n::apply(&f.ctx, lang);
+        let names = ["a.rs", "check-repository.py", "双语配置清单.json"];
+        for name in names {
+            std::fs::write(f.root.path().join(name), "live").unwrap();
+            f.view
+                .open_document(&f.ctx, &mut f.client, None, Path::new(name));
+            f.editor(Path::new(name), width);
+        }
+        let rects = |out: &egui::FullOutput| names.map(|name| text_rect(out, name).unwrap());
+        let start = f.frame(vec![], width);
+        let titles = rects(&start);
+        let short = titles[1].left() - titles[0].left();
+        let long = titles[2].left() - titles[1].left();
+        assert!(long > short + 30.);
+        for (title, space) in titles.iter().zip([short, long]) {
+            assert!((space - title.width() - 59.).abs() < 2.);
+        }
+        let x = titles[2].left() - 13. - 28.;
+        let pos = egui::pos2(x, titles[1].center().y);
+        let press = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [
+            vec![Event::PointerMoved(pos)],
+            vec![],
+            vec![press(true)],
+            vec![],
+        ] {
+            let out = f.frame(events, width);
+            assert_eq!(rects(&out), titles);
+            let button = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect.contains(pos) && r.rect.height() < 30. => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .expect("square close hover");
+            assert!((button.width() - 20.).abs() < 0.1 && (button.height() - 20.).abs() < 0.1);
+            assert!((button.center() - pos).length() < 1.5);
+            let lines=out.shapes.iter().filter(|s|matches!(&s.shape,
+                egui::Shape::LineSegment{points:[a,b],stroke}
+                    if button.contains(*a)&&button.contains(*b) && stroke.color==egui::Color32::WHITE
+                        && stroke.width>=1.5 && (a.x-b.x).abs()>=8.
+            )).count();
+            assert_eq!(lines, 2);
+        }
+        f.frame(vec![press(false)], width);
+        let closed = f.frame(vec![Event::PointerGone], width);
+        assert!(text_rect(&closed, names[1]).is_none());
+        assert_eq!(f.client.file.as_ref().unwrap().path, Path::new(names[2]));
+        assert_eq!(text_rect(&closed, names[0]).unwrap(), titles[0]);
     }
 }

@@ -305,6 +305,7 @@ def create_git_cases(stage, project, executable):
     init(project)
     for name in ("暂存.txt", "未暂存.txt", "将删除.txt", "改名前.txt"):
         write(project / "git-samples" / name, "初始版本\n第二行\n")
+    write(project / "git-samples/差异块.txt", "检查\n测试\n持续集成\n旧入口\n构建\n冒烟测试\n预览\n")
     write(project / "git-samples/二进制.bin", b"\x00\x01BASE")
     write(project / main_notes, "主分支上的连续提交\n\n")
     write(project / markdown_notes, "# Markdown 历史\n\n")
@@ -349,7 +350,10 @@ def create_git_cases(stage, project, executable):
         "Review preview fixture coverage",
     ))
     write(project / "git-samples/暂存.txt", "已进入暂存区\n第二行\n")
-    git(project, "add", "git-samples/暂存.txt")
+    blocks = "git-samples/差异块.txt"
+    write(project / blocks, "检查\n测试\n持续集成\n旧入口\n构建\n原生冒烟测试\n预览\n")
+    git(project, "add", "git-samples/暂存.txt", blocks)
+    write(project / blocks, "检查\n测试\n统计行覆盖率\n生成报告\n更新徽章\n持续集成\n构建\n原生冒烟测试\n预览\n")
     write(project / "git-samples/未暂存.txt", "工作区的改动\n第二行\n")
     git(project, "mv", "git-samples/改名前.txt", "git-samples/改名后.txt")
     (project / "git-samples/将删除.txt").unlink()

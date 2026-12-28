@@ -3,9 +3,131 @@ use crate::{
     appearance, chrome, dialogs,
     font_choice::FontChoice,
     i18n::{self, Language},
-    model::UiSettings,
+    model::{GitDiffLayout, UiSettings},
 };
-use egui::{Align, Layout, Response, RichText};
+use egui::{Align, Color32, Layout, Response, RichText, Stroke, StrokeKind};
+
+fn switch(ui: &mut egui::Ui, key: &str, value: &mut bool) -> Response {
+    // Keep the entire field height clickable without stretching the track.
+    let (_, hit) = ui.allocate_space(egui::vec2(36.0, dialogs::FIELD_HEIGHT));
+    let id = egui::Id::new(("settings-switch", key));
+    let mut response = ui.interact(hit, id, egui::Sense::click());
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, "")
+    });
+
+    let track = egui::Rect::from_center_size(hit.center(), egui::vec2(hit.width(), 20.0));
+    let (fill, thumb) = if *value {
+        (Color32::WHITE, Color32::BLACK)
+    } else {
+        (Color32::BLACK, Color32::WHITE)
+    };
+    let outline = if response.is_pointer_button_down_on() {
+        Color32::from_gray(175)
+    } else if response.hovered() {
+        thumb
+    } else if *value {
+        fill
+    } else {
+        Color32::from_gray(125)
+    };
+    let painter = ui.painter();
+    painter.rect(
+        track,
+        10,
+        fill,
+        Stroke::new(1.0, outline),
+        StrokeKind::Inside,
+    );
+    let x = if *value {
+        track.right() - 10.0
+    } else {
+        track.left() + 10.0
+    };
+    painter.circle_filled(egui::pos2(x, track.center().y), 7.0, thumb);
+    if response.has_focus() {
+        painter.rect_stroke(
+            track.expand(2.0),
+            12,
+            Stroke::new(1.0, Color32::WHITE),
+            StrokeKind::Outside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn percentage_slider(
+    ui: &mut egui::Ui,
+    width: f32,
+    enabled: bool,
+    percent: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> Response {
+    if !enabled {
+        ui.disable();
+    }
+    appearance::text_input_style(ui);
+    // Reserve the value column even at 0%, so dragging never moves the rail.
+    let slider = ui
+        .scope(|ui| {
+            let style = ui.style_mut();
+            style.spacing.slider_width = width - 60.0;
+            style.spacing.slider_rail_height = 3.0;
+            style.spacing.interact_size.y = 18.0;
+            style.visuals.selection.bg_fill = Color32::from_gray(230);
+            let widgets = &mut style.visuals.widgets;
+            widgets.inactive.corner_radius = 2.into();
+            widgets.inactive.bg_fill = Color32::from_gray(68);
+            widgets.inactive.fg_stroke = Stroke::new(2.5, Color32::from_gray(240));
+            for state in [&mut widgets.hovered, &mut widgets.active] {
+                state.bg_fill = Color32::WHITE;
+                state.fg_stroke = Stroke::NONE;
+            }
+            ui.add(
+                egui::Slider::new(percent, range.clone())
+                    .show_value(false)
+                    .trailing_fill(true)
+                    .step_by(1.0)
+                    .handle_shape(egui::style::HandleShape::Circle),
+            )
+        })
+        .inner;
+
+    let value = ui
+        .with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let style = ui.style_mut();
+            style.spacing.interact_size = egui::vec2(12.0, 26.0);
+            style.spacing.button_padding = egui::vec2(5.0, 2.0);
+            let widgets = &mut style.visuals.widgets;
+            widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            widgets.inactive.bg_stroke = Stroke::NONE;
+            for state in [&mut widgets.hovered, &mut widgets.active] {
+                state.weak_bg_fill = Color32::from_gray(44);
+                state.bg_stroke = Stroke::NONE;
+            }
+            ui.add(
+                egui::DragValue::new(percent)
+                    .range(range)
+                    .speed(1.0)
+                    .fixed_decimals(0)
+                    .custom_formatter(|value, _| format!("{value:.0}%"))
+                    .custom_parser(|text| {
+                        text.trim()
+                            .trim_end_matches('%')
+                            .trim()
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                    }),
+            )
+        })
+        .inner;
+    slider | value
+}
 
 fn section(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
     ui.label(RichText::new(title).strong());
@@ -135,7 +257,7 @@ pub fn show_with_diagnostics(
         ui.add(egui::Separator::default().spacing(12.0));
         section(ui, locale.text("终端", "Terminal"), |ui| {
             row(ui, locale.text("粘贴图片预览", "Pasted image previews"), |ui, _| {
-                ui.checkbox(&mut preferences.pasted_image_preview, locale.text("启用", "Enabled"))
+                switch(ui, "pasted-image-preview", &mut preferences.pasted_image_preview)
                     .on_hover_text(locale.text(
                         "粘贴时显示图片缩略图，附件仍由 CLI 管理；删除附件请使用 CLI 的输入编辑功能。",
                         "Show thumbnails of pasted images. Attachments remain managed by the CLI; remove them using its input editor.",
@@ -145,7 +267,7 @@ pub fn show_with_diagnostics(
         ui.add(egui::Separator::default().spacing(12.0));
         section(ui, locale.text("HTML 交互预览", "Interactive HTML preview"), |ui| {
             row(ui, locale.text("网络访问", "Network access"), |ui, _| {
-                ui.checkbox(&mut preferences.html_network_access, locale.text("允许联网", "Allow network access"))
+                switch(ui, "html-network-access", &mut preferences.html_network_access)
                     .on_hover_text(locale.text(
                         "网页可加载外部资源并发送数据。更改后将结束当前交互预览。",
                         "Pages can load remote resources and send data. Changing this ends the current preview.",
@@ -153,57 +275,57 @@ pub fn show_with_diagnostics(
             });
         });
         ui.add(egui::Separator::default().spacing(12.0));
+        section(ui, "Git", |ui| {
+            row(ui, locale.text("差异视图", "Diff view"), |ui, width| {
+                let label = |layout| match layout {
+                    GitDiffLayout::SideBySide => locale.text("并排", "Side by side"),
+                    GitDiffLayout::Inline => locale.text("行内", "Inline"),
+                };
+                let combo = egui::ComboBox::from_id_salt("git-diff-layout")
+                    .width(width)
+                    .selected_text(label(preferences.git_diff_layout));
+                chrome::scrollable_combo(ui, combo, |ui| {
+                    for layout in [GitDiffLayout::SideBySide, GitDiffLayout::Inline] {
+                        ui.selectable_value(&mut preferences.git_diff_layout, layout, label(layout));
+                    }
+                })
+            });
+        });
+        ui.add(egui::Separator::default().spacing(12.0));
         section(ui, locale.text("浮窗", "Floating bar"), |ui| {
             row(
                 ui,
                 locale.text("置顶状态浮窗", "Always-on-top status bar"),
-                |ui, _| {
-                    ui.checkbox(
-                        &mut preferences.floating_enabled,
-                        locale.text("启用", "Enabled"),
-                    )
-                },
+                |ui, _| switch(ui, "floating-enabled", &mut preferences.floating_enabled),
             );
             row(ui, locale.text("浮窗边框", "Floating border"), |ui, _| {
-                ui.add_enabled(preferences.floating_enabled,
-                    egui::Checkbox::new(&mut preferences.floating_border, locale.text("显示", "Show")))
+                if !preferences.floating_enabled {
+                    ui.disable();
+                }
+                switch(ui, "floating-border", &mut preferences.floating_border)
             });
-            row(
-                ui,
-                locale.text("浮窗缩放", "Floating bar scale"),
-                |ui, width| {
-                    appearance::text_input_style(ui);
-                    ui.spacing_mut().slider_width = (width - 80.0).max(60.0);
-                    ui.add_enabled(
-                        preferences.floating_enabled,
-                        egui::Slider::new(
-                            &mut preferences.floating_scale,
-                            UiSettings::MIN_ZOOM..=UiSettings::MAX_ZOOM,
-                        )
-                        .step_by(0.01)
-                        .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.18 })
-                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.0))
-                        .custom_parser(|text| {
-                            text.trim()
-                                .trim_end_matches('%')
-                                .trim()
-                                .parse::<f64>()
-                                .ok()
-                                .filter(|n| n.is_finite())
-                                .map(|n| n / 100.0)
-                        }),
-                    )
-                },
-            );
+            row(ui, locale.text("浮窗缩放", "Floating bar scale"), |ui, width| {
+                let mut scale = (preferences.floating_scale * 100.0).round();
+                let response = percentage_slider(
+                    ui, width, preferences.floating_enabled, &mut scale,
+                    UiSettings::MIN_ZOOM * 100.0..=UiSettings::MAX_ZOOM * 100.0,
+                );
+                if response.changed() {
+                    preferences.floating_scale = scale / 100.0;
+                }
+                response
+            });
             row(ui, locale.text("背景透明度", "Background transparency"), |ui, width| {
-                appearance::text_input_style(ui);
-                ui.spacing_mut().slider_width = (width - 80.0).max(60.0);
                 let mut transparency = ((1.0 - preferences.floating_opacity) * 100.0).round();
-                let response = ui.add_enabled(preferences.floating_enabled,
-                    egui::Slider::new(&mut transparency, 0.0..=100.0).step_by(1.0).custom_formatter(|value,_| format!("{value:.0}%")).custom_parser(|text| text.trim().trim_end_matches('%').trim().parse::<f64>().ok().filter(|v|v.is_finite()))
-                    .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.18 }))
-                    .on_hover_text(locale.text("0% 为不透明，100% 为背景完全透明。头像、状态标记和已开启的边框保持可见。", "0% is opaque; 100% makes the background fully transparent. Avatars, status badges and the enabled border stay visible."));
-                if response.changed() { preferences.floating_opacity = UiSettings::normalize_floating_opacity(1.0 - transparency / 100.0); }
+                let response = percentage_slider(
+                    ui, width, preferences.floating_enabled, &mut transparency, 0.0..=100.0,
+                ).on_hover_text(locale.text(
+                    "0% 为不透明，100% 为背景完全透明。头像、状态标记和已开启的边框保持可见。",
+                    "0% is opaque. At 100% the background is fully transparent. Avatars, status badges and the enabled border stay visible.",
+                ));
+                if response.changed() {
+                    preferences.floating_opacity = UiSettings::normalize_floating_opacity(1.0 - transparency / 100.0);
+                }
                 response
             });
 

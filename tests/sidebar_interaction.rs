@@ -1012,6 +1012,9 @@ fn collapsed_toolbar_matches_session_tiles_and_keeps_a_compact_pitch() {
                 _ => None,
             })
         };
+        let header_y =
+            f32::from(ai_terminal::chrome::WORKSPACE_INSET) + ai_terminal::chrome::CONTROL * 0.5;
+        assert!((controls[0].center().y - header_y).abs() <= tolerance);
         let avatar_radius = disc(session).expect("session avatar disc");
         for rect in controls {
             assert!(output.shapes.iter().any(|shape| {
@@ -1074,8 +1077,16 @@ fn new_session_is_a_shell_menu_without_directory_or_agent_selection() {
 
 #[test]
 fn settings_replaces_title_and_aligns_with_header_controls_at_all_zoom_levels() {
-    for zoom in [1.0, 1.5, 2.0] {
+    use ai_terminal::i18n::{self, Language};
+    for (zoom, language) in [
+        (0.97, Language::ZhCn),
+        (1.0, Language::En),
+        (1.33, Language::En),
+        (1.5, Language::ZhCn),
+        (2.0, Language::En),
+    ] {
         let mut h = Harness::new();
+        i18n::apply(&h.ctx, language);
         h.ctx.set_zoom_factor(zoom);
         h.frame(vec![], false);
         h.frame(vec![], false);
@@ -1739,4 +1750,103 @@ fn group_badges_are_monochrome_and_do_not_label_session_roles() {
     assert!(text_rect(h.output.as_ref().unwrap(), "主").is_none());
     assert!(text_rect(h.output.as_ref().unwrap(), "重").is_some());
     assert!(text_rect(h.output.as_ref().unwrap(), "重命名队伍").is_none());
+}
+
+#[test]
+fn edit_highlight_stays_inset_and_keeps_the_original_hit_target() {
+    use ai_terminal::{
+        chrome,
+        i18n::{self, Language},
+        model::SessionGroup,
+    };
+    for (language, scale, grouped, remote) in [
+        (Language::ZhCn, 1.75, true, false),
+        (Language::En, 1.33, false, false),
+        (Language::ZhCn, 1.07, false, true),
+        (Language::En, 1.33, true, true),
+    ] {
+        let mut h = Harness::new();
+        h.ctx.set_zoom_factor(scale);
+        i18n::apply(&h.ctx, language);
+        h.active = "b";
+        h.width = 190.;
+        if grouped {
+            h.groups.push(SessionGroup {
+                id: "git".into(),
+                name: "Git 场景".into(),
+                members: vec!["b".into()],
+            });
+            h.color = Some(SessionColor::Amber);
+        }
+        if remote {
+            h.remote = sidebar::RemoteChannel::ALL[..2].to_vec();
+        }
+        for _ in 0..4 {
+            h.frame(vec![], false);
+        }
+        let row = h.row("b");
+        let hit = |h: &Harness| {
+            h.ctx
+                .read_response(egui::Id::new(("edit-session", "b")))
+                .unwrap()
+                .rect
+        };
+        let target = hit(&h);
+        assert_eq!(target.size(), egui::Vec2::splat(chrome::CONTROL));
+        let expected_y = if grouped || remote {
+            row.top() + 16.
+        } else {
+            row.center().y
+        };
+        assert_eq!(target.center(), egui::pos2(row.right() - 18., expected_y));
+        let name = |h: &Harness| text_rect(h.output.as_ref().unwrap(), "二号").unwrap();
+        let before = name(&h);
+        let pos = target.center();
+        for (step, events) in [
+            vec![Event::PointerMoved(pos)],
+            vec![],
+            Harness::pointer(pos, true),
+            Harness::pointer(pos, false),
+            vec![Event::PointerGone],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let a = h.frame(events, false);
+            assert_eq!(a.rename.as_deref(), (step == 3).then_some("b"));
+            assert!(a.select.is_none());
+            assert_eq!((h.row("b"), name(&h), hit(&h)), (row, before, target));
+            if step == 4 {
+                continue;
+            }
+            let highlight = h
+                .output
+                .as_ref()
+                .unwrap()
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if target.contains_rect(r.rect) && r.rect.contains(pos) =>
+                    {
+                        Some(r)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!(highlight.fill.a() > 0 && highlight.fill.a() < 255);
+            assert_eq!(highlight.rect.right(), row.right() - 8.);
+            assert!(!highlight.rect.intersects(before));
+            if grouped || remote {
+                assert_eq!(highlight.rect.top(), row.top() + 8.);
+                assert!(highlight.rect.bottom() < row.center().y + 3.);
+            } else {
+                assert_eq!(highlight.rect.center().y, row.center().y);
+            }
+        }
+        // The padding around the visible pencil still belongs to the edit button.
+        let action = h.click(target.left_top() + egui::vec2(2., 2.), false);
+        assert_eq!(action.rename.as_deref(), Some("b"));
+        assert!(action.select.is_none());
+    }
 }

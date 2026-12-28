@@ -1,5 +1,7 @@
 # External integrations and related repositories
 
+Git inspection is read-only. For explicit local block edits, `src/git/blocks.rs` uses Git for Windows and `git apply --cached` to stage or reverse staged changes. Confirmed restores use `git apply --reverse` on the working tree. Patches come only from local Git output. Historical, conflicted, truncated, binary and filtered diffs have no write controls. Repository hooks and remote transports remain disabled.
+
 0.12.0-preview.5: terminal paste recognizes Windows CF_HDROP on demand, reads paths with DragQueryFileW, quotes each path and writes a space-separated list to the PTY. Without text, file lists take priority over image formats. It reads no file bodies, creates no temporary attachments, changes no clipboard data and sends no Enter. Bitmap screenshots retain native CLI image paste; attachment recognition belongs to the CLI. Lists are bounded to 1,024 items/65,536 UTF-16 units; invalid data falls back to existing paste behavior.
 
 [简体中文](integrations.md) | English

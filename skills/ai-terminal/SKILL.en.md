@@ -1,6 +1,6 @@
 ---
 name: ai-terminal
-description: "Use ai-terminal-cli when asked to send, return or resend files and images. Check the active IM request and explicitly deliver files. Also manage AI Terminal remote chat, session routing, teams, settings, floating bar, files, read-only Git, media and terminal interaction."
+description: "Use ai-terminal-cli when asked to send, return or resend files and images. Check the active IM request and explicitly deliver files. Also manage AI Terminal remote chat, session routing, teams, settings, floating bar, files, Git diffs and block operations, media and terminal interaction."
 ---
 
 # AI Terminal sessions and teams
@@ -24,8 +24,8 @@ The preview CLI defaults to its own preview data directory when no instance is i
 - Query, create, rename, color, change an avatar, start, resume a conversation, activate or close: [Session commands](references/sessions.en.md).
 - Create, assign, rename, dissolve or order groups: [Group commands](references/groups.en.md).
 - Build a team around the caller, preview plans and launch members: [Team orchestration](references/teams.en.md).
-- Language/font/zoom, windows, sidebar and floating bar: [Native settings](references/settings.en.md).
-- Files, Markdown, images, read-only Git and media: [Viewing commands](references/viewing.en.md).
+- Language, font, zoom, Git diff layout, preview settings, windows, sidebar and floating bar: [Native settings](references/settings.en.md).
+- Files, Markdown, images, Git diffs and block operations and media: [Viewing commands](references/viewing.en.md).
 - For requests like “send me the file”, “send an image” or “send it again”, read [Remote chat and attachments](references/terminal.en.md#remote-chat-and-attachments). Run `ai-terminal-cli im current --json`. Only with `result.can_send_file=true`, pass the returned `result.turn_id` to `ai-terminal-cli im send-file "path" --turn TURN_ID --json`. Report success only on `result.sent=true`. Keep delivery local without an active request. With `attachments.limits=channel`, submit requested files individually and check platform acceptance. Never archive or split originals on your own. Markdown links cannot deliver files. Never guess recipients from history.
 - To manage remote chat check `instance info` and `im targets`. Only use `im bind` on request and verify with `im status`.
 - Explicit terminal input/reads or stop/restart: [Terminal interaction](references/terminal.en.md).

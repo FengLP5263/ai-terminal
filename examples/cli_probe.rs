@@ -148,6 +148,35 @@ fn native_driver(output: &Path, leader: &str) -> Value {
         ok(output, &["instance", "capabilities"])["capabilities"]["native_controls"],
         true
     );
+    assert_eq!(
+        ok(output, &["instance", "capabilities"])["capabilities"]["preview_settings"],
+        true
+    );
+    assert_eq!(
+        ok(output, &["instance", "capabilities"])["capabilities"]["git_diff_layout"],
+        true
+    );
+    for value in [true, false] {
+        let layout = if value { "inline" } else { "side_by_side" };
+        let flag = if value { "true" } else { "false" };
+        ok(
+            output,
+            &[
+                "settings",
+                "set",
+                "--git-diff-layout",
+                layout,
+                "--pasted-image-preview",
+                flag,
+                "--html-network-access",
+                flag,
+            ],
+        );
+        let result = ok(output, &["settings", "show"]);
+        assert_eq!(result["settings"]["git_diff_layout"], layout);
+        assert_eq!(result["settings"]["pasted_image_preview"], value);
+        assert_eq!(result["settings"]["html_network_access"], value);
+    }
     let pid = ok(output, &["session", "show", leader])["process_id"].clone();
     ok(
         output,
@@ -364,6 +393,57 @@ fn native_driver(output: &Path, leader: &str) -> Value {
     until(output, &["git", "diff"], |v| {
         v["loading"] == false && v["lines"].is_object()
     });
+    assert_eq!(
+        ok(output, &["instance", "capabilities"])["capabilities"]["git_blocks"],
+        true
+    );
+    let blocks = |op: &str| {
+        until(output, &["git", "blocks"], |v| {
+            v["loading"] == false
+                && v["blocks"]["items"][0]["index_action"] == op
+                && v["block_result"]["pending"] != true
+        })
+    };
+    let initial = blocks("stage");
+    let revision = initial["revision"].as_str().unwrap();
+    let change = |verb: &str, revision: &str| {
+        let mut args = vec!["git", verb, "--block", "1", "--revision", revision];
+        if verb == "restore-block" {
+            args.push("--force");
+        }
+        assert_eq!(ok(output, &args)["queued"], true);
+        let result = until(output, &["git", "blocks"], |v| {
+            v["block_result"]["pending"] == false
+        });
+        assert_eq!(result["block_result"]["revision"], revision);
+        assert!(result["block_result"]["error"].is_null(), "{result}");
+    };
+    change("stage-block", revision);
+    let staged = blocks("unstage");
+    assert_ne!(
+        cli(
+            output,
+            &[
+                "git",
+                "unstage-block",
+                "--block",
+                "1",
+                "--revision",
+                revision
+            ]
+        )
+        .0,
+        0
+    );
+    change("unstage-block", staged["revision"].as_str().unwrap());
+    let unstaged = blocks("stage");
+    change("restore-block", unstaged["revision"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(project.join("sample.md"))
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "# Native CLI\n\n**Markdown** and 中文 😀\n"
+    );
     ok(output, &["git", "close-diff"]);
     ok(
         output,
@@ -406,7 +486,7 @@ fn native_driver(output: &Path, leader: &str) -> Value {
     });
     assert!(image.is_file());
     ok(output, &["floating", "hide"]);
-    json!({"ok":true,"settings_minimized":true,"duplicate_launch_restored":true,"live_pid_preserved":true,"float_transparency_percent":50,"files_paged":true,"markdown":true,"image":true,"audio_play_pause_seek":true,"git_readonly":true,"explicit_terminal_io":true,"owned_stop_restart":true,"capture":true,"model_requests":false})
+    json!({"ok":true,"settings_minimized":true,"duplicate_launch_restored":true,"live_pid_preserved":true,"float_transparency_percent":50,"files_paged":true,"markdown":true,"image":true,"audio_play_pause_seek":true,"git_readonly":true,"git_blocks":true,"explicit_terminal_io":true,"owned_stop_restart":true,"capture":true,"model_requests":false})
 }
 fn driver(output: &Path, leader: &str, steps: &mpsc::Sender<Step>) -> Value {
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -753,6 +833,7 @@ fn main() -> eframe::Result {
         "AI Terminal — native CLI probe",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
+                .with_active(false)
                 .with_icon(ai_terminal::appearance::window_icon())
                 .with_inner_size([1100.0, 720.0]),
             ..Default::default()

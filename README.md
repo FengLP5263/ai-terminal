@@ -9,6 +9,7 @@
 AI Terminal 是 Windows 原生多会话终端，支持 Codex、Claude Code、Qoder、Qoder CN、Kimi Code、ZCode、TRAE CLI 和 Antigravity CLI。部分 Agent 支持远程对话，离开电脑后能用微信或飞书接着聊，回来后可在原终端继续。
 
 [![GitHub Release](https://img.shields.io/github/v/release/FengLP5263/ai-terminal?label=release)](https://github.com/FengLP5263/ai-terminal/releases/latest)
+[![Rust line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FFengLP5263%2Fai-terminal%2Fcoverage-badge%2Fcoverage.json)](https://github.com/FengLP5263/ai-terminal/actions/workflows/windows-ci.yml?query=branch%3Amain+event%3Apush)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#快速开始)
 [![License](https://img.shields.io/badge/license-MIT-5c8a66)](LICENSE)
 
@@ -66,13 +67,13 @@ codex
 
 浮窗一次最多显示 10 个头像，横拖查看更多，按住片刻后拖动可移动浮窗。`Ctrl+滚轮` 分别调节浮窗或主窗口缩放。在设置中可调整浮窗透明度、边框、界面语言和终端字体，修改自动保存。默认终端字体为 JetBrains Mono，也可以用 `ai-terminal.exe --settings` 直接打开设置。
 
-![字体和浮窗设置示例 (0.20.1)](assets/readme/settings.png)
+![字体、预览、Git 差异视图和浮窗设置](assets/readme/settings.png)
 
 </details>
 
 ### 检查文件和 Git 差异
 
-点顶栏文件夹浏览项目，按名称或路径搜索。右键文件或文件夹可复制完整路径和项目相对路径。点击分支名切换到 Git 面板，查看更改、提交历史和每个文件的行内或并排差异。Git 面板只读，暂存、提交和推送仍在终端中完成。
+点顶栏文件夹浏览项目，按名称或路径搜索。右键文件或文件夹可复制完整路径和项目相对路径。点击分支名切换到 Git 面板，查看更改、提交历史和文件差异。差异默认并排显示，可在「设置 → Git → 差异视图」中改为行内。在并排差异里悬停本地改动，可逐块暂存、取消暂存或确认还原。提交和推送仍在终端完成。
 
 单击终端里带下划线的项目文件路径可打开文件，拖动仍可选中文字。遇到 `.cmd` 或 `.bat`，先核对完整路径，再选择「查看源码」或「运行脚本」。只运行可信脚本。
 

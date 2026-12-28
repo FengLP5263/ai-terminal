@@ -51,8 +51,18 @@ ai-terminal-cli panel open files
 ai-terminal-cli file open --path README.md
 ```
 
+先运行 `ai-terminal-cli instance capabilities`。`capabilities.git_diff_layout` 为 true 时可用 `--git-diff-layout side_by_side|inline` 设置所有会话的差异视图，默认并排。`capabilities.preview_settings` 为 true 时可用 `--pasted-image-preview` 和 `--html-network-access` 切换粘贴图片预览和 HTML 交互预览联网。旧管理器缺少对应能力时，跳过该操作。
+
+```powershell
+ai-terminal-cli settings set --git-diff-layout side_by_side
+ai-terminal-cli settings set --pasted-image-preview true --html-network-access false
+ai-terminal-cli settings show
+```
+
+用 `ai-terminal-cli settings show` 核对 `settings.git_diff_layout`、`settings.pasted_image_preview` 和 `settings.html_network_access`。窗口过窄时临时显示行内差异，保存的布局不变。
+
 - [设置与窗口](../skills/ai-terminal/references/settings.md)：全部可见设置、浮窗开关／透明度／边框／缩放／位置，侧栏收起、完全隐藏与恢复，窗口状态和截图。
-- [文件／Git／媒体](../skills/ai-terminal/references/viewing.md)：惰性文件树、分页阅读、PDF 只读预览、HTML 静态预览、Markdown 渲染、图片缩放、音视频播放及只读 Git。
+- [文件／Git／媒体](../skills/ai-terminal/references/viewing.md)：惰性文件树、分页阅读、PDF 只读预览、HTML 静态预览、Markdown 渲染、图片缩放、音视频播放、Git 差异和按块操作。用 `git blocks` 查询块编号和版本，再用 `git stage-block`、`git unstage-block` 或 `git restore-block` 操作指定块。还原会修改工作区，需明确授权并传入 `--force`。
 - [终端交互](../skills/ai-terminal/references/terminal.md)：显式视口读取、文字／按键／本地滚动、停止／重启和未读确认。
 
 这些接口使用现有原生实现；设置先校验再保存，立即生效。文件／Git／媒体异步排队，用 loading／error 和实际结果核实。CLI 不接管系统文件选择器、安装卸载、其他应用或用户的剪贴板，也不提供界面本就没有的 Git 写操作。命令完整列表见 `--help`。

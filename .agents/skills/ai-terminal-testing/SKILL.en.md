@@ -16,6 +16,10 @@ Open the interactive acceptance project with `.\scripts\windows\project.ps1 prev
 
 Run the same action from the desktop and ai-terminal-cli on isolated data and compare observable results. Cover invalid input, stale targets, older managers and redaction. Verify capabilities, --help, both versions of the public Skill and the preview checklist. A dialog opening alone does not establish parity.
 
+## Rust line coverage
+
+On Windows, follow the [script instructions](../../../scripts/README.en.md#rust-line-coverage) to install the LLVM tools and cargo-llvm-cov. Run `.\scripts\windows\project.ps1 coverage` and check covered lines, total lines and file scope in `output/coverage/summary.md`. Failed tests or a report with no measurable lines must fail without an estimate. The public badge only updates after both checks pass on the current main push.
+
 ## Additional acceptance checks
 
 Sidebar hover emoji: `cargo test --offline --locked --test ui_text --test sidebar_interaction` checks original multiline content, complete graphemes, native color textures and narrow wrapping. Build/run sidebar_tooltip_probe as documented in scripts/README.md; visually review six native expanded/collapsed and two header captures at 100%/114%/200% and verify clean exit. Names, long paths, groups and status hints are fixed fixtures; no PTY, Agent/model, user configuration or system input injection. Synthetic hover does not establish real Agent-task acceptance.
@@ -165,7 +169,7 @@ Native media: build `cargo build --offline --locked --release --example media_pr
 
 Management tests: cargo test --offline --locked --test control and --bin ai-terminal app::control::tests cover authentication, loopback restriction, complete-plan validation, save failure, receipt deduplication and retained real PTY identity. Build --bins before native App tests. scripts/README.en.md documents cli_probe: real external CLI, production App, isolated data and a local Agent stand-in, including minimized management, caller identity, two screenshots and owned-process cleanup; this is not a real model turn. Windows/POSIX skill-package and verify-skills actions read back standalone archives.
 
-cli_probe native-control coverage uses the real external CLI for minimized settings, 50% floating transparency, preserved PTY PID, file pagination/Markdown/images, synthetic muted WAV playback/pause/seek, read-only Git, explicit fixture input and stop/restart. New commands execute in App::logic; read contents never enter receipts. Never reacquire Context locks inside ctx.input.
+cli_probe native-control coverage uses the real external CLI for minimized settings, 50% floating transparency, preserved PTY PID, file pagination/Markdown/images, synthetic muted WAV playback/pause/seek, Git queries, block staging, unstaging, restoration and stale revision rejection, explicit fixture input and stop/restart. New commands execute in App::logic; read contents never enter receipts. Never reacquire Context locks inside ctx.input.
 
 Resume regressions distinguish manager/Agent IDs, reject argument injection and preserve the original live PTY. cli_probe's stand-in asserts actual resume arguments and the exact conversation ID; it is not real history restoration. Panel regressions cover Files/Git/closed across three sessions, metadata changes, save/reload and legacy-global migration; native probe screenshots verify switched layouts. Skill archive tests cover inconsistent versions, content tampering and legacy compatibility.
 

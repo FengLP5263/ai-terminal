@@ -1138,3 +1138,274 @@ fn file_and_git_tabs_keep_distinct_revisions_and_restore_a_session() {
     view.close_document(&ctx, &mut files, Some(&mut git), false);
     assert!(!view.has_documents() && files.file.is_none());
 }
+
+#[test]
+fn block_edits_preserve_staging_and_reject_stale_worktrees() {
+    use git::BlockAction::*;
+    let repo = Repo::new();
+    repo.run(&["config", "core.autocrlf", "false"]);
+    let name = "docs/中文 sample.txt";
+    repo.write(name, "A\nsame\nold\nsame\nold\n");
+    repo.commit("base");
+    let work = "a\nextra\nsame\nold\nsame\nnew";
+    repo.write(name, work);
+    let changes = || {
+        git::read_worktree_patch(repo.dir(), name)
+            .unwrap()
+            .changes
+            .unwrap()
+    };
+    let edit = |id, op| git::apply_block(repo.dir(), name, &changes().revision, id, op).unwrap();
+    let initial = changes();
+    assert_eq!(initial.blocks.len(), 2);
+    edit(1, Stage);
+    assert_eq!(
+        repo.run(&["show", &format!(":{name}")]),
+        "a\nextra\nsame\nold\nsame\nold"
+    );
+    assert!(git::apply_block(repo.dir(), name, &initial.revision, 2, Stage).is_err());
+    edit(2, Stage);
+    assert_eq!(repo.run(&["show", &format!(":{name}")]), work);
+    edit(1, Unstage);
+    assert_eq!(
+        repo.run(&["show", &format!(":{name}")]),
+        "A\nsame\nold\nsame\nnew"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.dir().join(name)).unwrap(),
+        work
+    );
+    edit(1, Restore);
+    assert_eq!(
+        std::fs::read_to_string(repo.dir().join(name)).unwrap(),
+        "A\nsame\nold\nsame\nnew"
+    );
+    let stale = changes();
+    repo.write(name, "edited elsewhere\n");
+    assert!(git::apply_block(repo.dir(), name, &stale.revision, 1, Restore).is_err());
+    assert_eq!(
+        std::fs::read_to_string(repo.dir().join(name)).unwrap(),
+        "edited elsewhere\n"
+    );
+}
+
+#[test]
+fn block_edits_handle_new_deleted_and_overlapping_changes() {
+    use git::BlockAction::*;
+    let repo = Repo::new();
+    // An LF-only working file is valid even if --no-index emits a CRLF warning.
+    repo.run(&["config", "core.autocrlf", "true"]);
+    let name = "new file.txt";
+    let changes = || {
+        git::read_worktree_patch(repo.dir(), name)
+            .unwrap()
+            .changes
+            .unwrap()
+    };
+    let edit = |op| git::apply_block(repo.dir(), name, &changes().revision, 1, op).unwrap();
+    repo.write(name, "ü\ntext\n");
+    edit(Stage);
+    assert_eq!(repo.run(&["show", ":new file.txt"]), "ü\ntext");
+    edit(Unstage);
+    assert!(repo.run(&["ls-files"]).is_empty());
+    repo.run(&["config", "core.autocrlf", "false"]);
+    repo.commit("base");
+    repo.write(name, "in index\ntext\n");
+    repo.run(&["add", name]);
+    repo.write(name, "other\ntext\n");
+    assert_eq!(changes().blocks[0].index_action, None);
+    assert!(git::apply_block(repo.dir(), name, &changes().revision, 1, Stage).is_err());
+    edit(Restore);
+    assert_eq!(repo.run(&["show", ":new file.txt"]), "in index\ntext");
+    repo.run(&["add", name]);
+    std::fs::remove_file(repo.dir().join(name)).unwrap();
+    edit(Stage);
+    assert!(repo.run(&["ls-files"]).is_empty());
+    edit(Unstage);
+    edit(Restore);
+    assert_eq!(
+        std::fs::read_to_string(repo.dir().join(name)).unwrap(),
+        "ü\ntext\n"
+    );
+}
+
+#[test]
+fn split_block_tools_stay_aligned_and_apply_only_on_release() {
+    use ai_terminal::{
+        appearance,
+        git_ui::diff,
+        i18n::{self, Language},
+    };
+    use egui::{Event, Pos2, Rect, Shape, vec2};
+    let repo = Repo::new();
+    let name = "sample.txt";
+    repo.run(&["config", "core.autocrlf", "false"]);
+    repo.write(name, "before\nmiddle\nafter\n");
+    repo.commit("original");
+    let work = "before\nalpha\nbeta\ngamma\nmiddle\nafter\n";
+    repo.write(name, work);
+    let text = |out: &egui::FullOutput, label: &str| {
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == label => {
+                    Some(Rect::from_min_size(t.pos, t.galley.size()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let icons = |out: &egui::FullOutput| {
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Rect(r)
+                    if (r.rect.width() - 20.).abs() < 0.01
+                        && (r.rect.height() - 36.).abs() < 0.01 =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut expected = git::BlockAction::Stage;
+    for (zoom, language) in [(1.0, Language::En), (1.14, Language::ZhCn)] {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        i18n::apply(&ctx, language);
+        ctx.set_zoom_factor(zoom);
+        let mut client = GitClient::new(ctx.clone());
+        client.snapshot = Some(Arc::new(repo.snapshot()));
+        let patch = git::read_worktree_patch(repo.dir(), name).unwrap();
+        assert_eq!(
+            patch.changes.as_ref().unwrap().blocks[0].index_action,
+            Some(expected)
+        );
+        client.patch = Some(git::PatchResult {
+            source: git::PatchSource::WorkingTree,
+            path: name.into(),
+            data: Some(Arc::new(patch)),
+            loading: false,
+            error: None,
+        });
+        let frame = |client: &mut GitClient, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1250., 520.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    diff::show_current(ui, client);
+                },
+            )
+        };
+        let click = |pos, pressed| {
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        frame(&mut client, vec![]);
+        let start = frame(&mut client, vec![]);
+        assert!(icons(&start).is_empty());
+        let beta = text(&start, "beta");
+        let stripes=start.shapes.iter().filter(|s|matches!(&s.shape,Shape::LineSegment{points:[a,b],..} if (a.y-b.y).abs()>10. && (a.x-b.x).abs()>10. && a.x<beta.left())).count();
+        assert!(stripes > 10, "missing hatching");
+        let hover = frame(&mut client, vec![Event::PointerMoved(beta.center())]);
+        let tools = icons(&hover);
+        assert_eq!(tools.len(), 1);
+        let toolbar = tools[0];
+        let buttons = [
+            toolbar.with_max_y(toolbar.center().y),
+            toolbar.with_min_y(toolbar.center().y),
+        ];
+        assert!((buttons[0].bottom() - beta.center().y).abs() < 4.);
+        for rect in &buttons {
+            let pos = rect.center();
+            for events in [vec![Event::PointerMoved(pos)], vec![], click(pos, true)] {
+                let out = frame(&mut client, events);
+                assert_eq!(icons(&out), tools);
+                assert_eq!(text(&out, "beta"), beta);
+                assert!(client.block_result.is_none());
+            }
+            frame(&mut client, click(pos, false));
+            if rect == &buttons[0] {
+                assert!(client.block_result.is_none());
+                let modal = frame(&mut client, vec![]);
+                text(&modal, i18n::tr(&ctx, "还原此块？", "Restore this block?"));
+                frame(
+                    &mut client,
+                    vec![Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                );
+                let gone = frame(&mut client, vec![Event::PointerGone]);
+                assert!(icons(&gone).is_empty());
+                frame(&mut client, vec![Event::PointerMoved(beta.center())]);
+            }
+        }
+        let result = client.block_result.as_ref().expect("index action queued");
+        assert_eq!(result.action, expected);
+        assert!(result.pending);
+        let deadline = Instant::now() + Duration::from_secs(25);
+        while client.block_result.as_ref().unwrap().pending {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(15));
+            client.poll();
+        }
+        assert_eq!(client.block_result.as_ref().unwrap().error, None);
+        assert_eq!(
+            std::fs::read_to_string(repo.dir().join(name)).unwrap(),
+            work
+        );
+        expected = git::BlockAction::Unstage;
+    }
+    assert!(repo.run(&["diff", "--cached"]).is_empty());
+}
+
+#[test]
+fn block_edits_keep_crlf_and_adjacent_context_for_insertions_and_deletions() {
+    use git::BlockAction::*;
+    let repo = Repo::new();
+    repo.run(&["config", "core.autocrlf", "false"]);
+    let name = "dir/changes.txt";
+    let original = "\u{feff}one\r\nsame\r\nremoved\r\nsame\r\nlast";
+    repo.write(name, original);
+    repo.commit("base");
+    repo.write(name, "\u{feff}one\r\nadded\r\nsame\r\nsame\r\nlast");
+    let edit = |id, op| {
+        let changes = git::read_worktree_patch(repo.dir(), name)
+            .unwrap()
+            .changes
+            .unwrap();
+        git::apply_block(&repo.dir().join("dir"), name, &changes.revision, id, op).unwrap()
+    };
+    edit(2, Stage);
+    assert_eq!(
+        repo.run(&["show", ":dir/changes.txt"]),
+        "\u{feff}one\r\nsame\r\nsame\r\nlast"
+    );
+    edit(1, Stage);
+    edit(2, Unstage);
+    assert_eq!(
+        repo.run(&["show", ":dir/changes.txt"]),
+        "\u{feff}one\r\nadded\r\nsame\r\nremoved\r\nsame\r\nlast"
+    );
+    edit(2, Restore);
+    edit(1, Restore);
+    assert_eq!(
+        std::fs::read_to_string(repo.dir().join(name)).unwrap(),
+        original
+    );
+}

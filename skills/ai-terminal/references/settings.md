@@ -4,9 +4,16 @@
 
 这些命令要求 0.14.0-preview.2 或更新的管理器。先运行 `instance capabilities`，确认 `capabilities.native_controls=true`。新 CLI 对较旧管理器返回 unsupported_command；不要因为设置失败重建会话。
 
+先运行 `ai-terminal-cli instance capabilities`。`capabilities.git_diff_layout` 为 true 时可用 `--git-diff-layout side_by_side|inline` 设置所有会话的差异视图，默认并排。`capabilities.preview_settings` 为 true 时可用 `--pasted-image-preview` 和 `--html-network-access` 切换粘贴图片预览和 HTML 交互预览联网。旧管理器缺少对应能力时，跳过该操作。
+
+用 `ai-terminal-cli settings show` 核对 `settings.git_diff_layout`、`settings.pasted_image_preview` 和 `settings.html_network_access`。窗口过窄时临时显示行内差异，保存的布局不变。
+
 ```powershell
 ai-terminal-cli settings show
 ai-terminal-cli settings fonts
+ai-terminal-cli settings set --git-diff-layout side_by_side
+ai-terminal-cli settings set --pasted-image-preview true --html-network-access false
+ai-terminal-cli settings show
 ai-terminal-cli floating set --enabled true --transparency 50 --border true
 ai-terminal-cli floating set --scale 142
 ai-terminal-cli floating center
@@ -17,6 +24,8 @@ ai-terminal-cli sidebar show
 ai-terminal-cli sidebar set --width 220
 ai-terminal-cli settings set --language zh_cn --font jetbrains_mono --scale 114
 ```
+
+在「设置 → 浮窗」拖动滑杆或点击右侧百分比直接输入数值。用 `ai-terminal-cli floating set --scale 125 --transparency 65` 设置相同的百分比，再用 `ai-terminal-cli settings show` 核对 `floating_scale_percent` 和 `floating_transparency_percent`。
 
 `sidebar hide` 收起为头像栏，`sidebar show` 展开完整侧栏。仅在 `settings show` 包含 `sidebar_hidden` 时使用 `--sidebar-hidden`。设为 true 完全隐藏侧栏，设为 false 恢复隐藏前的布局。
 
@@ -30,7 +39,7 @@ ai-terminal-cli settings set --language zh_cn --font jetbrains_mono --scale 114
 {"floating_enabled":true,"floating_transparency_percent":50,"floating_border":true,"ui_scale_percent":114,"terminal_font":"jetbrains_mono","language":"zh_cn"}
 ```
 
-其他字段为 sidebar_collapsed、sidebar_hidden、sidebar_width、floating_scale_percent、floating_position_pixels（双元素数组）、floating_center；后两者互斥。整份补丁校验、保存成功后立即应用，保留会话与进程。`settings reset` 重置全部界面偏好，应只在用户要求恢复默认时使用；不会删除会话或重做桌面快捷方式。
+其他字段为 git_diff_layout、pasted_image_preview、html_network_access、sidebar_collapsed、sidebar_hidden、sidebar_width、floating_scale_percent、floating_position_pixels（双元素数组）、floating_center；后两者互斥。整份补丁校验、保存成功后立即应用，保留会话与进程。`settings reset` 重置全部界面偏好，应只在用户要求恢复默认时使用；不会删除会话或重做桌面快捷方式。
 
 ```powershell
 ai-terminal-cli window show

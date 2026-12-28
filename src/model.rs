@@ -118,6 +118,14 @@ pub struct SessionSpec {
     pub color: Option<SessionColor>,
 }
 
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GitDiffLayout {
+    #[default]
+    SideBySide,
+    Inline,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct UiSettings {
@@ -128,6 +136,7 @@ pub struct UiSettings {
     pub terminal_font: crate::font_choice::FontChoice,
     pub pasted_image_preview: bool,
     pub html_network_access: bool,
+    pub git_diff_layout: GitDiffLayout,
     pub git_panel_open: bool,
     pub project_files_open: bool,
     pub ui_scale: f32,
@@ -151,6 +160,7 @@ impl Default for UiSettings {
             terminal_font: crate::font_choice::FontChoice::default(),
             pasted_image_preview: false,
             html_network_access: false,
+            git_diff_layout: GitDiffLayout::default(),
             git_panel_open: false,
             project_files_open: false,
             ui_scale: 1.0,
@@ -466,6 +476,8 @@ mod tests {
         assert_eq!(workspace.last_directory, None);
         let mut workspace = workspace;
         workspace.ui.sidebar_collapsed = true;
+        assert_eq!(workspace.ui.git_diff_layout, GitDiffLayout::SideBySide);
+        workspace.ui.git_diff_layout = GitDiffLayout::Inline;
         workspace.ui.pasted_image_preview = true;
         assert!(!workspace.ui.html_network_access);
         workspace.ui.html_network_access = true;

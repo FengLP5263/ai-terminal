@@ -7,7 +7,15 @@ pub(crate) use navigation::{
     heading_breadcrumbs, preview_action,
 };
 pub(crate) use scroll::{scroll, scroll_rows, scroll_viewport, scrollable_combo};
+pub const WORKSPACE_INSET: i8 = 12;
 pub const CONTROL: f32 = 32.0;
+pub const TAB_GAP: f32 = 2.0;
+pub const TAB_HEIGHT: f32 = 36.0;
+
+pub(crate) fn tab_divider(ui: &egui::Ui) -> Stroke {
+    Stroke::new(1.0 / ui.pixels_per_point(), Color32::from_rgb(48, 48, 45))
+}
+
 pub const ACTION_ICON: f32 = 16.0;
 pub const SIDEBAR_ICON_WIDTH: f32 = 13.0;
 pub const AVATAR: f32 = 32.0;
@@ -422,6 +430,10 @@ pub fn rail_button(ui: &mut egui::Ui, id: egui::Id, icon: ActionIcon, label: &st
     sidebar_button(ui, id, icon, label, true)
 }
 
+pub(crate) fn sidebar_button_size(rail: bool) -> f32 {
+    if rail { RAIL_ROW } else { CONTROL }
+}
+
 pub(crate) fn sidebar_button(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -429,7 +441,7 @@ pub(crate) fn sidebar_button(
     label: &str,
     rail: bool,
 ) -> Response {
-    let side = if rail { RAIL_ROW } else { CONTROL };
+    let side = sidebar_button_size(rail);
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
     let glyph = avatar_square(rect.center(), AVATAR_ICON, ui.pixels_per_point());
     action_button(ui, rect, id, label, rail, |painter, color| {

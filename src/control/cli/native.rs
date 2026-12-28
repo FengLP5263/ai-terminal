@@ -8,6 +8,8 @@ Native controls (require a manager with native_controls capability):
   settings show | fonts | reset
   settings set [--language system|zh_cn|en] [--font FONT_ID] [--scale 50..250]
       [--sidebar-collapsed true|false] [--sidebar-hidden true|false] [--sidebar-width 190..420]
+      [--git-diff-layout side_by_side|inline]   Requires git_diff_layout
+      [--pasted-image-preview true|false] [--html-network-access true|false]
       [--floating-enabled true|false] [--floating-border true|false]
       [--floating-scale 50..250] [--floating-transparency 0..100]
       [--file SETTINGS_PATCH.json]
@@ -32,6 +34,11 @@ Native controls (require a manager with native_controls capability):
   git status | files | history | commit | diff [--offset N --limit N]
   git refresh | more | inspect --commit FULL_SHA
   git open-diff --path RELATIVE [--commit FULL_SHA] | close-diff
+  git blocks [--offset N --limit N]         Read block IDs, revision and last operation
+  git stage-block --block N --revision TOKEN
+  git unstage-block --block N --revision TOKEN
+  git restore-block --block N --revision TOKEN --force   Replace this block from HEAD
+  Block edits require git_blocks. Query git blocks until block_result.pending is false.
   terminal read ID [--offset N --limit N]    Explicit current-viewport text only
   terminal write ID --text TEXT|--file PATH|- [--submit]
   terminal key ID --key enter|escape|tab|backspace|up|down|left|right|home|end|
@@ -39,6 +46,7 @@ Native controls (require a manager with native_controls capability):
   terminal scroll ID --lines N|--offset N    Local history; never sends mouse/key input
   session stop ID [--force] | restart ID [--force] | acknowledge ID
 
+Preview switches require preview_settings. Changing HTML network access ends the active interactive preview.
 Percentages are human percentages: --transparency 50 means 50% transparent.
 Main/floating scale and position remain independent. Settings validate before save.
 File/Git I/O is asynchronous: loading=true means queued; query again after it settles.
@@ -107,6 +115,20 @@ fn settings(args: &mut Args) -> ApiResult<SettingsPatch> {
     }
     if let Some(v) = flag_float(args, "sidebar-width")? {
         p.sidebar_width = Some(v);
+    }
+    if let Some(v) = args.take("git-diff-layout") {
+        use crate::model::GitDiffLayout;
+        p.git_diff_layout = Some(match v.as_str() {
+            "side_by_side" => GitDiffLayout::SideBySide,
+            "inline" => GitDiffLayout::Inline,
+            _ => return Err(invalid("Use side_by_side or inline for --git-diff-layout")),
+        });
+    }
+    if let Some(v) = flag_bool(args, "pasted-image-preview")? {
+        p.pasted_image_preview = Some(v);
+    }
+    if let Some(v) = flag_bool(args, "html-network-access")? {
+        p.html_network_access = Some(v);
     }
     if let Some(v) = flag_bool(args, "floating-enabled")? {
         p.floating_enabled = Some(v);
@@ -268,7 +290,7 @@ pub(super) fn parse(args: &mut Args) -> ApiResult<Option<(Action, usize)>> {
                 _ => None,
             },
         },
-        ("git", "status" | "files" | "history" | "commit" | "diff") => Action::GitShow {
+        ("git", "status" | "files" | "history" | "commit" | "diff" | "blocks") => Action::GitShow {
             section: serde_json::from_value(serde_json::json!(verb)).unwrap(),
             offset: number(args.take("offset"), 0)?,
             limit: number(args.take("limit"), 100)?,
@@ -283,6 +305,29 @@ pub(super) fn parse(args: &mut Args) -> ApiResult<Option<(Action, usize)>> {
             commit: args.take("commit"),
         },
         ("git", "close-diff") => Action::GitCloseDiff,
+        ("git", "stage-block" | "unstage-block" | "restore-block") => {
+            use crate::git::BlockAction;
+            let action = match verb.as_str() {
+                "stage-block" => BlockAction::Stage,
+                "unstage-block" => BlockAction::Unstage,
+                _ => BlockAction::Restore,
+            };
+            let force = action == BlockAction::Restore && args.yes("force");
+            let revision = args.required("revision")?;
+            let block = number(args.take("block"), 0)?;
+            if block == 0 || revision.is_empty() {
+                return Err(invalid("Use a block ID and revision from git blocks"));
+            }
+            if action == BlockAction::Restore && !force {
+                return Err(invalid("Restoring a block requires --force"));
+            }
+            Action::GitBlock {
+                action,
+                revision,
+                block,
+                force,
+            }
+        }
         ("terminal", "read") => {
             count = 3;
             Action::TerminalRead {

@@ -51,8 +51,18 @@ ai-terminal-cli panel open files
 ai-terminal-cli file open --path README.md
 ```
 
+Run `ai-terminal-cli instance capabilities` first. When `capabilities.git_diff_layout` is true, use `--git-diff-layout side_by_side|inline` to set the diff layout for all sessions. The default is side by side. When `capabilities.preview_settings` is true, use `--pasted-image-preview` and `--html-network-access` to control pasted image previews and network access for interactive HTML previews. Skip unsupported options on older managers.
+
+```powershell
+ai-terminal-cli settings set --git-diff-layout side_by_side
+ai-terminal-cli settings set --pasted-image-preview true --html-network-access false
+ai-terminal-cli settings show
+```
+
+Run `ai-terminal-cli settings show` to check `settings.git_diff_layout`, `settings.pasted_image_preview` and `settings.html_network_access`. Narrow panes temporarily show inline diffs without changing the saved layout.
+
 - [Settings/windows](../skills/ai-terminal/references/settings.en.md): all visible settings, floating enable/transparency/border/zoom/position, collapsing, hiding and restoring the sidebar, window state and capture.
-- [Files/Git/media](../skills/ai-terminal/references/viewing.en.md): lazy tree, paginated reads, read-only PDF previews, static HTML previews, rendered Markdown, image zoom, media playback and read-only Git.
+- [Files/Git/media](../skills/ai-terminal/references/viewing.en.md): lazy tree, paginated reads, read-only PDF previews, static HTML previews, rendered Markdown, image zoom, media playback, Git diffs and block operations. Use `git blocks` to get the block ID and revision for `git stage-block`, `git unstage-block` or `git restore-block`. Restore changes the working tree and requires explicit authorization and `--force`.
 - [Terminal interaction](../skills/ai-terminal/references/terminal.en.md): explicit viewport reads, text/keys/local scrolling, stop/restart and unread acknowledgement.
 
 Commands reuse native implementations. Settings validate/save before immediate application. Files/Git/media queue asynchronous work; inspect loading/error and actual results. The CLI does not operate system file pickers, installation/uninstallation, other applications or the user's clipboard, and adds no Git writes absent from the GUI. See `--help` for the complete command list.

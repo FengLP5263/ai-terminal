@@ -51,9 +51,21 @@ impl Shared {
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BlockResult {
+    pub path: String,
+    pub revision: String,
+    pub id: usize,
+    pub action: super::BlockAction,
+    pub pending: bool,
+    pub error: Option<String>,
+}
+
 /// One active repository, one coalesced request/result slot, event-driven updates.
 pub struct GitClient {
     inspector: Inspector,
+    block_task: Option<mpsc::Receiver<Result<(), GitError>>>,
+    pub block_result: Option<BlockResult>,
     patch_reader: super::patch::Reader,
     pub patch: Option<super::PatchResult>,
     pub inspection: Option<Inspection>,
@@ -200,6 +212,8 @@ impl GitClient {
             .expect("Git worker thread");
         Self {
             inspector,
+            block_task: None,
+            block_result: None,
             patch_reader,
             patch: None,
             inspection: None,
@@ -221,6 +235,7 @@ impl GitClient {
         self.directory = directory.map(Path::to_owned);
         self.inspector.clear();
         self.inspection = None;
+        self.block_result = None;
         self.close_patch();
         self.snapshot = None;
         self.error = None;
@@ -343,8 +358,76 @@ impl GitClient {
         self.patch_reader.clear();
         self.patch = None;
     }
+    pub fn change_block(
+        &mut self,
+        ctx: &egui::Context,
+        revision: &str,
+        id: usize,
+        action: super::BlockAction,
+    ) -> Result<(), GitError> {
+        let busy = || GitError::Command("Wait for a current working-tree diff".into());
+        if self.block_task.is_some() || self.loading {
+            return Err(busy());
+        }
+        let snapshot = self.snapshot.as_ref().ok_or_else(busy)?;
+        let patch = self
+            .patch
+            .as_ref()
+            .filter(|p| {
+                !p.loading && p.error.is_none() && p.source == super::PatchSource::WorkingTree
+            })
+            .ok_or_else(busy)?;
+        let changes = patch
+            .data
+            .as_ref()
+            .and_then(|p| p.changes.as_ref())
+            .ok_or_else(busy)?;
+        changes.validate(revision, id, action)?;
+        let root = snapshot.root.clone();
+        let result = BlockResult {
+            path: patch.path.clone(),
+            revision: revision.into(),
+            id,
+            action,
+            pending: true,
+            error: None,
+        };
+        let task = result.clone();
+        let ctx = ctx.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("git-change-block".into())
+            .spawn(move || {
+                let result = super::apply_block(&root, &task.path, &task.revision, id, action);
+                let _ = tx.send(result);
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+            })
+            .map_err(|e| GitError::Command(e.to_string()))?;
+        self.block_task = Some(rx);
+        self.block_result = Some(result);
+        Ok(())
+    }
+
+    fn poll_block(&mut self) -> bool {
+        let Some(rx) = &self.block_task else {
+            return false;
+        };
+        let result = match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err(GitError::Cancelled),
+            Ok(result) => result,
+        };
+        self.block_task = None;
+        if let Some(status) = self.block_result.as_mut() {
+            status.pending = false;
+            status.error = result.err().map(|e| format!("{e:?}"));
+            self.refresh();
+        }
+        true
+    }
+
     pub fn poll(&mut self) -> bool {
-        let mut updated = false;
+        let mut updated = self.poll_block();
         if let Some(patch) = self.patch_reader.poll() {
             self.patch = Some(patch);
             updated = true;

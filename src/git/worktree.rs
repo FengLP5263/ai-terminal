@@ -53,38 +53,29 @@ pub(super) fn read_with(r: &Runner, directory: &Path, path: &str) -> Result<File
         &["ls-files", "--error-unmatch", "--", &literal],
         None,
     )?;
+    let mut raw = None;
     let mut view = if head.success && tracked.success {
-        let bytes = r.checked(
-            &root,
-            &[
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "--no-renames",
-                "--ignore-submodules=all",
-                "--src-prefix=a/",
-                "--dst-prefix=b/",
-                "--unified=20000",
-                "HEAD",
-                "--",
-                &literal,
-            ],
-        )?;
+        let bytes = super::blocks::diff(r, &root, path, "HEAD")?;
         let mut view = patch::parse(PatchSource::WorkingTree, path, &bytes)?;
         if !view.binary && !view.lines.iter().any(|l| l.kind == PatchKind::Hunk) {
             append_body(&mut view, &read_body(&root.join(path))?, PatchKind::Context)?;
         }
+        raw = Some(bytes);
         view
     } else {
         let mut view = patch::parse(PatchSource::WorkingTree, path, &[])?;
         let body = read_body(&root.join(path))?;
         // A staged deletion can leave the same path untracked. Compare both sides
         // rather than silently hiding the replacement file behind the index state.
+        let mut added = true;
         if head.success {
             let object = format!("{}:{path}", super::text(&head.data));
             let old = r.run(&root, &["cat-file", "blob", &object], None)?;
             if old.success {
+                added = false;
+                if !file.exists() {
+                    raw = super::blocks::diff(r, &root, path, "--cached").ok();
+                }
                 if old.data == body {
                     append_body(&mut view, &body, PatchKind::Context)?;
                 } else {
@@ -96,6 +87,19 @@ pub(super) fn read_with(r: &Runner, directory: &Path, path: &str) -> Result<File
             }
         } else {
             append_body(&mut view, &body, PatchKind::Added)?;
+        }
+        if added
+            && !view.binary
+            && !view.partial
+            && !body.is_empty()
+            && let Ok(bytes) = super::blocks::diff(r, &root, path, "--no-index")
+            && let Ok(mut preview) = patch::parse(PatchSource::WorkingTree, path, &bytes)
+        {
+            // Display the same snapshot that supplies the block revision, even
+            // if a new file was rewritten between the filesystem and Git reads.
+            preview.lines.retain(|line| line.kind == PatchKind::Added);
+            view = preview;
+            raw = Some(bytes);
         }
         view
     };
@@ -111,7 +115,16 @@ pub(super) fn read_with(r: &Runner, directory: &Path, path: &str) -> Result<File
     if view.binary {
         view.lines.clear();
     }
-    patch::finish(r, view)
+    let mut view = patch::finish(r, view)?;
+    if !view.binary
+        && !view.partial
+        && !view.presentation.rows.is_empty()
+        && let Some(bytes) = raw.filter(|data| !data.is_empty())
+        && let Ok(changes) = super::Changes::read(r, &root, path, &head.data, bytes)
+    {
+        view.changes = Some(std::sync::Arc::new(changes));
+    }
+    Ok(view)
 }
 
 fn read_body(file: &Path) -> Result<Vec<u8>, GitError> {

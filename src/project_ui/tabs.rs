@@ -9,6 +9,7 @@ use crate::{
     sidebar::Icons,
     ui_text,
 };
+use chrome::{TAB_HEIGHT, tab_divider};
 use std::path::{Path, PathBuf};
 
 pub struct SessionTab<'a> {
@@ -19,10 +20,10 @@ pub struct SessionTab<'a> {
     pub icons: &'a Icons,
 }
 
-const TAB_HEIGHT: f32 = 36.0;
-const TAB_WIDTH: f32 = 136.0;
+const MAX_TAB_WIDTH: f32 = 300.0;
+const TITLE_OFFSET: f32 = 28.0;
+const TITLE_GAP: f32 = 5.0;
 const CLOSE_WIDTH: f32 = 26.0;
-const TAB_ACTIVE: egui::Color32 = egui::Color32::from_rgb(37, 44, 51);
 const TAB_PRESSED: egui::Color32 = egui::Color32::from_rgb(45, 73, 99);
 
 fn tab_icon(rect: egui::Rect) -> egui::Rect {
@@ -471,19 +472,7 @@ impl Tabs {
         let spacing = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
         let height = TAB_HEIGHT;
-        // Keep every tab on the same grid, allowing for revision badges
-        // when comparisons are open and reserving room for one file on narrow panes.
-        let preferred = if self
-            .entries
-            .iter()
-            .any(|tab| matches!(tab.target, Target::Diff(..)))
-        {
-            TAB_WIDTH + 40.0
-        } else {
-            TAB_WIDTH
-        };
         let available = band.width().max(1.0);
-        let width = preferred.min((available * 0.5).max(88.0));
         let divider = tab_divider(ui);
         ui.painter().rect_filled(
             egui::Rect::from_min_size(band.min, egui::vec2(band.width(), height)),
@@ -494,15 +483,11 @@ impl Tabs {
             .hline(band.x_range(), band.top() + height, divider);
         let owner = session.as_ref().map(|s| s.id);
         let session_width = session.map_or(0.0, |session| {
-            let compact = available < 2.0 * 88.0;
-            let size = egui::vec2(if compact { height } else { width }, height);
-            let rect = egui::Rect::from_min_size(band.min, size);
-            if session_tab(ui, session, self.active.is_none(), rect, divider)
-                && self.active.is_some()
-            {
+            let (width, clicked) = session_tab(ui, session, self.active.is_none(), band, divider);
+            if clicked && self.active.is_some() {
                 action = Some(TabAction::Select(None));
             }
-            size.x
+            width
         });
         let tab_width = (available - session_width).max(1.0);
         let resized = self
@@ -535,14 +520,7 @@ impl Tabs {
                     .auto_shrink([false, true]),
                 |ui| {
                     ui.horizontal(|ui| {
-                        if let Some(change) = self.row(
-                            ui,
-                            client,
-                            patch,
-                            editors,
-                            viewport,
-                            egui::vec2(width, height),
-                        ) {
+                        if let Some(change) = self.row(ui, client, patch, editors, viewport) {
                             action = Some(change);
                         }
                     });
@@ -563,7 +541,6 @@ impl Tabs {
         patch: Option<&PatchResult>,
         editors: &super::edit::Editors,
         viewport: egui::Rect,
-        size: egui::Vec2,
     ) -> Option<TabAction> {
         let root = client.root.as_deref();
         let font = super::navigation_font(ui);
@@ -572,7 +549,15 @@ impl Tabs {
         let mut action = None;
         ui.spacing_mut().item_spacing.x = 0.0;
 
-        let drag = self.drag_preview(ui, viewport, size);
+        // Measure once, independently of hover, dirty and active states. The
+        // same layout drives painting, hit testing and drag insertion.
+        let limit = viewport.width().clamp(88.0, MAX_TAB_WIDTH);
+        let layouts: Vec<_> = self
+            .entries
+            .iter()
+            .map(|tab| tab.layout(ui, &font, limit))
+            .collect();
+        let drag = self.drag_preview(ui, viewport, &layouts);
         let reveal = drag.is_none() && std::mem::take(&mut self.reveal);
         if let Some(preview) = drag
             && preview.dropped
@@ -585,7 +570,8 @@ impl Tabs {
             let active = self.active == Some(index);
             let name = tab.target.label();
 
-            let (_, rect) = ui.allocate_space(size);
+            let layout = &layouts[index];
+            let (_, rect) = ui.allocate_space(egui::vec2(layout.width, TAB_HEIGHT));
             let mut open_rect = rect;
             open_rect.max.x -= CLOSE_WIDTH;
             let button = ui.interact(
@@ -615,7 +601,7 @@ impl Tabs {
             {
                 preview.paint_gap(ui, rect);
                 let floating = preview.foreground(ui);
-                tab.paint(&floating, preview.rect, &name, &font, true);
+                tab.paint(&floating, preview.rect, layout, font.size, true);
                 let hit = hit.translate(preview.rect.min - rect.min);
                 super::paint_close_indicator(&floating, hit, unsaved, active, false);
                 continue;
@@ -623,7 +609,7 @@ impl Tabs {
             let hovered = drag.is_none() && ui.rect_contains_pointer(rect);
             let pressed = drag.is_none() && tab_pressed(&button);
             paint_tab(ui, rect, active, pressed, hovered, divider);
-            tab.paint(ui, rect, &name, &font, active || pressed);
+            tab.paint(ui, rect, layout, font.size, active || pressed);
             if drag.is_some() {
                 super::paint_close_indicator(ui, hit, unsaved, active, false);
                 continue;
@@ -685,11 +671,10 @@ impl Tabs {
     }
 }
 
-fn tab_divider(ui: &egui::Ui) -> egui::Stroke {
-    egui::Stroke::new(
-        1.0 / ui.pixels_per_point(),
-        egui::Color32::from_rgb(48, 48, 45),
-    )
+struct TabLayout {
+    width: f32,
+    title: std::sync::Arc<egui::Galley>,
+    badge: Option<std::sync::Arc<egui::Galley>>,
 }
 
 impl Tab {
@@ -701,21 +686,8 @@ impl Tab {
         }
     }
 
-    // Both the strip and the moving tab use the original icon, name and revision.
-    fn paint(
-        &self,
-        ui: &egui::Ui,
-        rect: egui::Rect,
-        name: &str,
-        font: &egui::FontId,
-        bright: bool,
-    ) {
+    fn layout(&self, ui: &egui::Ui, font: &egui::FontId, limit: f32) -> TabLayout {
         let locale = i18n::locale(ui.ctx());
-        let width = rect.width();
-        let path = self.path();
-        let mut open_rect = rect;
-        open_rect.max.x -= CLOSE_WIDTH;
-        let close_width = CLOSE_WIDTH;
         let badge = match &self.target {
             Target::File(_) | Target::Terminal { .. } => None,
             Target::Diff(PatchSource::Commit(id), _) => Some(id.chars().take(7).collect()),
@@ -727,40 +699,56 @@ impl Tab {
             ui.painter()
                 .layout_no_wrap(text, font.clone(), chrome::SECONDARY)
         })
-        .filter(|badge| width - close_width - badge.size().x >= 68.0);
-        let badge_width = badge.as_ref().map_or(0.0, |g| g.size().x + 8.0);
-        let padding = 32.0 + close_width + badge_width;
+        .filter(|badge| limit - CLOSE_WIDTH - badge.size().x >= 68.0);
+        let badge_width = badge.as_ref().map_or(0.0, |g| g.size().x.ceil() + 8.0);
+        let padding = TITLE_OFFSET + TITLE_GAP + CLOSE_WIDTH + badge_width;
+        let title = ui_text::layout_font_rows(
+            ui.ctx(),
+            &self.target.label(),
+            font.clone(),
+            egui::Color32::PLACEHOLDER,
+            limit - padding,
+            1,
+        );
+        TabLayout {
+            width: (padding + title.size().x.ceil()).clamp(74.0, limit),
+            title,
+            badge,
+        }
+    }
+
+    // Both the strip and the moving tab use the original icon, name and revision.
+    fn paint(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        layout: &TabLayout,
+        font_size: f32,
+        bright: bool,
+    ) {
+        let mut open_rect = rect;
+        open_rect.max.x -= CLOSE_WIDTH;
         let color = if bright {
             chrome::TEXT
         } else {
             chrome::SECONDARY
         };
-        let galley = ui_text::layout_font_rows(
-            ui.ctx(),
-            name,
-            font.clone(),
-            color,
-            (width - padding).max(1.0),
-            1,
-        );
         let icon = tab_icon(rect);
         if let Target::Terminal { shell, .. } = self.target {
             chrome::paint_shell(ui.painter(), icon, shell);
-        } else if let Some(path) = path {
+        } else if let Some(path) = self.path() {
             file_icons::icon(path.to_string_lossy().as_ref(), self.binary).paint(ui, icon);
         }
-        let label = egui::Rect::from_min_max(
-            egui::pos2(icon.right() + 5.0, rect.top()),
-            open_rect.max - egui::vec2(badge_width, 0.0),
-        );
-        let painter = ui.painter().with_clip_rect(label.intersect(ui.clip_rect()));
-        let pos = label.left_center() - egui::vec2(0.0, galley.size().y / 2.0);
-        painter.galley(pos, galley.clone(), color);
-        ui_text::paint_emoji(&painter, pos, &galley, font.size, color);
-        if let Some(badge) = badge {
+        let painter = ui
+            .painter()
+            .with_clip_rect(open_rect.intersect(ui.clip_rect()));
+        let pos = rect.left_center() + egui::vec2(TITLE_OFFSET, -layout.title.size().y / 2.0);
+        painter.galley(pos, layout.title.clone(), color);
+        ui_text::paint_emoji(&painter, pos, &layout.title, font_size, color);
+        if let Some(badge) = &layout.badge {
             let origin =
                 open_rect.right_center() - egui::vec2(badge.size().x + 3.0, badge.size().y / 2.0);
-            ui.painter().galley(origin, badge, chrome::SECONDARY);
+            painter.galley(origin, badge.clone(), chrome::SECONDARY);
         }
     }
 }
@@ -785,7 +773,7 @@ impl Tabs {
         &mut self,
         ui: &egui::Ui,
         viewport: egui::Rect,
-        size: egui::Vec2,
+        layouts: &[TabLayout],
     ) -> Option<DragPreview> {
         let ctx = ui.ctx();
         // Read the pressed tab before projecting the row, so even the first
@@ -818,22 +806,34 @@ impl Tabs {
             return None;
         }
         let pos = ui.input(|i| i.pointer.interact_pos())?;
+        let size = egui::vec2(layouts.get(drag.source)?.width, TAB_HEIGHT);
         let rect = egui::Rect::from_min_size(pos - drag.grab, size);
         let inside = viewport.contains(pos);
         if dropped && !inside {
             return None;
         }
-        // Fixed slot coordinates prevent feedback from the tabs that move aside.
+        // Compare against the midpoints with the source removed, so opening
+        // a gap cannot change the target while the pointer stays still.
         let start = ui.cursor().left();
-        let target = if inside {
-            (((rect.left() - start) / size.x).round() as usize).min(self.entries.len() - 1)
-        } else {
-            drag.source
-        };
+        let mut target = drag.source;
+        if inside {
+            target = 0;
+            let mut left = start;
+            for (index, layout) in layouts.iter().enumerate() {
+                if index == drag.source {
+                    continue;
+                }
+                if rect.left() < left + layout.width * 0.5 {
+                    break;
+                }
+                left += layout.width;
+                target += 1;
+            }
+        }
         if !dropped {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             if inside {
-                let end = start + self.entries.len() as f32 * size.x;
+                let end = start + layouts.iter().map(|l| l.width).sum::<f32>();
                 scroll_dragged_tab(ui, viewport, pos, start, end);
             }
         }
@@ -923,22 +923,18 @@ fn paint_tab(
     hovered: bool,
     divider: egui::Stroke,
 ) {
-    if pressed || active {
-        ui.painter().rect_filled(
-            rect.expand2(egui::vec2(0.0, divider.width / 2.0)),
-            0,
-            if pressed { TAB_PRESSED } else { TAB_ACTIVE },
-        );
-        // Only the tab whose contents are visible owns the top line.
-        if active {
-            ui.painter().hline(
-                rect.x_range(),
-                rect.top() + 1.0,
-                egui::Stroke::new(2.0, chrome::WORKING),
-            );
-        }
-    } else if hovered {
+    if pressed {
+        ui.painter().rect_filled(rect, 0, TAB_PRESSED);
+    } else if hovered && !active {
         ui.painter().rect_filled(rect, 0, chrome::HOVER);
+    }
+    // Keep the strip background visible. Only the current tab owns the top line.
+    if active {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top() + 1.0,
+            egui::Stroke::new(2.0, chrome::WORKING),
+        );
     }
     ui.painter()
         .vline(rect.right() - divider.width / 2.0, rect.y_range(), divider);
@@ -949,10 +945,27 @@ fn session_tab(
     ui: &mut egui::Ui,
     session: SessionTab<'_>,
     active: bool,
-    rect: egui::Rect,
+    band: egui::Rect,
     divider: egui::Stroke,
-) -> bool {
+) -> (f32, bool) {
     let name = session.name;
+    let font = super::navigation_font(ui);
+    // Pin the session while leaving room for a document on narrow panes.
+    let limit = (band.width() * 0.5).min(210.0);
+    let label = (limit >= 88.0).then(|| {
+        ui_text::layout_font_rows(
+            ui.ctx(),
+            name,
+            font.clone(),
+            egui::Color32::PLACEHOLDER,
+            limit - TITLE_OFFSET - 10.0,
+            1,
+        )
+    });
+    let width = label.as_ref().map_or(TAB_HEIGHT, |text| {
+        (TITLE_OFFSET + text.size().x.ceil() + 10.0).clamp(64.0, limit)
+    });
+    let rect = egui::Rect::from_min_size(band.min, egui::vec2(width, TAB_HEIGHT));
     let title = i18n::tr(ui.ctx(), "终端", "Terminal");
     let response = ui
         .interact(
@@ -975,28 +988,18 @@ fn session_tab(
     let pressed = tab_pressed(&response);
     paint_tab(ui, rect, active, pressed, hovered, divider);
     let mut icon = tab_icon(rect);
-    if rect.width() <= TAB_HEIGHT {
-        icon.set_center(rect.center());
-    } else {
-        let font = super::navigation_font(ui);
+    if let Some(label) = label {
         let color = if active || pressed {
             chrome::TEXT
         } else {
             chrome::SECONDARY
         };
-        let left = icon.right() + 5.0;
-        let label = ui_text::layout_font_rows(
-            ui.ctx(),
-            name,
-            font.clone(),
-            color,
-            rect.right() - left - 10.0,
-            1,
-        );
-        let pos = egui::pos2(left, rect.center().y - label.size().y * 0.5);
+        let pos = rect.left_center() + egui::vec2(TITLE_OFFSET, -label.size().y * 0.5);
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         painter.galley(pos, label.clone(), color);
         ui_text::paint_emoji(&painter, pos, &label, font.size, color);
+    } else {
+        icon.set_center(rect.center());
     }
     // The tab slot already matches a file icon. Only sidebar and floating discs need padding.
     let icon = chrome::avatar_square(icon.center(), icon.width(), ui.pixels_per_point());
@@ -1014,5 +1017,5 @@ fn session_tab(
     if response.clicked() {
         response.surrender_focus();
     }
-    response.clicked()
+    (width, response.clicked())
 }

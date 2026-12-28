@@ -677,7 +677,10 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                     action: Command::Info,
                 },
             )?;
-            use super::ImCommand;
+            use super::{
+                ImCommand,
+                actions::{Action, GitSection},
+            };
             use crate::sidebar::RemoteChannel;
             if let Command::Im {
                 action:
@@ -725,6 +728,41 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                 "im_gateway"
             } else if matches!(parsed.command, Command::Resume { .. }) {
                 "agent_resume"
+            } else if let Command::Native {
+                action: Action::SettingsSet { patch },
+            } = &parsed.command
+            {
+                for (requested, feature) in [
+                    (patch.git_diff_layout.is_some(), "git_diff_layout"),
+                    (
+                        patch.pasted_image_preview.is_some() || patch.html_network_access.is_some(),
+                        "preview_settings",
+                    ),
+                ] {
+                    if requested
+                        && !check
+                            .result
+                            .as_ref()
+                            .is_some_and(|v| v["capabilities"][feature] == true)
+                    {
+                        return Err(ApiError::new(
+                            "unsupported_command",
+                            format!("This manager does not support {feature}."),
+                        ));
+                    }
+                }
+                "native_controls"
+            } else if matches!(
+                parsed.command,
+                Command::Native {
+                    action: Action::GitBlock { .. }
+                        | Action::GitShow {
+                            section: GitSection::Blocks,
+                            ..
+                        }
+                }
+            ) {
+                "git_blocks"
             } else {
                 "native_controls"
             };

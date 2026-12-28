@@ -19,6 +19,10 @@ description: 验证 ai-terminal 的离线 Rust 回归、治理脚本、Windows �
 
 在隔离数据上用桌面和 ai-terminal-cli 执行同一操作并对比实际结果，覆盖无效参数、过期目标、旧管理器和敏感信息脱敏。检查能力项、--help、公开 Skill 中英文示例和预览覆盖清单。只打开弹窗不能算通过。
 
+## Rust 行覆盖率
+
+Windows 按[脚本说明](../../../scripts/README.md#rust-行覆盖率)安装 LLVM 工具和 cargo-llvm-cov，执行 `.\scripts\windows\project.ps1 coverage`。核对 `output/coverage/summary.md` 的覆盖行数、总行数和文件范围。测试失败或没有可测行时应返回失败，不能填入估算值。线上徽章只在当前 main 推送通过两项检查后更新。
+
 ## 其他验收项目
 
 侧栏悬停表情：`cargo test --offline --locked --test ui_text --test sidebar_interaction` 核对原始多行内容、完整字素簇、原生彩色纹理及窄宽度换行。构建／运行 sidebar_tooltip_probe 的命令见 scripts/README.md；目视检查展开／收起侧栏在 100%／114%／200% 的六张侧栏及两张顶部提示原生 PNG 及正常退出。名称、长路径、组名和状态均为固定样例；不创建 PTY、不启动 Agent／模型、不读用户配置或注入系统输入。合成悬停不能代替真实 Agent 任务验收。
@@ -180,7 +184,7 @@ Qoder 国际版启动：构建 `cargo build --offline --locked --release --bins 
 
 管理 CLI：cargo test --offline --locked --test control 与 --bin ai-terminal app::control::tests 覆盖认证、本机限定、整批校验、保存失败、回执去重和实际 PTY 身份保留。先 build --bins，再运行 App 原生测试。cli_probe 的完整命令见 scripts/README.md，使用真实外部 CLI、正式 App、隔离数据及本地 Agent 替身，核对最小化后台管理、调用者身份、两张截图和自身进程回收；不能称为真实模型回合。skill-package／verify-skills 同时在 Windows/POSIX 入口可用，独立 ZIP 回读验证。
 
-CLI 原生操作回归由 cli_probe 扩展覆盖：通过真实外部 CLI 核对最小化设置、浮窗 50% 透明度、原 PTY PID、文件分页／Markdown／图片、合成本地静音 WAV 播放／暂停／跳转、只读 Git、显式样例输入和停止／重启。新增原生命令必须走 App::logic，读取内容不写回执，不能在 ctx.input 内再次获取 Context 锁。
+CLI 原生操作回归由 cli_probe 扩展覆盖：通过真实外部 CLI 核对最小化设置、浮窗 50% 透明度、原 PTY PID、文件分页／Markdown／图片、合成本地静音 WAV 播放／暂停／跳转、Git 查询与按块暂存、取消暂存、还原和过期版本拒绝、显式样例输入和停止／重启。新增原生命令必须走 App::logic，读取内容不写回执，不能在 ctx.input 内再次获取 Context 锁。
 
 显式恢复回归另覆盖：管理器／Agent ID 区分、参数注入拒绝、运行会话保持原 PTY；cli_probe 的替身检查实际收到 resume 和准确对话 ID，不把替身认定为真实历史恢复。会话面板回归覆盖三会话分别为文件／Git／收起、元数据修改、保存重载、旧全局偏好迁移；原生探针截图验证切换后的实际布局。技能包测试覆盖内外版本不一致、内容篡改和旧包兼容。
 

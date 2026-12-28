@@ -136,6 +136,7 @@ fn fixture(path: &str, text: &str) -> FilePatch {
         binary: false,
         partial: false,
         first_parent: false,
+        changes: None,
     }
 }
 struct Probe {

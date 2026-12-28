@@ -18,6 +18,7 @@ PowerShell 可用 Get-Help 查看完整命令头；POSIX 使用 --help。Python 
 | format-check | project.ps1 format-check | project.sh format-check | cargo fmt，无源码改写 | 2026-10-30 Windows 通过；Git Bash 相关分支通过 |
 | check | project.ps1 check | project.sh check | fmt + Clippy -D warnings | Windows；POSIX 原生受限 |
 | test | project.ps1 test | project.sh test | Rust workspace + Python 包校验 | Windows；POSIX 原生受限 |
+| coverage | project.ps1 coverage | project.sh coverage | Windows 上统计 Rust 应用源码行覆盖率 | Git Bash 委托 Windows，其他系统不支持 |
 | ci | project.ps1 ci | project.sh ci | governance + check + test | 2026-10-30 Windows 通过；Git Bash 相关分支通过 |
 | build | project.ps1 build | project.sh build | debug 构建 | Windows 既有实现；新入口静态检查 |
 | run | project.ps1 run | project.sh run | 构建并打开交互窗口 | Windows 既有实现；本轮不重复开窗 |
@@ -64,11 +65,19 @@ Windows 下重复运行 `project.ps1 preview` 默认复用 `output/preview-curre
 
 从 README 进入《验收指南》，再打开《覆盖清单》。样例和映射以 `tests/fixtures/preview/` 为入口，资源由 `scripts/preview_project.py` 生成。可见行为有变化时同时更新用例和指南；纯协议、真实输入、Agent 和安装更新在清单中指向对应探针或实机流程。治理检查会拒绝漏列的新测试套件、原生探针和失效引用。
 
+## Rust 行覆盖率
+
+Windows 上用 `rustup component add llvm-tools-preview` 安装与当前工具链匹配的 LLVM 工具，再用 `cargo install cargo-llvm-cov --version 0.9.4 --locked` 安装[覆盖率工具](https://github.com/taiki-e/cargo-llvm-cov)。首次运行前执行 `cargo fetch --locked`。运行 `.\scripts\windows\project.ps1 coverage` 离线测试，查看 `output/coverage/summary.md` 中的总计和逐文件明细。该命令不上传报告。
+
+统计 `ai-terminal` 包在 Windows 上运行单元和集成测试时，`src/` 下 LLVM 记录的已执行 Rust 行数除以可测 Rust 总行数。沿用工具默认的测试文件排除规则。同一源码文件中的内联测试可能计入。统计范围不含独立测试目录、示例、第三方依赖、vendor 补丁和 Python 脚本。
+
+[Windows validation](https://github.com/FengLP5263/ai-terminal/actions/workflows/windows-ci.yml) 在每次运行的摘要中展示明细。仅当前 `main` 推送的验证和覆盖率任务都成功后，独立任务才会在数值变化时更新 `coverage-badge` 分支的 `coverage.json`。该分支只存放 [Shields.io 徽章数据](https://shields.io/badges/endpoint-badge)。PR、手动运行和失败的检查不会覆盖公开值。首次发布数据前徽章不可用，之后可能有缓存延迟。
+
 ## 当前 CI 边界
 
 governance、ci 和 package 会检查根中英文更新日志是否含 Cargo 当前版本的唯一日期条目、分类与实际变更，且双语日期相同；package 将两份完整日志装入 ZIP 并计入源码摘要。Windows／POSIX 统一入口及参数不变；新增回归包含缺失翻译、错误／重复版本、日期分歧及空当前条目。
 
-project.ps1 ci 是厂商无关入口；源码托管于 GitHub，尚未配置云 runner，不把本机结果当作 GitHub Actions 检查。
+`project.ps1 ci` 可在本机独立运行。GitHub 的 Windows validation 工作流另行执行覆盖率检查。
 常规 CI 不需要 GPU、模型账号或代理权限；真实 GPU smoke 和视觉验收在 Windows 交互环境单独执行。
 
 2026-10-30 实跑：Windows ci（36 Rust + 3 Python）、原生 smoke、空闲测量、release package；
@@ -199,7 +208,7 @@ git_probe 的 JSON 样例现带 UTF-8 BOM 与正常中文；沿用现有命令�
 
 语法原生核查（仅 Windows）：`cargo build --offline --locked --release --example git_syntax_probe` 后运行 `target/release/examples/git_syntax_probe.exe output/<unique-syntax-probe>`，用正式只读组件生成 16 类样例、两档比例的 32 张图；不执行脚本或模型。维护语法依赖时，`cargo run --offline --locked --example git_syntax_probe -- --export-notices assets/syntaxes/LICENSES.json` 仅导出锁定语法和 Catppuccin 主题的上游许可、不启动 GUI，随后更新 SOURCE.json 的版本、Cargo 校验值和文件摘要。包还记录 Qoder Dark 主题和原始扩展清单的 SHA-256，并包含相应 MIT 许可。Windows／POSIX package／verify-package 自动携带和核验这些声明。
 
-设置原生核查（Windows）：`cargo build --offline --locked --release --example settings_probe --example floating_scale_probe`，分别运行 `target/release/examples/settings_probe.exe output/<unique-forms>` 与 `target/release/examples/floating_scale_probe.exe output/<unique-pixels>`。前者生成 10 张中英宽窄与确认框图；后者生成 18 张独立缩放图并记录根窗口同尺寸参考头像，用于像素对照。不执行用户任务、修改真实工作区或调用模型；现有 Windows／POSIX 动作参数不变。
+设置原生核查（Windows）：`cargo build --offline --locked --release --example settings_probe --example floating_scale_probe`，分别运行 `target/release/examples/settings_probe.exe output/<unique-forms>` 与 `target/release/examples/floating_scale_probe.exe output/<unique-pixels>`。前者生成 14 张中英文截图，覆盖宽窄窗口、黑白胶囊开关、Git 差异视图设置和确认框；后者生成 18 张独立缩放图并记录根窗口同尺寸参考头像，用于像素对照。不执行用户任务、修改真实工作区或调用模型；现有 Windows／POSIX 动作参数不变。
 
 Windows 原生设置入口：`ai-terminal.exe --settings`；可组合 `--data-dir <目录>` 用于隔离预览。现有 Windows／POSIX project 动作及参数不变；POSIX 非 Windows 平台仍明确拒绝原生 GUI 动作。
 
@@ -259,7 +268,7 @@ cargo build --offline --locked --release --bins --example cli_probe
 target/release/examples/cli_probe.exe output/<全新目录>
 ```
 
-POSIX 同名 skill-package／verify-skills 动作可跨平台执行，原生 CLI／GUI 仍只支持 Windows。cli_probe 在独立目录中暂存本次二进制，以真实 CLI 子进程调用正式 App：覆盖远程目标列表、离线绑定拒绝、附件标记、团队预演／提交、重复回执、版本冲突、最小化后台修改、Agent shim 启动与调用者身份、强关确认和自身进程回收，追加原生设置、浮窗透明度、文件分页／Markdown／图片、合成静音 WAV 播放和只读 Git、显式测试输入与停止／重启，生成三张原生 PNG 与 result.json。Agent 为本地替身，不执行模型、用户 profile 或系统输入。完整 Windows ZIP 携带 CLI、公开技能与双语使用文档；旧格式 ZIP 校验兼容保留。
+POSIX 同名 skill-package／verify-skills 动作可跨平台执行，原生 CLI／GUI 仍只支持 Windows。cli_probe 在独立目录中暂存本次二进制，以真实 CLI 子进程调用正式 App：覆盖远程目标列表、离线绑定拒绝、附件标记、团队预演／提交、重复回执、版本冲突、最小化后台修改、Agent shim 启动与调用者身份、强关确认和自身进程回收，追加原生设置、浮窗透明度、文件分页／Markdown／图片、合成静音 WAV 播放和Git 查询与按块暂存、取消暂存、还原和过期版本拒绝、显式测试输入与停止／重启，生成三张原生 PNG 与 result.json。Agent 为本地替身，不执行模型、用户 profile 或系统输入。完整 Windows ZIP 携带 CLI、公开技能与双语使用文档；旧格式 ZIP 校验兼容保留。
 
 0.15.0 的 cli_probe 还校验恢复参数和准确对话 ID、文件／Git 面板跨会话独立及原 PTY 保留，增加 session-back-git.png 和 session-leader-files.png。 同一数据目录的原生二次启动覆盖最小化窗口恢复、原实例和 PTY PID 不变。独立 Skill 使用自己的 version.json 和 schema 2 manifest，最低 CLI 版本与构建时软件版本分开记录；旧已发布技能包继续可校验。
 
@@ -301,6 +310,6 @@ target/release/examples/terminal_output_probe.exe output/<unique-terminal-output
 
 先构建 `cargo build --offline --locked --release --bins --example reliability_probe`，再运行 `target/release/examples/reliability_probe.exe output/reliability-short 90 12`。完整 8 小时核查使用新目录和参数 `28800 12`（允许 20–86400 秒、4–20 个会话）。每轮交替批量输出、切换、静置、最小化和恢复；固定本地 CMD 样例，不加载用户 profile，不启动 Agent、不读取剪贴板或调用模型。检查 search.png、diagnostics.png、samples.jsonl、result.json 及退出码，并核对原 PID 在整个运行中不变、退出后均回收。切换 P95 是探针发起切换至本次 UI 绘制完成的时间，不代表真实物理点击和 CLI 响应的整条链路。采样每 5 秒，仅测管理器自身，首分钟为预热；长跑不能用短测试替代。探针不启动浮窗，真实多屏和 Agent 登录仍另行验收。
 
-GitHub 的 Windows validation 固定使用发行验证所用的 Rust 1.99.1，避免 Cargo 1.100 的内部构建目录变更影响原生回归。该工作流执行治理、fmt、Clippy 和离线回归；手动 workflow_dispatch 可选本地 ZIP 核验，不上传发行附件、不使用模型凭据、不自动合并或发布。交互视觉、实际 CLI 和安装验收仍在隔离 Windows 桌面执行。
+GitHub 的 Windows validation 固定使用发行验证所用的 Rust 1.99.1，避免 Cargo 1.100 的内部构建目录变更影响原生回归。该工作流执行治理、fmt、Clippy、离线回归和覆盖率统计；手动 workflow_dispatch 可选本地 ZIP 核验，不上传发行附件、不使用模型凭据、不自动合并或发布。交互视觉、实际 CLI 和安装验收仍在隔离 Windows 桌面执行。
 
 Markdown 数学公式核查沿用 Release 的 `markdown_probe`，分别检查 emoji-and-math.md 的渲染、源码与窄窗口缩放 PNG；`project_media` 和 `project_ui` 回归核对后台准备、代码不识别为公式、原文回退及行内图片位置。数学字体校验由 package 校验锁定 crate 内 20 个原始 TTF 的 SHA-256，并把 assets/math-fonts 的源记录、OFL、字体声明与 RaTeX MIT 随 ZIP 归档；治理静态校验源记录和许可哈希。旧 ZIP 仍可只读验证。

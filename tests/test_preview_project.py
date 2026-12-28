@@ -63,6 +63,13 @@ class PreviewProjectTests(unittest.TestCase):
             diff = preview.run([git, "diff", "--", "src/example.ts"], cwd=project).stdout
             self.assertIn('const text = "项目名称";', diff)
             self.assertIn('const text = "编辑器样例";', diff)
+            path = "git-samples/差异块.txt"
+            staged = preview.run([git, "diff", "--cached", "--", path], cwd=project).stdout
+            pending = preview.run([git, "diff", "--", path], cwd=project).stdout
+            self.assertIn("+原生冒烟测试", staged)
+            self.assertNotIn("+统计行覆盖率", staged)
+            self.assertIn("+统计行覆盖率", pending)
+            self.assertIn("-旧入口", pending)
             parents = preview.run(
                 [git, "log", "--topo-order", "--format=%P", "HEAD"], cwd=project,
             ).stdout.splitlines()

@@ -9,6 +9,7 @@
 AI Terminal is a native Windows terminal for Codex, Claude Code, Qoder, Qoder CN, Kimi Code, ZCode, TRAE CLI and Antigravity CLI. Continue a supported session through WeChat or Feishu and pick up where you left off at your desk.
 
 [![GitHub Release](https://img.shields.io/github/v/release/FengLP5263/ai-terminal?label=release)](https://github.com/FengLP5263/ai-terminal/releases/latest)
+[![Rust line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FFengLP5263%2Fai-terminal%2Fcoverage-badge%2Fcoverage.json)](https://github.com/FengLP5263/ai-terminal/actions/workflows/windows-ci.yml?query=branch%3Amain+event%3Apush)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#quick-start)
 [![License](https://img.shields.io/badge/license-MIT-5c8a66)](LICENSE)
 
@@ -66,13 +67,13 @@ Choose from six animated companions or upload a PNG, JPEG or WebP under **Sessio
 
 The floating bar shows up to ten avatars at a time. Drag horizontally to see more or hold briefly before dragging to move the bar. `Ctrl+wheel` zooms the bar and main window independently. Settings for opacity, border, language and terminal font save automatically. The default terminal font is JetBrains Mono. Use `ai-terminal.exe --settings` to open Settings directly.
 
-![Font and floating bar settings (0.20.1)](assets/readme/settings.en.png)
+![Font, preview, Git diff and floating bar settings](assets/readme/settings.en.png)
 
 </details>
 
 ### Inspect files and Git diffs
 
-Use the folder in the header to browse the project or search by name or path. Right-click a file or folder to copy its full or project-relative path. Click the branch name to inspect changes, commit history and inline or side-by-side diffs. The Git panel is read-only. Stage, commit and push from a terminal.
+Use the folder in the header to browse the project or search by name or path. Right-click a file or folder to copy its full or project-relative path. Click the branch name to inspect changes, commit history and file diffs. Diffs open side by side by default. Choose **Inline** under **Settings → Git → Diff view** to change the layout. Hover over a local change in the side-by-side diff to stage, unstage or confirm restoring that block. Commit and push from a terminal.
 
 Click an underlined project path in the terminal to open the file. Drag to select text. For `.cmd` and `.bat` files, check the full path before choosing **View source** or **Run script**. Only run scripts you trust.
 

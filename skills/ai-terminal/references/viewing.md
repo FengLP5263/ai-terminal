@@ -4,6 +4,8 @@
 
 要求 native_controls 能力。这些命令对应界面当前选中的会话／项目；先 `workspace show` 核对 active，必要时显式 `session activate <UUID>`。`current` 的调用者含义保持不变，不会暗中决定文件命令的项目。
 
+标签显示宽度会随标题和 Git 短提交号调整。自动化按完整相对路径和完整提交号定位文件。用 `file close` 或 `git close-diff` 关闭当前文件或差异。
+
 ```powershell
 ai-terminal-cli project show
 ai-terminal-cli file list --path src --offset 0 --limit 100
@@ -56,4 +58,19 @@ ai-terminal-cli git close-diff
 ai-terminal-cli git refresh
 ```
 
-只读共享现有 Git 后台快照；不会提交、切换分支、写索引或访问远端。SHA 必须完整 40／64 位十六进制。inspect/open-diff 异步返回 queued，查询 commit/diff 的 loading 和 error；没有待查看对象时不会虚构数据。history 的 next_offset 是当前快照分页；more_history=true 时可显式 more 请求下一批历史。partial、omitted_files 等保留现有界面限额。提交正文超过 32,768 字符时 message_truncated=true；查看原始 Git 仍用 Git 自身命令。非 Git 目录用 not_repository 区分，不当作空仓库。
+查看命令共享现有 Git 后台快照，不修改文件或暂存区。SHA 必须完整 40／64 位十六进制。inspect/open-diff 异步返回 queued，查询 commit/diff 的 loading 和 error；没有待查看对象时不会虚构数据。history 的 next_offset 是当前快照分页；more_history=true 时可显式 more 请求下一批历史。partial、omitted_files 等保留现有界面限额。提交正文超过 32,768 字符时 message_truncated=true；查看原始 Git 仍用 Git 自身命令。非 Git 目录用 not_repository 区分，不当作空仓库。
+
+### 按块操作
+
+先查 `instance capabilities`，仅在 `capabilities.git_blocks=true` 时使用。旧版管理器可继续查看差异。仅在用户明确要求修改时执行写入，查看差异本身不授权修改。
+
+1. 用 `git open-diff --path src/main.rs` 打开工作区文件，查 `git diff` 和 `git blocks`，等到 `loading=false` 且无错误。核对 `path`、`revision` 和 `blocks.items` 的行号。块编号从 1 开始。没有可用块时停止。
+2. 根据 `index_action` 选择暂存或取消暂存。值为 null 时该块不能单独写入暂存区。还原会将工作区该块恢复到 HEAD，保留暂存区。若 `new_file=true`，还原会删除工作区文件。确认用户允许丢弃这些改动后才能用 `--force`。
+3. 收到 `queued` 后查询 `git blocks`，核对 `block_result` 的路径、版本、编号和操作。等到 `pending=false` 并检查 `error`。再次操作前重新查询，版本冲突时先核对新的差异。
+
+```text
+ai-terminal-cli git blocks --offset 0 --limit 100
+ai-terminal-cli git stage-block --block 1 --revision <TOKEN>
+ai-terminal-cli git unstage-block --block 1 --revision <TOKEN>
+ai-terminal-cli git restore-block --block 1 --revision <TOKEN> --force
+```

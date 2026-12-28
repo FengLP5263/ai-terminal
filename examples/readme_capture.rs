@@ -839,6 +839,7 @@ fn file_fixture(english: bool) -> ai_terminal::git::FilePatch {
         binary: false,
         partial: false,
         first_parent: false,
+        changes: None,
         presentation,
     }
 }

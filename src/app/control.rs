@@ -92,7 +92,7 @@ impl App {
                     .ok_or_else(|| ApiError::new("unavailable", "CLI is disabled"))?
                     .descriptor;
                 Ok(
-                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"im_gateway":true,"im_send_file":true,"im_routing":true,"im_current":true,"im_channels":ai_terminal::sidebar::RemoteChannel::ALL,"agent_resume":true,"native_controls":true, "settings":true,"window":true,"floating":true,"panels":true,"files":true,"git_readonly":true,"media":true,"terminal_io":true,"session_lifecycle":true,"capture":true}}),
+                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"im_gateway":true,"im_send_file":true,"im_routing":true,"im_current":true,"im_channels":ai_terminal::sidebar::RemoteChannel::ALL,"agent_resume":true,"native_controls":true, "settings":true,"preview_settings":true,"git_diff_layout":true,"window":true,"floating":true,"panels":true,"files":true,"git_readonly":true,"git_blocks":true,"media":true,"terminal_io":true,"session_lifecycle":true,"capture":true}}),
                 )
             }
             Command::Receipt { id } => self
@@ -465,6 +465,7 @@ mod tests {
         let r = request(Command::Native {
             action: Action::SettingsSet {
                 patch: SettingsPatch {
+                    git_diff_layout: Some(model::GitDiffLayout::Inline),
                     floating_enabled: Some(true),
                     floating_transparency_percent: Some(50.),
                     ..Default::default()
@@ -474,13 +475,9 @@ mod tests {
         let first = rpc(&mut app, &ctx, r.clone());
         assert!(first.ok, "{:?}", first.error);
         assert_eq!(app.preferences.floating_opacity, 0.5);
-        assert_eq!(
-            model::load(&dir.path().join("sessions.json"))
-                .unwrap()
-                .ui
-                .floating_opacity,
-            0.5
-        );
+        let saved = model::load(&dir.path().join("sessions.json")).unwrap().ui;
+        assert_eq!(saved.floating_opacity, 0.5);
+        assert_eq!(saved.git_diff_layout, model::GitDiffLayout::Inline);
         assert_eq!(rpc(&mut app, &ctx, r).result, first.result);
         let private = "PRIVATE_INPUT_NEVER_RETAINED_测试";
         let write = request(Command::Native {

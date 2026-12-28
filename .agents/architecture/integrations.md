@@ -1,5 +1,7 @@
 # 外部集成与关联仓库
 
+Git 查看操作只读。用户明确操作本地差异块时，`src/git/blocks.rs` 使用 Git for Windows 的 `git apply --cached` 暂存或反向取消暂存，用 `git apply --reverse` 还原已确认的工作区内容。仅使用本机 Git 输出构造补丁。历史差异、冲突、截断、二进制和需要内容过滤器的文件不提供写入。所有操作禁止仓库 hook 和远程传输。
+
 0.12.0-preview.5：终端粘贴在按键触发时识别 Windows CF_HDROP 文件列表，用 DragQueryFileW 读取路径并逐个加引号、空格分隔后写入 PTY；无文字时读取文件列表，优先于图片格式。仅查询路径，不读文件正文、不复制临时附件、不改剪贴板、不发送回车。位图截图继续交给 CLI 原生图片粘贴；附件识别由 CLI 负责。最多 1,024 项、合计 65,536 个 UTF-16 单元，格式异常整体回退既有粘贴路径。
 
 简体中文 | [English](integrations.en.md)

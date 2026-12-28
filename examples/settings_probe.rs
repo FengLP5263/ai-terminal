@@ -116,7 +116,12 @@ impl eframe::App for Probe {
         }
         match kind {
             0 => {
-                settings::show(ui.ctx(), &mut true, &mut self.prefs);
+                settings::show_with_diagnostics(
+                    ui.ctx(),
+                    &mut true,
+                    &mut self.prefs,
+                    Some(&mut false),
+                );
             }
             1 => {
                 dialogs::rename(ui.ctx(), &mut true, &mut "会话名称 👩🏽‍💻 ❤️".to_owned());

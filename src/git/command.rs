@@ -13,6 +13,7 @@ use std::{
 const CAP: usize = 2 * 1024 * 1024;
 pub(super) struct Output {
     pub success: bool,
+    pub code: Option<i32>,
     pub data: Vec<u8>,
     pub error: Vec<u8>,
 }
@@ -248,10 +249,10 @@ impl Runner {
                 "Git result exceeds the 2 MiB limit.".into(),
             ));
         }
+        let status = status.map_err(|e| GitError::Command(e.to_string()))?;
         Ok(Output {
-            success: status
-                .map_err(|e| GitError::Command(e.to_string()))?
-                .success(),
+            success: status.success(),
+            code: status.code(),
             data,
             error: stderr,
         })

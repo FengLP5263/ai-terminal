@@ -245,17 +245,9 @@ fn text_rects(output: &egui::FullOutput, text: &str) -> Vec<Rect> {
 fn text_rect(output: &egui::FullOutput, text: &str) -> Option<Rect> {
     text_rects(output, text).into_iter().next()
 }
-fn row_checkbox(output: &egui::FullOutput, label: &str, caption: &str) -> Pos2 {
-    let row_y = text_rect(output, label).unwrap().center().y;
-    text_rects(output, caption)
-        .into_iter()
-        .min_by(|a, b| {
-            (a.center().y - row_y)
-                .abs()
-                .total_cmp(&(b.center().y - row_y).abs())
-        })
+fn switch_response(ctx: &egui::Context, key: &str) -> egui::Response {
+    ctx.read_response(egui::Id::new(("settings-switch", key)))
         .unwrap()
-        .center()
 }
 #[test]
 fn old_workspaces_follow_system_and_new_language_and_island_options_survive_restart() {
@@ -332,8 +324,8 @@ fn settings_switches_language_through_the_dropdown_and_toggles_the_island() {
     assert!(text_rect(&out, "Interface language").is_some());
     assert!(!prefs.html_network_access);
     for expected in [true, false] {
-        let (out, _) = frame(vec![]);
-        let pos = row_checkbox(&out, "Network access", "Allow network access");
+        frame(vec![]);
+        let pos = switch_response(&ctx, "html-network-access").rect.center();
         for pressed in [true, false] {
             frame(pointer(pos, pressed));
         }
@@ -343,19 +335,19 @@ fn settings_switches_language_through_the_dropdown_and_toggles_the_island() {
     }
     assert!(text_rect(&out, "Done").is_none());
     assert!(!prefs.pasted_image_preview && !prefs.floating_enabled);
-    let pos = row_checkbox(&out, "Pasted image previews", "Enabled");
+    let pos = switch_response(&ctx, "pasted-image-preview").rect.center();
     for pressed in [true, false] {
         frame(pointer(pos, pressed));
     }
-    let (out, prefs) = frame(vec![]);
+    let (_, prefs) = frame(vec![]);
     assert!(prefs.pasted_image_preview && !prefs.floating_enabled);
-    let pos = row_checkbox(&out, "Always-on-top status bar", "Enabled");
+    let pos = switch_response(&ctx, "floating-enabled").rect.center();
     for pressed in [true, false] {
         frame(pointer(pos, pressed));
     }
-    let (out, prefs) = frame(vec![]);
+    let (_, prefs) = frame(vec![]);
     assert!(prefs.pasted_image_preview && prefs.floating_enabled);
-    let pos = row_checkbox(&out, "Pasted image previews", "Enabled");
+    let pos = switch_response(&ctx, "pasted-image-preview").rect.center();
     for pressed in [true, false] {
         frame(pointer(pos, pressed));
     }
@@ -436,6 +428,7 @@ fn settings_rows_align_and_fit_wide_and_narrow_views_without_changing_global_sty
                 tr.text("界面语言", "Interface language"),
                 tr.text("终端字体", "Terminal font"),
                 tr.text("网络访问", "Network access"),
+                tr.text("差异视图", "Diff view"),
                 tr.text("置顶状态浮窗", "Always-on-top status bar"),
                 tr.text("浮窗缩放", "Floating bar scale"),
                 tr.text("背景透明度", "Background transparency"),
@@ -1043,7 +1036,7 @@ fn live_floating_opacity_updates_background_preserves_avatars_and_click_targets(
 }
 
 #[test]
-fn floating_border_defaults_on_and_checkbox_saves_without_changing_opacity() {
+fn floating_border_defaults_on_and_switch_saves_without_changing_opacity() {
     let old: UiSettings =
         serde_json::from_str(r#"{"floating_enabled":true,"floating_opacity":0.5}"#).unwrap();
     assert!(old.floating_border);
@@ -1068,9 +1061,14 @@ fn floating_border_defaults_on_and_checkbox_saves_without_changing_opacity() {
         );
         (output, prefs)
     };
-    frame(vec![]);
-    let (out, _) = frame(vec![]);
-    let pos = text_rect(&out, "显示").unwrap().center();
+    // The dialog centers itself after measuring the first frame.
+    for _ in 0..4 {
+        frame(vec![]);
+    }
+    let pos = switch_response(&ctx, "floating-border").rect.center();
+    let (out, _) = frame(vec![Event::PointerMoved(pos)]);
+    assert!((text_rect(&out, "浮窗边框").unwrap().center().y - pos.y).abs() < 1.);
+    assert!(switch_response(&ctx, "floating-border").hovered());
     for pressed in [true, false] {
         frame(pointer(pos, pressed));
     }
@@ -1089,4 +1087,286 @@ fn floating_border_defaults_on_and_checkbox_saves_without_changing_opacity() {
     )
     .unwrap();
     assert!(!model::load(&file).unwrap().ui.floating_border);
+}
+
+#[test]
+fn settings_switches_keep_their_targets_and_only_toggle_on_release() {
+    let keys = [
+        "pasted-image-preview",
+        "html-network-access",
+        "floating-enabled",
+        "floating-border",
+    ];
+    for (language, zoom, width) in [
+        (Language::ZhCn, 1., 900.),
+        (Language::En, 1.33, 900.),
+        (Language::ZhCn, 1.33, 390.),
+        (Language::En, 1., 390.),
+    ] {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        i18n::apply(&ctx, language);
+        ctx.set_zoom_factor(zoom);
+        let mut prefs = UiSettings {
+            language,
+            ..Default::default()
+        };
+        let mut frame = |events| {
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 1050.))),
+                    events,
+                    ..Default::default()
+                },
+                |_| {
+                    settings::show(&ctx, &mut true, &mut prefs);
+                },
+            );
+            let targets = keys.map(|key| switch_response(&ctx, key).rect);
+            let locale = language.resolve();
+            let labels = [
+                locale.text("粘贴图片预览", "Pasted image previews"),
+                locale.text("网络访问", "Network access"),
+                locale.text("置顶状态浮窗", "Always-on-top status bar"),
+                locale.text("浮窗边框", "Floating border"),
+                locale.text("浮窗缩放", "Floating bar scale"),
+            ]
+            .map(|s| text_rect(&out, s));
+            let values = [
+                prefs.pasted_image_preview,
+                prefs.html_network_access,
+                prefs.floating_enabled,
+                prefs.floating_border,
+            ];
+            ((targets, labels), values, out)
+        };
+        for _ in 0..4 {
+            frame(vec![]);
+        }
+        let (layout, mut values, _) = frame(vec![]);
+        assert!(layout.1.iter().all(Option::is_some));
+        let border = layout.0[3].center();
+        assert!(!switch_response(&ctx, keys[3]).enabled());
+        for pressed in [true, false] {
+            assert_eq!(frame(pointer(border, pressed)).1, values);
+        }
+        for i in [0, 1, 2, 3, 3, 2, 1, 0] {
+            let rect = layout.0[i];
+            assert!(switch_response(&ctx, keys[i]).enabled());
+            let pos = rect.center();
+            for events in [
+                vec![Event::PointerMoved(pos)],
+                vec![],
+                pointer(pos, true),
+                vec![],
+                pointer(pos, false),
+                vec![Event::PointerGone],
+            ] {
+                if matches!(
+                    events.last(),
+                    Some(Event::PointerButton { pressed: false, .. })
+                ) {
+                    values[i] = !values[i];
+                }
+                let (next, actual, out) = frame(events);
+                assert_eq!(next, layout);
+                assert_eq!(actual, values);
+                let thumb = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Circle(c) if rect.contains(c.center) => Some(c),
+                        _ => None,
+                    })
+                    .expect("switch thumb");
+                assert_eq!(thumb.center.x > pos.x, values[i]);
+                assert_eq!(
+                    thumb.fill,
+                    if values[i] {
+                        egui::Color32::BLACK
+                    } else {
+                        egui::Color32::WHITE
+                    }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn git_layout_defaults_to_side_by_side_and_changes_only_on_selection() {
+    use model::GitDiffLayout::{Inline, SideBySide};
+    for (language, zoom) in [
+        (Language::ZhCn, 1.07),
+        (Language::En, 1.),
+        (Language::En, 1.33),
+    ] {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        ctx.set_zoom_factor(zoom);
+        i18n::apply(&ctx, language);
+        let mut prefs = UiSettings {
+            language,
+            ..Default::default()
+        };
+        let mut frame = |events| {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960., 820.))),
+                    events,
+                    ..Default::default()
+                },
+                |_| {
+                    settings::show(&ctx, &mut true, &mut prefs);
+                },
+            );
+            (output, prefs.git_diff_layout)
+        };
+        for _ in 0..4 {
+            frame(vec![]);
+        }
+        let locale = language.resolve();
+        let split = locale.text("并排", "Side by side");
+        let inline = locale.text("行内", "Inline");
+        let label = locale.text("差异视图", "Diff view");
+        let fixed = text_rect(&frame(vec![]).0, label).unwrap();
+        for (current, next, from, to) in [
+            (split, inline, SideBySide, Inline),
+            (inline, split, Inline, SideBySide),
+        ] {
+            let at = text_rect(&frame(vec![]).0, current).unwrap().center();
+            for pressed in [true, false] {
+                assert_eq!(frame(pointer(at, pressed)).1, from);
+            }
+            frame(vec![]);
+            let option = text_rect(&frame(vec![]).0, next).unwrap();
+            for events in [
+                vec![Event::PointerMoved(option.center())],
+                vec![],
+                pointer(option.center(), true),
+            ] {
+                let (out, layout) = frame(events);
+                assert_eq!(layout, from);
+                assert_eq!(text_rect(&out, label), Some(fixed));
+                assert_eq!(text_rect(&out, next), Some(option));
+            }
+            assert_eq!(frame(pointer(option.center(), false)).1, to);
+            let (out, value) = frame(vec![Event::PointerGone]);
+            assert_eq!(value, to);
+            assert!(text_rect(&out, next).is_some());
+            assert_eq!(text_rect(&out, label), Some(fixed));
+        }
+    }
+}
+
+#[test]
+fn floating_sliders_keep_their_rails_aligned_during_drag_and_percentage_entry() {
+    fn rails(out: &egui::FullOutput) -> [Rect; 2] {
+        let mut rows = vec![];
+        for s in &out.shapes {
+            if let egui::Shape::Rect(r) = &s.shape
+                && (r.rect.height() - 3.0).abs() < 0.1
+                && r.rect.width() > 90.0
+                && rows
+                    .last()
+                    .is_none_or(|last: &Rect| last.top() != r.rect.top())
+            {
+                rows.push(r.rect);
+            }
+        }
+        let [scale, transparency] = rows.try_into().unwrap();
+        assert_eq!(scale.x_range(), transparency.x_range());
+        [scale, transparency]
+    }
+
+    for (language, zoom, width) in [(Language::ZhCn, 1.07, 900.), (Language::En, 1.33, 390.)] {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        i18n::apply(&ctx, language);
+        ctx.set_zoom_factor(zoom);
+        let mut prefs = UiSettings {
+            language,
+            floating_enabled: true,
+            ..Default::default()
+        };
+        let mut frame = |events| {
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 1050.))),
+                    events,
+                    ..Default::default()
+                },
+                |_| {
+                    settings::show(&ctx, &mut true, &mut prefs);
+                },
+            );
+            (out, prefs)
+        };
+        for _ in 0..4 {
+            frame(vec![]);
+        }
+        let (out, _) = frame(vec![]);
+        let tracks = rails(&out);
+        let scale = text_rect(&out, "100%").unwrap();
+        let opacity = text_rect(&out, "0%").unwrap();
+        assert!((scale.right() - opacity.right()).abs() <= 1.0);
+        for (track, label) in tracks.into_iter().zip([scale, opacity]) {
+            assert!((track.center().y - label.center().y).abs() < 1.);
+            assert!(track.right() < label.left());
+            assert!(
+                out.shapes.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Circle(c) if track.contains(c.center))
+                )
+            );
+            for events in [
+                vec![Event::PointerMoved(track.center())],
+                pointer(track.center(), true),
+                vec![Event::PointerMoved(track.right_center())],
+                pointer(track.right_center(), false),
+                vec![Event::PointerGone],
+            ] {
+                assert_eq!(rails(&frame(events).0), tracks);
+            }
+        }
+        let (out, prefs) = frame(vec![]);
+        assert_eq!(prefs.floating_scale, 2.5);
+        assert_eq!(prefs.floating_opacity, 0.);
+        for (text, input) in [("250%", "125%"), ("100%", "65")] {
+            let pos = text_rect(&out, text).unwrap().center();
+            for events in [
+                pointer(pos, true),
+                pointer(pos, false),
+                vec![],
+                vec![Event::Text(input.into())],
+                vec![Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                vec![Event::PointerGone],
+            ] {
+                assert_eq!(rails(&frame(events).0), tracks);
+            }
+        }
+        let (out, prefs) = frame(vec![]);
+        assert_eq!(prefs.floating_scale, 1.25);
+        assert!((prefs.floating_opacity - 0.35).abs() < 0.0001);
+        let toggle = switch_response(&ctx, "floating-enabled").rect.center();
+        for pos in [
+            toggle,
+            tracks[0].left_center(),
+            tracks[1].right_center(),
+            text_rect(&out, "65%").unwrap().center(),
+        ] {
+            for pressed in [true, false] {
+                frame(pointer(pos, pressed));
+            }
+        }
+        let (_, disabled) = frame(vec![Event::Text("20".into())]);
+        assert!(!disabled.floating_enabled);
+        assert_eq!(disabled.floating_scale, prefs.floating_scale);
+        assert_eq!(disabled.floating_opacity, prefs.floating_opacity);
+    }
 }

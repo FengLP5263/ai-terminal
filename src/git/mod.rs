@@ -1,4 +1,6 @@
-//! Local read-only Git snapshots. No model access, credentials, writes, or network.
+//! Local Git snapshots with explicit, scoped changes to individual working-tree blocks.
+mod blocks;
+pub use blocks::{Block, BlockAction, Changes, apply_block};
 mod command;
 mod ignore;
 pub(crate) use ignore::ignored_names;
@@ -11,7 +13,7 @@ mod worktree;
 use command::Runner;
 pub use commit::{CommitDetails, CommitFile, Inspection, read_commit};
 pub use patch::{FilePatch, PatchKind, PatchLine, PatchResult, PatchSource, read_patch};
-pub use service::GitClient;
+pub use service::{BlockResult, GitClient};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},

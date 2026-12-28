@@ -4,9 +4,16 @@
 
 These commands require manager 0.14.0-preview.2 or newer. Run `instance capabilities` and check `capabilities.native_controls=true`. A newer CLI returns unsupported_command for older managers; failed settings changes are no reason to recreate sessions.
 
+Run `ai-terminal-cli instance capabilities` first. When `capabilities.git_diff_layout` is true, use `--git-diff-layout side_by_side|inline` to set the diff layout for all sessions. The default is side by side. When `capabilities.preview_settings` is true, use `--pasted-image-preview` and `--html-network-access` to control pasted image previews and network access for interactive HTML previews. Skip unsupported options on older managers.
+
+Run `ai-terminal-cli settings show` to check `settings.git_diff_layout`, `settings.pasted_image_preview` and `settings.html_network_access`. Narrow panes temporarily show inline diffs without changing the saved layout.
+
 ```powershell
 ai-terminal-cli settings show
 ai-terminal-cli settings fonts
+ai-terminal-cli settings set --git-diff-layout side_by_side
+ai-terminal-cli settings set --pasted-image-preview true --html-network-access false
+ai-terminal-cli settings show
 ai-terminal-cli floating set --enabled true --transparency 50 --border true
 ai-terminal-cli floating set --scale 142
 ai-terminal-cli floating center
@@ -17,6 +24,8 @@ ai-terminal-cli sidebar show
 ai-terminal-cli sidebar set --width 220
 ai-terminal-cli settings set --language en --font jetbrains_mono --scale 114
 ```
+
+Under Settings → Floating bar, drag a slider or click its percentage to enter a value. Use `ai-terminal-cli floating set --scale 125 --transparency 65` to set the same percentages, then verify `floating_scale_percent` and `floating_transparency_percent` with `ai-terminal-cli settings show`.
 
 `sidebar hide` collapses to the avatar rail. `sidebar show` expands the sidebar. Use `--sidebar-hidden` only if `settings show` includes `sidebar_hidden`. Set it to true to hide the entire sidebar or false to restore its previous layout.
 
@@ -30,7 +39,7 @@ Use `settings set --file patch.json` for a UTF-8/UTF-8 BOM patch up to 16 KiB. C
 {"floating_enabled":true,"floating_transparency_percent":50,"floating_border":true,"ui_scale_percent":114,"terminal_font":"jetbrains_mono","language":"en"}
 ```
 
-Other fields: sidebar_collapsed, sidebar_hidden, sidebar_width, floating_scale_percent, floating_position_pixels (two-element array), floating_center. The last two are mutually exclusive. The complete patch validates and saves before immediate application, preserving sessions/processes. `settings reset` restores all UI defaults, only when requested; it neither deletes sessions nor recreates desktop shortcuts.
+Other fields: git_diff_layout, pasted_image_preview, html_network_access, sidebar_collapsed, sidebar_hidden, sidebar_width, floating_scale_percent, floating_position_pixels (two-element array), floating_center. The last two are mutually exclusive. The complete patch validates and saves before immediate application, preserving sessions/processes. `settings reset` restores all UI defaults, only when requested; it neither deletes sessions nor recreates desktop shortcuts.
 
 ```powershell
 ai-terminal-cli window show

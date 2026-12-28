@@ -178,7 +178,7 @@ impl App {
         self.preferences_save_at = None;
         self.dirty = false;
         self.save_error = None;
-        apply_language(ctx, p.language, self.preview_launch.as_ref());
+        apply_interface_preferences(ctx, &p, self.preview_launch.as_ref());
         ctx.set_zoom_factor(p.ui_scale);
         ctx.request_repaint_of(egui::ViewportId::ROOT);
         Ok(())
@@ -628,6 +628,23 @@ impl App {
                 ctx.request_repaint();
                 Ok(json!({ "queued":true,"path":path } ))
             }
+            Action::GitBlock {
+                action,
+                revision,
+                block,
+                force,
+            } => {
+                if *action == ai_terminal::git::BlockAction::Restore && !force {
+                    return Err(invalid("Restoring a block requires --force"));
+                }
+                let git = self
+                    .git
+                    .as_mut()
+                    .ok_or_else(|| ApiError::new("unavailable", "Git is unavailable"))?;
+                git.change_block(ctx, revision, *block, *action)
+                    .map_err(|e| ApiError::new("conflict", read_error(&e)))?;
+                Ok(json!({"queued":true,"block_result":git.block_result}))
+            }
             Action::GitCloseDiff => {
                 self.close_project_document(ctx, true);
                 Ok(json!({ "closed":true } ))
@@ -810,6 +827,22 @@ impl App {
                     value["error"] = json!(i.error.as_ref().map(read_error));
                     if let Some(d) = &i.data {
                         value["commit"] = json!({ "id":d.id,"message":d.message.chars().take(32_768).collect::<String>(),"message_truncated":d.message.chars().count()>32_768,"parents":d.parents,"files":page(&d.files,offset,limit)?,"total_files":d.total_files,"added":d.added,"deleted":d.deleted,"partial":d.partial } );
+                    }
+                }
+            }
+            GitSection::Blocks => {
+                value["block_result"] = json!(git.block_result);
+                if let Some(p) = &git.patch {
+                    value["loading"] = json!(git.loading || p.loading);
+                    value["path"] = json!(p.path);
+                    value["source"] = json!(p.source);
+                    if let Some(error) = &p.error {
+                        value["error"] = json!(read_error(error));
+                    }
+                    if let Some(changes) = p.data.as_ref().and_then(|d| d.changes.as_ref()) {
+                        value["revision"] = json!(changes.revision);
+                        value["new_file"] = json!(changes.new_file);
+                        value["blocks"] = page(&changes.blocks, offset, limit)?;
                     }
                 }
             }

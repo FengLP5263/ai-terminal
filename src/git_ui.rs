@@ -487,71 +487,81 @@ impl GitView {
         let locale = i18n::locale(ui.ctx());
         let changes = locale.text("更改", "Changes");
         let history = locale.text("提交历史", "History");
-        ui.horizontal(|ui| {
-            // Reserve five count digits even for a clean tree. Hover and selection
-            // affect paint only, never the padding or the neighboring hit target.
-            let font = files::list_font();
-            let padding = 8.0;
-            let width = |text: String| {
-                ui.painter()
-                    .layout_no_wrap(text, font.clone(), chrome::TEXT)
-                    .size()
-                    .x
-                    .ceil()
-                    + 2.0 * padding
-                    + 1.0
-            };
-            let available = (ui.available_width() - ui.spacing().item_spacing.x).max(0.0);
-            let right = width(history.into()).min(available / 2.0);
-            let left = width(format!("{changes} (00000)")).min(available - right);
-            let label = format!("{changes} ({count})");
-            let tabs =
-                [(false, label.as_str(), left), (true, history, right)].map(|(mode, text, w)| {
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::click());
-                    if response.clicked() {
-                        self.history = mode;
-                    }
-                    (mode, text, rect, response)
-                });
-            for (mode, text, rect, response) in tabs {
-                let selected = self.history == mode;
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::Button,
-                        ui.is_enabled(),
-                        selected,
-                        text,
-                    )
-                });
-                let fill = if response.is_pointer_button_down_on() {
-                    Color32::from_gray(72)
-                } else if selected {
-                    ui.visuals().selection.bg_fill
-                } else if response.hovered() || response.has_focus() {
-                    chrome::SELECTED
-                } else {
-                    Color32::TRANSPARENT
-                };
-                ui.painter().rect_filled(rect, 3, fill);
-                let pad = padding.min(rect.width() / 5.0);
-                let galley = crate::ui_text::layout_font_rows(
-                    ui.ctx(),
-                    text,
-                    font.clone(),
-                    chrome::TEXT,
-                    rect.width() - 2.0 * pad,
-                    1,
-                );
-                if galley.elided {
-                    response.on_hover_text(text);
+        ui.add_space(chrome::TAB_GAP);
+        let (row, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), chrome::TAB_HEIGHT),
+            egui::Sense::hover(),
+        );
+        ui.painter()
+            .hline(row.x_range(), row.bottom(), chrome::tab_divider(ui));
+        let ui = &mut ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(row)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        // Reserve five count digits even for a clean tree. Hover and selection
+        // affect paint only, never the padding or the neighboring hit target.
+        let font = files::list_font();
+        let padding = 8.0;
+        let width = |text: String| {
+            ui.painter()
+                .layout_no_wrap(text, font.clone(), chrome::TEXT)
+                .size()
+                .x
+                .ceil()
+                + 2.0 * padding
+                + 1.0
+        };
+        let available = (ui.available_width() - ui.spacing().item_spacing.x).max(0.0);
+        let right = width(history.into()).min(available / 2.0);
+        let left = width(format!("{changes} (00000)")).min(available - right);
+        let label = format!("{changes} ({count})");
+        let tabs =
+            [(false, label.as_str(), left), (true, history, right)].map(|(mode, text, w)| {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::click());
+                if response.clicked() {
+                    self.history = mode;
                 }
-                let pos = rect.left_center() + egui::vec2(pad, -galley.size().y / 2.0);
-                ui.painter()
-                    .with_clip_rect(rect.intersect(ui.clip_rect()))
-                    .galley(pos, galley, chrome::TEXT);
+                (mode, text, rect, response)
+            });
+        for (mode, text, rect, response) in tabs {
+            let selected = self.history == mode;
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Button,
+                    ui.is_enabled(),
+                    selected,
+                    text,
+                )
+            });
+            let fill = if response.is_pointer_button_down_on() {
+                Color32::from_gray(72)
+            } else if selected {
+                ui.visuals().selection.bg_fill
+            } else if response.hovered() || response.has_focus() {
+                chrome::SELECTED
+            } else {
+                Color32::TRANSPARENT
+            };
+            ui.painter().rect_filled(rect, 3, fill);
+            let pad = padding.min(rect.width() / 5.0);
+            let galley = crate::ui_text::layout_font_rows(
+                ui.ctx(),
+                text,
+                font.clone(),
+                chrome::TEXT,
+                rect.width() - 2.0 * pad,
+                1,
+            );
+            if galley.elided {
+                response.on_hover_text(text);
             }
-        });
+            let pos = rect.left_center() + egui::vec2(pad, -galley.size().y / 2.0);
+            ui.painter()
+                .with_clip_rect(rect.intersect(ui.clip_rect()))
+                .galley(pos, galley, chrome::TEXT);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -621,7 +631,6 @@ impl GitView {
                 ui.separator();
             }
             self.view_tabs(ui, snapshot.total_files);
-            ui.separator();
             if !watching {
                 ui.weak(locale.text(
                     "目录监控不可用，可手动刷新。",

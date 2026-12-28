@@ -1,4 +1,8 @@
-use ai_terminal::{appearance, chrome, i18n::tr, updater::Updater};
+use ai_terminal::{
+    appearance, chrome,
+    i18n::tr,
+    updater::{DownloadProgress, Updater},
+};
 use egui::{FontFamily, FontId, RichText};
 use std::time::Duration;
 
@@ -74,17 +78,7 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize
                 ui.label(RichText::new(format!("{} {}", tr(&ctx, "新版", "New"), offer.version)).strong());
             });
             if let Some(progress) = progress {
-                download_progress(ui, progress.fraction());
-                if !progress.source.is_empty() {
-                    ui.label(format!("{} · {:.1} / {:.1} MiB", progress.source,
-                        progress.received as f64 / 1048576.0, progress.total as f64 / 1048576.0));
-                    let speed = progress.bytes_per_second();
-                    if !progress.verifying && speed > 0.0 && progress.received < progress.total {
-                        let remaining = ((progress.total - progress.received) as f64 / speed).ceil() as u64;
-                        ui.label(format!("{:.1} KiB/s · {} {} s", speed / 1024.0,
-                            tr(&ctx, "预计剩余", "ETA"), remaining));
-                    }
-                }
+                download_progress(ui, &progress);
                 ctx.request_repaint_after(Duration::from_millis(500));
                 return false;
             }
@@ -109,9 +103,8 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize
                     "Download and verify first. Your sessions stay open until you choose to restart.",
                 )).size(13.0).color(chrome::SECONDARY));
             }
-            if let Some(error) = &updater.error {
-                ui.colored_label(chrome::FAILED, tr(&ctx, "更新失败，可以重试。", "Update failed. You can retry."))
-                    .on_hover_text(error);
+            if updater.error.is_some() {
+                ui.colored_label(chrome::FAILED, tr(&ctx, "更新失败，可以重试。", "Update failed. You can retry."));
             }
             ui.add_space(4.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -133,7 +126,28 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize
     }
 }
 
-pub(crate) fn download_progress(ui: &mut egui::Ui, fraction: f32) {
+fn download_progress(ui: &mut egui::Ui, progress: &DownloadProgress) {
+    progress_bar(ui, progress.fraction());
+    if progress.total == 0 {
+        return;
+    }
+    ui.label(format!(
+        "{:.1} / {:.1} MiB",
+        progress.received as f64 / 1048576.0,
+        progress.total as f64 / 1048576.0
+    ));
+    let speed = progress.bytes_per_second();
+    if !progress.verifying && speed > 0.0 && progress.received < progress.total {
+        let remaining = ((progress.total - progress.received) as f64 / speed).ceil() as u64;
+        ui.label(format!(
+            "{:.1} KiB/s · {} {remaining} s",
+            speed / 1024.0,
+            tr(ui.ctx(), "预计剩余", "ETA")
+        ));
+    }
+}
+
+fn progress_bar(ui: &mut egui::Ui, fraction: f32) {
     // Reserve space for the widest percentage at the current text size.
     let size = egui::WidgetText::from(RichText::new("100%").monospace())
         .into_galley(
@@ -160,6 +174,41 @@ pub(crate) fn download_progress(ui: &mut egui::Ui, fraction: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ai_terminal::i18n::{self, Language};
+
+    #[test]
+    fn download_details_show_progress_without_mirror_names() {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        let mut progress = DownloadProgress::default();
+        for (language, eta) in [(Language::ZhCn, "预计剩余"), (Language::En, "ETA")] {
+            i18n::apply(&ctx, language);
+            for source in ["gitee.com", "github.com", ""] {
+                progress.source = source;
+                progress.received = 4 * 1024 * 1024;
+                progress.total = 16 * 1024 * 1024;
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    download_progress(ui, &progress);
+                });
+                let labels: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) => Some(text.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(labels.len(), 3, "{labels:?}");
+                assert!(labels.contains(&"25%"));
+                assert!(labels.contains(&"4.0 / 16.0 MiB"));
+                assert!(
+                    labels
+                        .iter()
+                        .any(|s| s.contains("KiB/s") && s.contains(eta))
+                );
+            }
+        }
+    }
 
     #[test]
     fn update_percentage_stays_visible_without_resizing_the_track() {
@@ -174,7 +223,7 @@ mod tests {
                         let mut body = egui::TextStyle::Body.resolve(ui.style());
                         body.family = FontFamily::Monospace;
                         ui.style_mut().override_font_id = Some(body);
-                        download_progress(ui, fraction);
+                        progress_bar(ui, fraction);
                     });
                 });
                 let (track, percentage) = (

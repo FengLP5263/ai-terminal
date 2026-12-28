@@ -622,12 +622,14 @@ pub struct App {
     screenshot_requested: bool,
 }
 
-fn apply_language(
+fn apply_interface_preferences(
     ctx: &egui::Context,
-    language: i18n::Language,
+    preferences: &model::UiSettings,
     preview: Option<&ai_terminal::window_frame::PreviewLaunch>,
 ) {
+    let language = preferences.language;
     i18n::apply(ctx, language);
+    ai_terminal::git_ui::diff::apply_layout(ctx, preferences.git_diff_layout);
     if let Some(launch) = preview {
         ctx.send_viewport_cmd_to(
             egui::ViewportId::ROOT,
@@ -687,7 +689,7 @@ impl App {
             &directory,
         );
         ai_terminal::zoom::initialize(&cc.egui_ctx, preferences.ui_scale);
-        apply_language(&cc.egui_ctx, preferences.language, preview_launch.as_ref());
+        apply_interface_preferences(&cc.egui_ctx, &preferences, preview_launch.as_ref());
         let icons =
             ai_terminal::sidebar::Icons::new(&cc.egui_ctx).with_custom_avatars(directory.clone());
         let floating = ai_terminal::floating::FloatingBar::new(icons.clone());
@@ -1899,7 +1901,7 @@ impl App {
         } else {
             BG
         };
-        let workspace_margin = egui::Margin::same(12);
+        let workspace_margin = egui::Margin::same(chrome::WORKSPACE_INSET);
         // File tabs and scrollbars reach the pane edges. Keep the session header
         // inset independently, including when the terminal owns its right gutter.
         let terminal = selected.is_some_and(|index| self.sessions[index].backend.is_some());
@@ -2013,7 +2015,7 @@ impl App {
                     self.preferences_changed(&ctx);
                     ctx.request_repaint();
                 }
-                ui.add_space(if tabs { 2.0 } else { 8.0 });
+                ui.add_space(if tabs { chrome::TAB_GAP } else { 8.0 });
                 if header_actions.reset_scale {
                     self.set_ui_scale(1.0, &ctx);
                     self.terminal_focus_pending = true;
@@ -2258,7 +2260,7 @@ impl App {
             if previous_image_preview != self.preferences.pasted_image_preview {
                 self.clear_disabled_image_previews();
             }
-            apply_language(ctx, self.preferences.language, self.preview_launch.as_ref());
+            apply_interface_preferences(ctx, &self.preferences, self.preview_launch.as_ref());
             if previous_font != self.preferences.terminal_font {
                 let actual =
                     ai_terminal::appearance::set_terminal_font(ctx, self.preferences.terminal_font);
@@ -4684,7 +4686,7 @@ Send-State 'state=clear'; Wait-Step 5
         app.activate("geometry".into(), &ctx);
         let mut sidebar_physical = Vec::new();
         use model::ProjectPanel;
-        for scale in [0.75, 1.0, 1.07, 1.5, 2.0] {
+        for scale in [0.75, 0.97, 1.0, 1.07, 1.33, 1.5, 2.0] {
             app.set_ui_scale(scale, &ctx);
             for panel in [
                 ProjectPanel::Closed,
@@ -4717,6 +4719,23 @@ Send-State 'state=clear'; Wait-Step 5
                         pane_right = ui.available_rect_before_wrap().right();
                         app.terminal(ui);
                     });
+                }
+                // At high zoom the narrow panes can hide individual header controls.
+                if scale <= 1.33 {
+                    let center_y = |id| ctx.read_response(id).unwrap().rect.center().y;
+                    let header = center_y(egui::Id::new(("new-terminal-tab", "geometry")));
+                    let check = |name| {
+                        let y = center_y(egui::Id::new(name));
+                        assert!(
+                            (y - header).abs() * ctx.pixels_per_point() <= 1.0,
+                            "{name} at {y} vs header at {header}, scale {scale}, {panel:?}"
+                        );
+                    };
+                    check("settings-button");
+                    check("sidebar-toggle");
+                    if panel != ProjectPanel::Closed {
+                        check("project-panel-refresh");
+                    }
                 }
                 let rect = app.terminal_rect.unwrap();
                 let screen = ctx.content_rect();

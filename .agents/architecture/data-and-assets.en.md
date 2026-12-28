@@ -2,6 +2,8 @@
 
 [简体中文](data-and-assets.md) | English
 
+The `git_diff_layout` UI preference accepts `side_by_side` or `inline`. Older configurations without this field default to side by side.
+
 The workspace, Git diff and Markdown images in both READMEs come from the Release build of `examples/readme_capture.rs` using the session header and workspace controls. The PowerShell tab in document views is a display fixture. Only the no-profile sample terminal is launched. Keep the PNGs unmodified and update the per-image records in `assets/readme/SOURCE.json`. The app version identifies the build baseline. Development captures may show changes after that release.
 
 Version 0.26.0 uses the AIcoding Seti file theme bundled with Qoder IDE 1.106.3. assets/file-icons/SOURCE.json records the MIT-declared extension manifest, original WOFF, theme and notices, unpacked runtime font, and filename associations from extensions bundled in the same installer. appearance registers a dedicated icon font, and egui renders at the theme's 150% glyph size and current display density. ZIPs retain the extension manifest and original notices. Older file-icon archives remain verifiable.

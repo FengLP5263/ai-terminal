@@ -84,6 +84,25 @@ fn native_parser_covers_ui_domains_and_rejects_ambiguous_options() {
         vec!["image", "zoom", "--percent", "200"],
         vec!["media", "seek", "--seconds", "1.25"],
         vec!["git", "open-diff", "--path", "中文 #1.rs"],
+        vec!["git", "blocks"],
+        vec!["git", "stage-block", "--revision", "abcdef", "--block", "1"],
+        vec![
+            "git",
+            "unstage-block",
+            "--revision",
+            "abcdef",
+            "--block",
+            "1",
+        ],
+        vec![
+            "git",
+            "restore-block",
+            "--revision",
+            "abcdef",
+            "--block",
+            "1",
+            "--force",
+        ],
         vec!["terminal", "key", "current", "--key", "ctrl+c"],
         vec![
             "terminal",
@@ -114,9 +133,21 @@ fn native_parser_covers_ui_domains_and_rejects_ambiguous_options() {
         vec!["floating", "set", "--enabled", "maybe"],
         vec!["floating", "set", "--x", "1"],
         vec!["settings", "set", "--scale", "NaN"],
+        vec!["settings", "set", "--git-diff-layout", "stacked"],
+        vec!["settings", "set", "--html-network-access", "maybe"],
+        vec!["settings", "set", "--pasted-image-preview", "maybe"],
         vec!["media", "volume"],
         vec!["terminal", "write", "current", "--text", "a", "--file", "b"],
         vec!["file", "show", "unexpected"],
+        vec![
+            "git",
+            "restore-block",
+            "--block",
+            "1",
+            "--revision",
+            "abcdef",
+        ],
+        vec!["git", "stage-block", "--block", "0", "--revision", "abcdef"],
         vec!["settings", "set", "--floating-opactiy", "50"],
         vec!["terminal", "key", "current", "--key", "magic"],
     ] {
@@ -180,6 +211,14 @@ fn request_fingerprints_use_sha256_without_retaining_input() {
 fn newer_cli_preflights_old_manager_without_sending_a_native_mutation() {
     use std::{sync::Arc, time::Duration};
     for (arguments, info) in [
+        (
+            vec!["settings", "set", "--git-diff-layout", "inline"],
+            serde_json::json!({"capabilities":{"native_controls":true,"settings":true,"preview_settings":true}}),
+        ),
+        (
+            vec!["settings", "set", "--html-network-access", "true"],
+            serde_json::json!({"capabilities":{"native_controls":true,"settings":true}}),
+        ),
         (
             vec!["floating", "show"],
             serde_json::json!({"version":"0.14.0-preview.1"}),

@@ -1,7 +1,7 @@
 use super::{Selection, chrome, line_galley, selection::Rows};
 use crate::{
     appearance,
-    git::{FilePatch, PatchKind},
+    git::{BlockAction, Changes, FilePatch, GitClient, PatchKind},
 };
 use egui::{Align2, Color32, FontId, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 use std::ops::Range;
@@ -18,6 +18,9 @@ pub(super) struct Split {
     selections: [Selection; 2],
     scroll_y: f32,
     grab_offset: f32,
+    blocks: Vec<Range<usize>>,
+    hovered: Option<usize>,
+    confirm: Option<usize>,
 }
 
 impl Split {
@@ -38,6 +41,15 @@ impl Split {
         }
         pair_changes(patch, &mut result.pairs, &mut removed, &mut added);
         for (index, pair) in result.pairs.iter().enumerate() {
+            if patch.changes.is_some() && pair[0] != pair[1] {
+                if let Some(run) = result.blocks.last_mut()
+                    && run.end == index
+                {
+                    run.end += 1;
+                } else {
+                    result.blocks.push(index..index + 1);
+                }
+            }
             for (column, cell) in pair.iter().enumerate() {
                 if cell.is_some() {
                     result.occupied[column].push(index);
@@ -47,10 +59,21 @@ impl Split {
         result
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, patch: &FilePatch, ratio_id: egui::Id) {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        patch: &FilePatch,
+        ratio_id: egui::Id,
+        git: Option<&mut GitClient>,
+    ) {
         let (bounds, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         let grip_id = ui.make_persistent_id("split-diff-divider");
-        let width = bounds.width() - RULE;
+        let tools = if git.is_some() && patch.changes.is_some() {
+            TOOL_WIDTH
+        } else {
+            0.0
+        };
+        let width = bounds.width() - RULE - tools;
         let minimum = MIN_PANE.min(width * 0.5);
         let clamp = |left: f32| left.clamp(minimum, width - minimum);
         let mut left = clamp(width * ui.data(|data| data.get_temp::<f32>(ratio_id).unwrap_or(0.5)));
@@ -70,13 +93,20 @@ impl Split {
                         .input(|input| input.pointer.press_origin())
                         .map_or(0.0, |start| start.x - response.rect.center().x);
                 }
-                left = clamp(pointer.x - self.grab_offset - bounds.left() - RULE * 0.5);
+                left = clamp(pointer.x - self.grab_offset - bounds.left() - tools - RULE * 0.5);
                 ui.data_mut(|data| data.insert_temp(ratio_id, left / width));
             }
         }
 
-        let edge = bounds.left() + left;
-        let panes = [bounds.with_max_x(edge), bounds.with_min_x(edge + RULE)];
+        let edge = bounds.left() + left + tools;
+        let panes = [
+            bounds.with_max_x(edge - tools),
+            bounds.with_min_x(edge + RULE),
+        ];
+        if tools > 0.0 {
+            let strip = bounds.with_min_x(edge - tools).with_max_x(edge);
+            ui.painter().rect_filled(strip, 0, Color32::from_gray(25));
+        }
         let font = appearance::code_font();
         for (side, rect) in panes.into_iter().enumerate() {
             let mut pane = ui.new_child(
@@ -86,22 +116,6 @@ impl Split {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             pane.set_clip_rect(ui.clip_rect().intersect(rect));
-            let locale = crate::i18n::locale(ui.ctx());
-            let label = if side == 0 {
-                locale.text("原版", "Original")
-            } else {
-                locale.text("修改后", "Modified")
-            };
-            pane.add_space(3.0);
-            pane.horizontal(|ui| {
-                ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new(label)
-                        .size(12.0)
-                        .color(chrome::SECONDARY),
-                );
-            });
-            pane.add_space(3.0);
             let view = Pane {
                 patch,
                 split: &self.pairs,
@@ -121,6 +135,16 @@ impl Split {
         let response = ui.interact(grip, grip_id, Sense::click_and_drag());
         let stroke = chrome::resize_stroke(ui, &response);
         ui.painter().vline(x, bounds.y_range(), stroke);
+        if let (Some(git), Some(changes)) = (git, &patch.changes)
+            && !git.loading
+            && !git
+                .patch
+                .as_ref()
+                .is_some_and(|p| p.loading || p.error.is_some())
+            && !git.block_result.as_ref().is_some_and(|op| op.pending)
+        {
+            self.controls(ui, git, changes, bounds, edge - TOOL_WIDTH * 0.5);
+        }
     }
 }
 
@@ -257,8 +281,7 @@ impl Pane<'_> {
                     let (rect, _) =
                         ui.allocate_exact_size(vec2(content_width, row_height), Sense::hover());
                     let Some(index) = rows.index(visual) else {
-                        ui.painter()
-                            .rect_filled(rect, 0.0, Color32::from_rgb(34, 34, 32));
+                        placeholder(ui, rect.with_min_x(code_left), visual);
                         continue;
                     };
                     let source = &self.patch.presentation.rows[index];
@@ -335,4 +358,213 @@ fn changed_span(this: &str, other: &str) -> Range<usize> {
         .take_while(|(a, b)| a == b)
         .count();
     prefix..a - suffix
+}
+
+const TOOL_WIDTH: f32 = 32.0;
+const BUTTON_HEIGHT: f32 = 18.0;
+const BUTTON_WIDTH: f32 = 20.0;
+
+fn placeholder(ui: &Ui, rect: Rect, row: usize) {
+    let visible = rect.intersect(ui.clip_rect());
+    if !visible.is_positive() {
+        return;
+    }
+    let painter = ui.painter().with_clip_rect(visible);
+    let pitch = 8.0;
+    let mut x = rect.left() - (row as f32 * rect.height()).rem_euclid(pitch);
+    while x < visible.right() + rect.height() {
+        painter.line_segment(
+            [pos2(x, rect.top()), pos2(x - rect.height(), rect.bottom())],
+            egui::Stroke::new(1.0, Color32::from_white_alpha(17)),
+        );
+        x += pitch;
+    }
+}
+
+fn block_button(ui: &mut Ui, rect: Rect, id: egui::Id, action: Option<BlockAction>) -> bool {
+    let locale = crate::i18n::locale(ui.ctx());
+    let label = match action {
+        Some(BlockAction::Restore) => {
+            locale.text("将此块还原为原版…", "Restore this block from the original…")
+        }
+        Some(BlockAction::Stage) => locale.text("暂存此块", "Stage this block"),
+        Some(BlockAction::Unstage) => locale.text("取消暂存此块", "Unstage this block"),
+        None => locale.text(
+            "此块与暂存内容重叠，无法单独暂存",
+            "This block overlaps a staged edit",
+        ),
+    };
+    let enabled = action.is_some();
+    let r = ui.interact(
+        rect,
+        id,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let p = ui.painter();
+    if enabled && (r.hovered() || r.has_focus() || r.is_pointer_button_down_on()) {
+        let (top, bottom) = if action == Some(BlockAction::Restore) {
+            (4, 0)
+        } else {
+            (0, 4)
+        };
+        let corners = egui::CornerRadius {
+            nw: top,
+            ne: top,
+            sw: bottom,
+            se: bottom,
+        };
+        let shade = if r.is_pointer_button_down_on() {
+            77
+        } else {
+            60
+        };
+        p.rect_filled(rect, corners, Color32::from_gray(shade));
+    }
+    let c = rect.center();
+    let stroke = egui::Stroke::new(
+        1.5,
+        if enabled {
+            Color32::WHITE
+        } else {
+            Color32::GRAY
+        },
+    );
+    let half = if action == Some(BlockAction::Restore) {
+        5.0
+    } else {
+        6.0
+    };
+    p.line_segment([c - vec2(half, 0.), c + vec2(half, 0.)], stroke);
+    match action {
+        Some(BlockAction::Restore) => {
+            for h in [-4.5, 4.5] {
+                p.line_segment([c + vec2(0.5, h), c + vec2(5., 0.)], stroke);
+            }
+        }
+        Some(BlockAction::Unstage) => {}
+        _ => {
+            p.line_segment([c - vec2(0., 6.), c + vec2(0., 6.)], stroke);
+        }
+    }
+    r.on_hover_text(label).clicked() && enabled
+}
+
+impl Split {
+    fn controls(
+        &mut self,
+        ui: &mut Ui,
+        git: &mut GitClient,
+        changes: &Changes,
+        area: Rect,
+        x: f32,
+    ) {
+        let h = appearance::code_line_height();
+        if area.height() < BUTTON_HEIGHT * 2.0 || self.blocks.len() != changes.blocks.len() {
+            return;
+        }
+        let buttons = |range: &Range<usize>, scroll: f32| {
+            let top = (area.top() + h * range.start as f32 - scroll).max(area.top());
+            let bottom = (area.top() + h * range.end as f32 - scroll).min(area.bottom());
+            let y = ((top + bottom) * 0.5)
+                .clamp(area.top() + BUTTON_HEIGHT, area.bottom() - BUTTON_HEIGHT);
+            Rect::from_center_size(pos2(x, y), vec2(BUTTON_WIDTH, BUTTON_HEIGHT * 2.0))
+        };
+        let pointer = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|p| area.contains(*p));
+        self.hovered = pointer.and_then(|p| {
+            if let Some(i) = self.hovered
+                && buttons(&self.blocks[i], self.scroll_y).contains(p)
+                && self.blocks[i].end as f32 * h > self.scroll_y
+                && (self.blocks[i].start as f32 * h) < self.scroll_y + area.height()
+            {
+                return Some(i);
+            }
+            let row = ((p.y - area.top() + self.scroll_y) / h).floor() as usize;
+            let i = self.blocks.partition_point(|r| r.end <= row);
+            self.blocks.get(i).filter(|r| r.contains(&row)).map(|_| i)
+        });
+        let mut request = None;
+        if let Some(i) = self.hovered {
+            let rect = buttons(&self.blocks[i], self.scroll_y);
+            ui.painter().rect_filled(rect, 4, Color32::from_gray(42));
+            let block = &changes.blocks[i];
+            let id = ui.make_persistent_id(("diff-block", &changes.revision, block.id));
+            if block_button(
+                ui,
+                rect.with_max_y(rect.center().y),
+                id.with(0),
+                Some(BlockAction::Restore),
+            ) {
+                self.confirm = Some(i);
+            }
+            if block_button(
+                ui,
+                rect.with_min_y(rect.center().y),
+                id.with(1),
+                block.index_action,
+            ) && let Some(action) = block.index_action
+            {
+                request = Some((block.id, action));
+            }
+        }
+        if let Some(i) = self.confirm {
+            let block = &changes.blocks[i];
+            let ctx = ui.ctx();
+            let locale = crate::i18n::locale(ctx);
+            let mut open = true;
+            let title = locale.text("还原此块？", "Restore this block?");
+            let message = if changes.new_file {
+                locale.text(
+                    "将删除工作区中的新增文件。暂存区保持不变。",
+                    "This deletes the new working file. The index stays unchanged.",
+                )
+            } else {
+                locale.text(
+                    "将用左侧原文替换工作区中的这一块。暂存区保持不变。",
+                    "Replace this working-tree block with the original text on the left. The index stays unchanged.",
+                )
+            };
+            let confirm = crate::dialogs::window(
+                ui.id().with("restore-block"),
+                title,
+                &mut open,
+                crate::dialogs::content_width(ctx),
+            )
+            .modal()
+            .show(ctx, |ui| {
+                if let Some(p) = &git.patch {
+                    crate::ui_text::multiline_label(ui, &p.path);
+                }
+                ui.label(message);
+                ui.add_space(crate::dialogs::GAP);
+                crate::dialogs::actions(
+                    ui,
+                    [
+                        (locale.text("取消", "Cancel"), false),
+                        (locale.text("还原", "Restore"), true),
+                    ],
+                )
+            })
+            .and_then(|r| r.inner.flatten());
+            if !open || confirm.is_some() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.confirm = None;
+                if confirm == Some(true) {
+                    request = Some((block.id, BlockAction::Restore));
+                }
+            }
+        }
+        if let Some((id, action)) = request
+            && git
+                .change_block(ui.ctx(), &changes.revision, id, action)
+                .is_err()
+        {
+            git.refresh();
+        }
+    }
 }

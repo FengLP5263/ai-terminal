@@ -7,6 +7,7 @@ ai-terminal 本地开发、验证与打包的 Windows 权威入口。
     .\scripts\windows\project.ps1 governance                                       # 静态治理与提交候选检查
     .\scripts\windows\project.ps1 check                                            # Rust 格式与 Clippy
     .\scripts\windows\project.ps1 test                                             # Rust 与 Python 离线回归
+    .\scripts\windows\project.ps1 coverage                                         # Rust 源码行覆盖率
     .\scripts\windows\project.ps1 ci                                               # 组合治理、格式和测试
     .\scripts\windows\project.ps1 run                                              # 构建并打开交互窗口
     .\scripts\windows\project.ps1 preview                                          # 生成隔离的验收项目并打开预览
@@ -27,7 +28,7 @@ ai-terminal 本地开发、验证与打包的 Windows 权威入口。
     .\scripts\windows\project.ps1 verify-claude -AllowModelRequest                 # 明确授权一次可能计费的真实模型核查
 
 .PARAMETER Action
-governance（默认）、format-check、check、test、ci、build、run、preview、release、smoke、measure-idle、package、verify-package、skill-package、verify-skills、installer、verify-installer、installer-smoke、verify-claude。
+governance（默认）、format-check、check、test、coverage、ci、build、run、preview、release、smoke、measure-idle、package、verify-package、skill-package、verify-skills、installer、verify-installer、installer-smoke、verify-claude。
 
 .PARAMETER Release
 preview、smoke 和 measure-idle 使用 release 目录；否则使用 debug。
@@ -64,7 +65,7 @@ installer-smoke 的旧版本验收 JSON，必须与当前包有相同验收身�
 命令失败返回非零；真实模型调用、远端发布和清理用户数据不包含在默认检查内。
 #>
 param(
-    [ValidateSet('governance','format-check','check','test','ci','build','run','preview','release','smoke','measure-idle','package','verify-package','skill-package','verify-skills','installer','verify-installer','installer-smoke','verify-claude')][string]$Action='governance',
+    [ValidateSet('governance','format-check','check','test','coverage','ci','build','run','preview','release','smoke','measure-idle','package','verify-package','skill-package','verify-skills','installer','verify-installer','installer-smoke','verify-claude')][string]$Action='governance',
     [switch]$Release,[switch]$GenerateOnly,[string]$Path,[switch]$AllowDirty,[switch]$AllowModelRequest,
     [switch]$Acceptance,[string]$AcceptanceId,[string]$Previous,
     [ValidateSet('debug','release')][string]$Profile='release',[ValidatePattern('^[A-Za-z0-9-]+$')][string]$Label='native'
@@ -92,6 +93,7 @@ try {
         'format-check' {Invoke-ProjectDev 'format-check'}
         'check' {Invoke-ProjectDev 'check'}
         'test' {Invoke-ProjectDev 'test'; & cargo test --offline --locked -p egui-winit --lib paste_tests; if($LASTEXITCODE -ne 0){throw 'egui-winit paste regression failed.'};Invoke-ProjectPython -Parameters @('-m','unittest','discover','-s','tests','-p','test_*.py')}
+        'coverage' {Invoke-ProjectPython -Parameters @('scripts/rust_coverage.py')}
         'ci' {Invoke-ProjectPython -Parameters @('scripts/check-repository.py');Invoke-ProjectDev 'check';Invoke-ProjectDev 'test'; & cargo test --offline --locked -p egui-winit --lib paste_tests; if($LASTEXITCODE -ne 0){throw 'egui-winit paste regression failed.'};Invoke-ProjectPython -Parameters @('-m','unittest','discover','-s','tests','-p','test_*.py')}
         'build' {Invoke-ProjectDev 'build'}
         'run' {Invoke-ProjectDev 'run'}

@@ -14,6 +14,12 @@ pub struct SettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar_hidden: Option<bool>,
     pub sidebar_width: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_diff_layout: Option<crate::model::GitDiffLayout>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pasted_image_preview: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html_network_access: Option<bool>,
     pub floating_enabled: Option<bool>,
     pub floating_border: Option<bool>,
     pub floating_scale_percent: Option<f32>,
@@ -68,6 +74,15 @@ impl SettingsPatch {
                 UiSettings::MAX_SIDEBAR_WIDTH,
                 "sidebar_width",
             )?;
+        }
+        if let Some(v) = self.git_diff_layout {
+            p.git_diff_layout = v;
+        }
+        if let Some(v) = self.pasted_image_preview {
+            p.pasted_image_preview = v;
+        }
+        if let Some(v) = self.html_network_access {
+            p.html_network_access = v;
         }
         if let Some(v) = self.floating_enabled {
             p.floating_enabled = v;
@@ -177,6 +192,13 @@ pub enum Action {
         commit: Option<String>,
     },
     GitCloseDiff,
+    GitBlock {
+        #[serde(rename = "operation")]
+        action: crate::git::BlockAction,
+        revision: String,
+        block: usize,
+        force: bool,
+    },
     TerminalRead {
         id: String,
         offset: usize,
@@ -220,7 +242,7 @@ enums! {
     Panel { Files, Git, History, Changes, Settings }
     PageDirection { Next, Previous, First, Reload }
     MediaOperation { Status, Play, Pause, Seek, Volume }
-    GitSection { Status, Files, History, Commit, Diff }
+    GitSection { Status, Files, History, Commit, Diff, Blocks }
     TerminalKey { Enter, Escape, Tab, Backspace, Up, Down, Left, Right, Home, End, PageUp, PageDown, CtrlC, CtrlD, CtrlL, CtrlZ }
 }
 impl TerminalKey {
