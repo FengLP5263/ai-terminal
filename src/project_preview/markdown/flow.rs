@@ -164,8 +164,7 @@ impl Page<'_> {
                         self.md,
                         self.clicked,
                         flow.centered_depth > 0,
-                        None,
-                        false,
+                        InlineStyle::default(),
                     );
                 }
             }

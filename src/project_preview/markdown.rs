@@ -1,5 +1,6 @@
 //! Native layout of the bounded CommonMark document and prepared media.
 use super::*;
+use egui::emath::GuiRounding;
 use pulldown_cmark::{Alignment, Event, Options, Parser, Tag, TagEnd};
 use std::cell::RefCell;
 
@@ -86,7 +87,14 @@ fn heading(
         _ => 0.85,
     };
     let size = BODY * scale;
-    let response = inline(ui, &heading.text, md, clicked, center, Some(size), true);
+    let response = inline(
+        ui,
+        &heading.text,
+        md,
+        clicked,
+        center,
+        InlineStyle::heading(size),
+    );
     if anchor == Some(heading.anchor.as_str()) {
         response
             .scroll_to_me_animation(Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
@@ -110,10 +118,17 @@ fn horizontal_rule(ui: &mut egui::Ui) {
     );
 }
 
-const CELL_SIDE_PADDING: f32 = 10.0;
-const CELL_VERTICAL_PADDING: f32 = 5.0;
-const MIN_ROW_HEIGHT: f32 = 28.0;
-const COLUMN_WRAP_FLOOR: f32 = 96.0;
+const TABLE_BG: Color32 = Color32::from_gray(13);
+const TABLE_STRIPE: Color32 = Color32::from_rgb(18, 20, 22);
+const TABLE_GRID: Color32 = Color32::from_rgb(42, 45, 49);
+const TABLE_TEXT: Color32 = Color32::from_rgb(183, 190, 205);
+const TABLE_CODE_BG: Color32 = Color32::from_gray(25);
+const TABLE_CODE: Color32 = Color32::from_gray(207);
+const CELL_SIDE_PADDING: f32 = 13.0;
+const CELL_VERTICAL_PADDING: f32 = 8.0;
+const MIN_ROW_HEIGHT: f32 = 38.0;
+// Keep the space for a short command independent of the cell padding.
+const COLUMN_WRAP_FLOOR: f32 = 96.0 + 2.0 * CELL_SIDE_PADDING;
 
 fn table_ui(
     ui: &mut egui::Ui,
@@ -178,6 +193,10 @@ fn table_ui(
             |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    let ppp = ui.pixels_per_point();
+                    let pixel = 1.0 / ppp;
+                    let rule = egui::Stroke::new(pixel, TABLE_GRID);
+                    let mut bounds = egui::Rect::NOTHING;
                     for (row_index, (row, sizes)) in table.rows.iter().zip(cell_sizes).enumerate() {
                         let height = sizes
                             .iter()
@@ -185,18 +204,20 @@ fn table_ui(
                             .fold(MIN_ROW_HEIGHT, f32::max);
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-                        let fill = if row_index == 0 {
-                            Color32::from_rgb(40, 40, 37)
-                        } else {
-                            Color32::from_rgb(31, 31, 28)
-                        };
-                        ui.painter().rect_filled(rect, 0.0, fill);
-                        let rule = if row_index == 0 { 185 } else { 70 };
-                        ui.painter().hline(
-                            rect.x_range(),
-                            rect.bottom() - 0.5,
-                            egui::Stroke::new(1.0, Color32::from_gray(rule)),
+                        let rect = rect.round_to_pixels(ppp);
+                        bounds = bounds.union(rect);
+                        let striped = row_index > 0 && row_index % 2 == 0;
+                        ui.painter().rect_filled(
+                            rect,
+                            0,
+                            if striped { TABLE_STRIPE } else { TABLE_BG },
                         );
+                        if row_index == 0 {
+                            ui.painter()
+                                .hline(rect.x_range(), rect.top() + pixel / 2.0, rule);
+                        }
+                        ui.painter()
+                            .hline(rect.x_range(), rect.bottom() - pixel / 2.0, rule);
                         let mut x = rect.left();
                         for (column, (&cell_width, size)) in widths.iter().zip(sizes).enumerate() {
                             let content_width = (cell_width - 2.0 * CELL_SIDE_PADDING).max(1.0);
@@ -229,11 +250,24 @@ fn table_ui(
                                 md,
                                 clicked,
                                 false,
-                                None,
-                                row_index == 0,
+                                InlineStyle::cell(row_index == 0),
                             );
                             x += cell_width;
                         }
+                    }
+                    // Paint each shared edge only once, at one physical pixel even at fractional zoom.
+                    if bounds.is_positive() {
+                        let mut x = bounds.left();
+                        for w in widths {
+                            ui.painter().vline(
+                                x.round_to_pixels(ppp) + pixel / 2.0,
+                                bounds.y_range(),
+                                rule,
+                            );
+                            x += w;
+                        }
+                        ui.painter()
+                            .vline(bounds.right() - pixel / 2.0, bounds.y_range(), rule);
                     }
                 });
             },
@@ -263,8 +297,7 @@ fn measure_cell(
         md,
         &RefCell::new(vec![]),
         false,
-        None,
-        strong,
+        InlineStyle::cell(strong),
     )
     .rect
     .size()
@@ -276,12 +309,11 @@ fn inline(
     md: &Markdown,
     clicked: &RefCell<Vec<String>>,
     center: bool,
-    font_size: Option<f32>,
-    strong: bool,
+    style: InlineStyle,
 ) -> egui::Response {
     let events = Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH)
         .collect::<Vec<_>>();
-    inline_events(ui, &events, md, clicked, center, font_size, strong)
+    inline_events(ui, &events, md, clicked, center, style)
 }
 
 fn inline_events(
@@ -290,16 +322,13 @@ fn inline_events(
     md: &Markdown,
     clicked: &RefCell<Vec<String>>,
     center: bool,
-    font_size: Option<f32>,
-    strong: bool,
+    style: InlineStyle,
 ) -> egui::Response {
     if center && let Some(row) = remote::row(ui, md, events, clicked) {
         return row;
     }
     if center {
-        if let Some(response) =
-            centered_text(ui, events, clicked, InlineStyle::new(strong, font_size))
-        {
+        if let Some(response) = centered_text(ui, events, clicked, style) {
             return response;
         }
         let available = ui.available_width();
@@ -315,21 +344,23 @@ fn inline_events(
             md,
             &RefCell::new(vec![]),
             false,
-            font_size,
-            strong,
+            style,
         );
         let gutter = ((available - measured.rect.width()) / 2.0).max(0.0);
         return ui
             .horizontal_top(|ui| {
                 ui.add_space(gutter);
-                inline_events(ui, events, md, clicked, false, font_size, strong);
+                inline_events(ui, events, md, clicked, false, style);
             })
             .response;
     }
     let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 0.0), layout, |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let mut style = InlineStyle::new(strong, font_size);
+        let mut style = style;
+        if style.table {
+            ui.visuals_mut().code_bg_color = TABLE_CODE_BG;
+        }
         let mut link: Option<(String, String)> = None;
         let mut image: Option<(String, String)> = None;
         for (index, event) in events.iter().cloned().enumerate() {
@@ -396,7 +427,7 @@ fn inline_events(
                     } else if let Some((_, title)) = &mut link {
                         title.push_str(&tex);
                     } else {
-                        show_math(ui, md, &tex, inline_math, font_size);
+                        show_math(ui, md, &tex, inline_math, style.heading_size);
                     }
                 }
                 Event::Text(value) | Event::Code(value) => {
@@ -404,9 +435,9 @@ fn inline_events(
                         alt.push_str(&value);
                     } else if let Some((_, title)) = &mut link {
                         title.push_str(&value);
-                    } else if is_code && font_size.is_none() {
+                    } else if is_code && style.heading_size.is_none() {
                         let label = style.rich(ui, &value, true);
-                        inline_code(ui, label, &value, events.get(index + 1));
+                        inline_code(ui, label, &value, events.get(index + 1), style.table);
                     } else {
                         ui.add(
                             egui::Label::new(style.rich(ui, &value, is_code))
@@ -441,21 +472,30 @@ fn inline_events(
     .response
 }
 
+#[derive(Clone, Copy, Default)]
 struct InlineStyle {
     strong: bool,
     bold: bool,
     emphasis: bool,
     strike: bool,
-    font_size: Option<f32>,
+    heading_size: Option<f32>,
+    table: bool,
 }
 impl InlineStyle {
-    fn new(strong: bool, font_size: Option<f32>) -> Self {
+    fn heading(size: f32) -> Self {
         Self {
-            strong,
-            bold: strong,
-            emphasis: false,
-            strike: false,
-            font_size,
+            strong: true,
+            bold: true,
+            heading_size: Some(size),
+            ..Self::default()
+        }
+    }
+    fn cell(header: bool) -> Self {
+        Self {
+            strong: header,
+            bold: header,
+            table: true,
+            ..Self::default()
         }
     }
     fn format(&mut self, event: &Event<'_>) -> bool {
@@ -475,19 +515,28 @@ impl InlineStyle {
             bold,
             emphasis,
             strike,
-            font_size,
+            heading_size,
+            table,
             ..
         } = *self;
-        let family = match (code, bold, font_size) {
+        let family = match (code, bold, heading_size) {
             (true, _, _) => crate::appearance::MARKDOWN_CODE_FAMILY,
             (_, true, Some(_)) => crate::appearance::MARKDOWN_STRONG_FAMILY,
             (_, true, None) => crate::appearance::MARKDOWN_BOLD_FAMILY,
             _ => crate::appearance::MARKDOWN_BODY_FAMILY,
         };
+        let size = if table && !code {
+            16.0
+        } else {
+            heading_size.unwrap_or(BODY)
+        };
         let mut rich = egui::RichText::new(value)
             .family(inline_family(family, value))
-            .size(font_size.unwrap_or(BODY))
-            .line_height(Some(font_size.map_or(LINE, |size| size * 1.25)));
+            .size(size)
+            .line_height(Some(heading_size.map_or(LINE, |size| size * 1.25)));
+        if table {
+            rich = rich.color(TABLE_TEXT);
+        }
         if emphasis {
             rich = rich.italics();
         }
@@ -496,7 +545,7 @@ impl InlineStyle {
         }
         if code {
             rich = rich
-                .color(INLINE_CODE)
+                .color(if table { TABLE_CODE } else { INLINE_CODE })
                 .background_color(ui.visuals().code_bg_color);
         }
         rich
@@ -579,7 +628,14 @@ fn inline_family(name: &str, text: &str) -> egui::FontFamily {
     }
 }
 
-fn inline_code(ui: &mut egui::Ui, label: egui::RichText, value: &str, next: Option<&Event<'_>>) {
+fn inline_code(
+    ui: &mut egui::Ui,
+    label: egui::RichText,
+    value: &str,
+    next: Option<&Event<'_>>,
+    table: bool,
+) {
+    let pad = if table { 6.0 } else { 3.0 };
     let font = egui::FontId::new(
         BODY,
         inline_family(crate::appearance::MARKDOWN_CODE_FAMILY, value),
@@ -589,7 +645,7 @@ fn inline_code(ui: &mut egui::Ui, label: egui::RichText, value: &str, next: Opti
             .layout_no_wrap(value.to_owned(), font, INLINE_CODE)
             .size()
             .x
-    }) + 6.0;
+    }) + 2.0 * pad;
     if width > ui.available_width() {
         ui.add(egui::Label::new(label).selectable(true).wrap());
         return;
@@ -606,17 +662,17 @@ fn inline_code(ui: &mut egui::Ui, label: egui::RichText, value: &str, next: Opti
     if (width + tail).min(ui.available_width()) > ui.available_size_before_wrap().x {
         ui.end_row();
     }
-    ui.add_space(3.0);
+    ui.add_space(pad);
     let bg = ui.painter().add(egui::Shape::Noop);
     let label = label.background_color(Color32::TRANSPARENT);
     let response = ui.add(egui::Label::new(label).selectable(true).extend());
     ui.painter().set(
         bg,
         egui::Shape::rect_filled(
-            response.rect.expand2(egui::vec2(3.0, -2.0)),
-            4.0,
+            response.rect.expand2(egui::vec2(pad, -2.0)),
+            if table { 6.0 } else { 4.0 },
             ui.visuals().code_bg_color,
         ),
     );
-    ui.add_space(3.0);
+    ui.add_space(pad);
 }

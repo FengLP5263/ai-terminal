@@ -2200,6 +2200,80 @@ fn markdown_insets_stay_fixed_while_prose_reflows_and_nested_lists_indent() {
     }
 }
 
+const TABLE_BG: egui::Color32 = egui::Color32::from_gray(13);
+
+#[test]
+fn markdown_grid_draws_each_edge_once_and_stripes_only_alternate_body_rows() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let source = "| 名称 | Command | Result |\n| :--- | :---: | ---: |\n| [Open](src/app.rs) | `test` | 1 |\n| Check | `build` | 22 |\n| Run | `run` | 333 |\n";
+    std::fs::write(f.root.path().join("grid.md"), source).unwrap();
+    f.client.open_file(Path::new("grid.md"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    for (language, zoom) in [(Language::ZhCn, 1.0), (Language::En, 1.33)] {
+        i18n::apply(&f.ctx, language);
+        f.ctx.set_zoom_factor(zoom);
+        for _ in 0..3 {
+            f.frame(vec![], 960.0);
+        }
+        let output = f.frame(vec![], 960.0);
+        let mut rows = Vec::new();
+        let mut vertical = Vec::new();
+        let mut horizontal = Vec::new();
+        let stripe = egui::Color32::from_rgb(18, 20, 22);
+        for shape in &output.shapes {
+            match &shape.shape {
+                egui::Shape::Rect(r) if [TABLE_BG, stripe].contains(&r.fill) => {
+                    rows.push((r.rect, r.fill))
+                }
+                egui::Shape::LineSegment {
+                    points: [a, b],
+                    stroke,
+                } if stroke.color == egui::Color32::from_rgb(42, 45, 49) => {
+                    assert!((stroke.width * f.ctx.pixels_per_point() - 1.0).abs() < 0.01);
+                    if a.x == b.x {
+                        vertical.push((*a, *b))
+                    } else {
+                        horizontal.push((*a, *b))
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            rows.iter().map(|r| r.1).collect::<Vec<_>>(),
+            [TABLE_BG, TABLE_BG, stripe, TABLE_BG]
+        );
+        let bounds = rows[0].0.union(rows[3].0);
+        assert_eq!(vertical.len(), 4);
+        assert_eq!(horizontal.len(), 5);
+        for (a, b) in &vertical {
+            assert_eq!((a.y, b.y), (bounds.top(), bounds.bottom()));
+        }
+        for (a, b) in &horizontal {
+            assert_eq!((a.x, b.x), (bounds.left(), bounds.right()));
+        }
+        for (index, [left, center, right]) in [
+            ["名称", "Command", "Result"],
+            ["Open", "test", "1"],
+            ["Check", "build", "22"],
+            ["Run", "run", "333"],
+        ]
+        .iter()
+        .enumerate()
+        {
+            let [l, c, r] = [left, center, right].map(|name| text_rect(&output, name).unwrap());
+            let row = rows[index].0;
+            assert!(row.shrink(4.0).contains_rect(l.union(c).union(r)));
+            assert!((c.center().x - (vertical[1].0.x + vertical[2].0.x) / 2.0).abs() < 2.0);
+            assert!((l.left() - row.left() - 13.0).abs() < 1.5);
+            assert!((r.right() - row.right() + 13.0).abs() < 1.5);
+        }
+    }
+}
+
 #[test]
 fn markdown_html_header_is_centered_and_tables_wrap_without_raw_tags_or_page_overflow() {
     let mut f = Fixture::new();
@@ -2225,7 +2299,13 @@ fn markdown_html_header_is_centered_and_tables_wrap_without_raw_tags_or_page_ove
             "Centered heading at width {width}: {heading:?}"
         );
         let cell = text_rect(&output, description.trim()).unwrap();
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(row) if [egui::Color32::from_rgb(40,40,37), egui::Color32::from_rgb(31,31,28)].contains(&row.fill) && row.rect.shrink(4.0).contains_rect(cell))), "Row borders must remain outside wrapped text: {cell:?}");
+        assert!(
+            output.shapes.iter().any(|shape| matches!(
+                &shape.shape, egui::Shape::Rect(row)
+                    if row.fill == TABLE_BG && row.rect.shrink(4.0).contains_rect(cell)
+            )),
+            "Row borders must remain outside wrapped text: {cell:?}"
+        );
         let link = text_rect(&output, "Cell link").unwrap();
         assert!(
             (link.center().y - cell.center().y).abs() < 2.0,
@@ -2298,8 +2378,7 @@ fn compact_markdown_table_keeps_its_content_width_as_the_pane_resizes() {
             .iter()
             .find_map(|shape| match &shape.shape {
                 egui::Shape::Rect(row)
-                    if row.fill == egui::Color32::from_rgb(40, 40, 37)
-                        && row.rect.contains_rect(header) =>
+                    if row.fill == TABLE_BG && row.rect.contains_rect(header) =>
                 {
                     Some(row.rect)
                 }
@@ -2329,7 +2408,8 @@ fn wide_markdown_table_scrolls_within_the_document_pane() {
     f.files_open = false;
     let cells = "| Column title ".repeat(12) + "|";
     let dividers = "| --- ".repeat(12) + "|";
-    let document = format!("{cells}\n{dividers}\n{cells}\n\nAfter the wide table.\n");
+    let body = cells.replacen("Column title", "`qodercn` / `qoderclicn`", 1);
+    let document = format!("{cells}\n{dividers}\n{body}\n\nAfter the wide table.\n");
     std::fs::write(f.root.path().join("README.md"), document).unwrap();
     f.client.open_file(Path::new("README.md"));
     wait(&mut f.client, |c| {
@@ -2342,12 +2422,17 @@ fn wide_markdown_table_scrolls_within_the_document_pane() {
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(row) if row.fill == egui::Color32::from_rgb(40, 40, 37) => {
-                Some((row.rect, shape.clip_rect))
-            }
+            egui::Shape::Rect(row) if row.fill == TABLE_BG => Some((row.rect, shape.clip_rect)),
             _ => None,
         })
         .unwrap();
+    let first = text_rect(&output, "qodercn").unwrap();
+    let second = text_rect(&output, "qoderclicn").unwrap();
+    assert!(second.top() >= first.bottom());
+    assert!(
+        (first.height() - second.height()).abs() < 1.0,
+        "Keep short commands intact"
+    );
     assert!(table_row.0.right() > f.document_right);
     assert!(table_row.1.right() <= f.document_right);
     assert!(text_rect(&output, "After the wide table.").unwrap().right() < f.document_right);
