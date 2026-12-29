@@ -130,34 +130,74 @@ const MIN_ROW_HEIGHT: f32 = 38.0;
 // Keep the space for a short command independent of the cell padding.
 const COLUMN_WRAP_FLOOR: f32 = 96.0 + 2.0 * CELL_SIDE_PADDING;
 
-fn table_ui(
+struct TableCell {
+    events: Box<[Event<'static>]>,
+    size: egui::Vec2,
+}
+
+struct TableLayout {
+    width: f32,
+    widths: Vec<f32>,
+    rows: Vec<Vec<TableCell>>,
+}
+
+type TableCache = egui::cache::FramePublisher<egui::Id, Arc<TableLayout>>;
+
+fn table_layout(
     ui: &mut egui::Ui,
     id: &str,
     table: &project_media::MarkdownTable,
     md: &Markdown,
-    clicked: &RefCell<Vec<String>>,
-) {
-    let count = table.alignment.len();
-    if count == 0 {
-        return;
-    }
+) -> Arc<TableLayout> {
     let available = ui.available_width().max(1.0);
-    let mut widths = vec![2.0 * CELL_SIDE_PADDING + 1.0; count];
-    let mut cell_sizes = vec![vec![egui::Vec2::ZERO; count]; table.rows.len()];
-    // Measure the same inline widgets that are painted, including images and links.
+    // Each prepared document has a fresh marker. Isolate sizing widgets so a
+    // cache hit does not change the auto IDs of links or subsequent blocks.
+    let key = egui::Id::new((
+        &md.code_marker,
+        id,
+        available.to_bits(),
+        ui.pixels_per_point().to_bits(),
+    ));
+    let mut probe = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt((id, "measure"))
+            .invisible()
+            .sizing_pass(),
+    );
+    // Renew only while the table is used. egui drops unused entries after a frame.
+    if let Some(layout) = ui.memory_mut(|m| {
+        let cache = m.caches.cache::<TableCache>();
+        let layout = cache.get(&key)?.clone();
+        cache.set(key, layout.clone());
+        Some(layout)
+    }) {
+        return layout;
+    }
+    let mut widths = vec![2.0 * CELL_SIDE_PADDING + 1.0; table.alignment.len()];
+    let mut rows = Vec::with_capacity(table.rows.len());
+    let mut remote_image = false;
     for (row_index, row) in table.rows.iter().enumerate() {
+        let mut cells = Vec::with_capacity(widths.len());
         for (column, width) in widths.iter_mut().enumerate() {
-            let measured = measure_cell(
-                ui,
-                (id, row_index, column, "natural"),
-                row.get(column).map_or("", String::as_str),
+            let text = row.get(column).map_or("", String::as_str);
+            let events = inline_parser(text)
+                .map(Event::into_static)
+                .collect::<Box<[_]>>();
+            remote_image |= events.iter().any(|e| matches!(e,
+                Event::Start(Tag::Image { dest_url, .. }) if md.remote_images.contains_key(dest_url.as_ref())
+            ));
+            let size = measure_cell(
+                &mut probe,
+                (row_index, column, "natural"),
+                &events,
                 md,
                 available.max(COLUMN_WRAP_FLOOR),
                 row_index == 0,
             );
-            *width = width.max(measured.x.ceil() + 2.0 * CELL_SIDE_PADDING);
-            cell_sizes[row_index][column] = measured;
+            *width = width.max(size.x.ceil() + 2.0 * CELL_SIDE_PADDING);
+            cells.push(TableCell { events, size });
         }
+        rows.push(cells);
     }
     let natural_width: f32 = widths.iter().sum();
     let minimum_width: f32 = widths.iter().map(|w| w.min(COLUMN_WRAP_FLOOR)).sum();
@@ -169,12 +209,12 @@ fn table_ui(
             let floor = column.min(COLUMN_WRAP_FLOOR);
             *column = floor + (*column - floor) * fraction;
         }
-        for (row_index, row) in table.rows.iter().enumerate() {
-            for (column, &width) in widths.iter().enumerate() {
-                cell_sizes[row_index][column] = measure_cell(
-                    ui,
-                    (id, row_index, column, "wrapped"),
-                    row.get(column).map_or("", String::as_str),
+        for (row_index, row) in rows.iter_mut().enumerate() {
+            for (column, (cell, &width)) in row.iter_mut().zip(&widths).enumerate() {
+                cell.size = measure_cell(
+                    &mut probe,
+                    (row_index, column, "wrapped"),
+                    &cell.events,
                     md,
                     width,
                     row_index == 0,
@@ -182,6 +222,37 @@ fn table_ui(
             }
         }
     }
+    let layout = Arc::new(TableLayout {
+        width,
+        widths,
+        rows,
+    });
+    // A remote image can replace alt text or expire without a document change.
+    if !remote_image {
+        ui.memory_mut(|m| m.caches.cache::<TableCache>().set(key, layout.clone()));
+    }
+    layout
+}
+
+fn table_ui(
+    ui: &mut egui::Ui,
+    id: &str,
+    table: &project_media::MarkdownTable,
+    md: &Markdown,
+    clicked: &RefCell<Vec<String>>,
+) {
+    let count = table.alignment.len();
+    if count == 0 {
+        return;
+    }
+    let layout = table_layout(ui, id, table, md);
+    let widths = &layout.widths;
+    // egui needs every label between the selection endpoints for copying.
+    let selecting = ui
+        .ctx()
+        .plugin::<egui::text_selection::LabelSelectionState>()
+        .lock()
+        .has_selection();
     ui.vertical(|ui| {
         // Keep a wide table's scrollbar below the table, even inside a scrolled preview.
         ui.spacing_mut().scroll.floating = false;
@@ -197,15 +268,21 @@ fn table_ui(
                     let pixel = 1.0 / ppp;
                     let rule = egui::Stroke::new(pixel, TABLE_GRID);
                     let mut bounds = egui::Rect::NOTHING;
-                    for (row_index, (row, sizes)) in table.rows.iter().zip(cell_sizes).enumerate() {
-                        let height = sizes
+                    for (row_index, row) in layout.rows.iter().enumerate() {
+                        let height = row
                             .iter()
-                            .map(|size| size.y + 2.0 * CELL_VERTICAL_PADDING)
+                            .map(|cell| cell.size.y + 2.0 * CELL_VERTICAL_PADDING)
                             .fold(MIN_ROW_HEIGHT, f32::max);
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(layout.width, height),
+                            egui::Sense::hover(),
+                        );
                         let rect = rect.round_to_pixels(ppp);
                         bounds = bounds.union(rect);
+                        if !selecting && !ui.is_rect_visible(rect) {
+                            ui.skip_ahead_auto_ids(row.len());
+                            continue;
+                        }
                         let striped = row_index > 0 && row_index % 2 == 0;
                         ui.painter().rect_filled(
                             rect,
@@ -219,7 +296,8 @@ fn table_ui(
                         ui.painter()
                             .hline(rect.x_range(), rect.bottom() - pixel / 2.0, rule);
                         let mut x = rect.left();
-                        for (column, (&cell_width, size)) in widths.iter().zip(sizes).enumerate() {
+                        for (column, (&cell_width, cell)) in widths.iter().zip(row).enumerate() {
+                            let size = cell.size;
                             let content_width = (cell_width - 2.0 * CELL_SIDE_PADDING).max(1.0);
                             let extra = (content_width - size.x).max(0.0);
                             let gutter = match table.alignment[column] {
@@ -244,9 +322,9 @@ fn table_ui(
                                     egui::pos2(content_left + content_width, rect.bottom()),
                                 ),
                             ));
-                            inline(
+                            inline_events(
                                 &mut cell_ui,
-                                row.get(column).map_or("", String::as_str),
+                                &cell.events,
                                 md,
                                 clicked,
                                 false,
@@ -278,7 +356,7 @@ fn table_ui(
 fn measure_cell(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
-    cell: &str,
+    cell: &[Event<'_>],
     md: &Markdown,
     width: f32,
     strong: bool,
@@ -291,7 +369,7 @@ fn measure_cell(
             .sizing_pass(),
     );
     measure.set_width((width - 2.0 * CELL_SIDE_PADDING).max(1.0));
-    inline(
+    inline_events(
         &mut measure,
         cell,
         md,
@@ -303,6 +381,10 @@ fn measure_cell(
     .size()
 }
 
+fn inline_parser(text: &str) -> Parser<'_> {
+    Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH)
+}
+
 fn inline(
     ui: &mut egui::Ui,
     text: &str,
@@ -311,8 +393,7 @@ fn inline(
     center: bool,
     style: InlineStyle,
 ) -> egui::Response {
-    let events = Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH)
-        .collect::<Vec<_>>();
+    let events = inline_parser(text).collect::<Vec<_>>();
     inline_events(ui, &events, md, clicked, center, style)
 }
 
@@ -361,17 +442,17 @@ fn inline_events(
         if style.table {
             ui.visuals_mut().code_bg_color = TABLE_CODE_BG;
         }
-        let mut link: Option<(String, String)> = None;
-        let mut image: Option<(String, String)> = None;
-        for (index, event) in events.iter().cloned().enumerate() {
-            if style.format(&event) {
+        let mut link: Option<(&str, String)> = None;
+        let mut image: Option<(&str, String)> = None;
+        for (index, event) in events.iter().enumerate() {
+            if style.format(event) {
                 continue;
             }
-            let is_code = matches!(&event, Event::Code(_));
-            let inline_math = matches!(&event, Event::InlineMath(_));
+            let is_code = matches!(event, Event::Code(_));
+            let inline_math = matches!(event, Event::InlineMath(_));
             match event {
                 Event::Start(Tag::Link { dest_url, .. }) => {
-                    link = Some((dest_url.into_string(), String::new()))
+                    link = Some((dest_url.as_ref(), String::new()))
                 }
                 Event::End(TagEnd::Link) => {
                     if let Some((url, title)) = link.take()
@@ -383,25 +464,25 @@ fn inline_events(
                                 .color(ui.visuals().hyperlink_color),
                         );
                         if response.clicked() {
-                            clicked.borrow_mut().push(url.clone());
+                            clicked.borrow_mut().push(url.to_owned());
                         }
                         response.on_hover_text(url);
                     }
                 }
                 Event::Start(Tag::Image { dest_url, .. }) => {
-                    image = Some((dest_url.into_string(), String::new()))
+                    image = Some((dest_url.as_ref(), String::new()))
                 }
                 Event::End(TagEnd::Image) => {
                     if let Some((url, alt)) = image.take() {
-                        let response = if let Some(texture) = remote::image(ui.ctx(), md, &url) {
+                        let response = if let Some(texture) = remote::image(ui.ctx(), md, url) {
                             ui.add(
                                 egui::Image::new(texture)
                                     .max_width(ui.max_rect().width().max(1.0))
                                     .sense(egui::Sense::click()),
                             )
-                        } else if md.images.get(&url).is_some_and(Result::is_ok) {
+                        } else if md.images.get(url).is_some_and(Result::is_ok) {
                             ui.add(
-                                egui::Image::from_uri(&url)
+                                egui::Image::from_uri(url)
                                     .fit_to_original_size(1.0)
                                     .max_width(ui.available_width().max(1.0))
                                     .sense(egui::Sense::click()),
@@ -416,31 +497,31 @@ fn inline_events(
                         if response.clicked()
                             && let Some((target, _)) = &link
                         {
-                            clicked.borrow_mut().push(target.clone());
+                            clicked.borrow_mut().push((*target).to_owned());
                         }
                         response.on_hover_text(alt);
                     }
                 }
                 Event::InlineMath(tex) | Event::DisplayMath(tex) => {
                     if let Some((_, alt)) = &mut image {
-                        alt.push_str(&tex);
+                        alt.push_str(tex);
                     } else if let Some((_, title)) = &mut link {
-                        title.push_str(&tex);
+                        title.push_str(tex);
                     } else {
-                        show_math(ui, md, &tex, inline_math, style.heading_size);
+                        show_math(ui, md, tex, inline_math, style.heading_size);
                     }
                 }
                 Event::Text(value) | Event::Code(value) => {
                     if let Some((_, alt)) = &mut image {
-                        alt.push_str(&value);
+                        alt.push_str(value);
                     } else if let Some((_, title)) = &mut link {
-                        title.push_str(&value);
+                        title.push_str(value);
                     } else if is_code && style.heading_size.is_none() {
-                        let label = style.rich(ui, &value, true);
-                        inline_code(ui, label, &value, events.get(index + 1), style.table);
+                        let label = style.rich(ui, value, true);
+                        inline_code(ui, label, value, events.get(index + 1), style.table);
                     } else {
                         ui.add(
-                            egui::Label::new(style.rich(ui, &value, is_code))
+                            egui::Label::new(style.rich(ui, value, is_code))
                                 .selectable(true)
                                 .wrap(),
                         );
@@ -455,7 +536,7 @@ fn inline_events(
                     );
                 }
                 Event::TaskListMarker(done) => {
-                    let mut checked = done;
+                    let mut checked = *done;
                     ui.add_enabled(false, egui::Checkbox::without_text(&mut checked));
                     ui.add_space(4.0);
                 }

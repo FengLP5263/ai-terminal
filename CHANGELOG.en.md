@@ -4,11 +4,12 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
-## [Unreleased]
+## [0.40.1] - 2026-12-29
 
-### Improved
+### Changed
 
 - Tables in Markdown previews now have thin grid lines, bold headers and alternating row colors. Inline code in cells has a rounded gray background. Narrow windows leave more room for short commands so they are less likely to break across lines.
+- Scrolling through long Markdown tables reuses parsed cells and layout measurements and skips offscreen rows. Resizing or zooming recalculates the layout. Tables with remote images adjust when the images load.
 
 ## [0.40.0] - 2026-12-29
 

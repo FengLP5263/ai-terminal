@@ -2439,6 +2439,50 @@ fn wide_markdown_table_scrolls_within_the_document_pane() {
 }
 
 #[test]
+fn markdown_table_links_stay_clickable_after_scrolling() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    let mut source = "| Name | Status |\n| --- | --- |\n".to_owned();
+    for i in 0..80 {
+        source.push_str(&format!("| [Entry {i}](src/app.rs) | OK |\n"));
+    }
+    std::fs::write(f.root.path().join("long.md"), source).unwrap();
+    f.client.open_file(Path::new("long.md"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|file| !file.loading)
+    });
+    let width = 860.0;
+    f.frame(vec![], width);
+    let first = text_rect(&f.frame(vec![], width), "Entry 0").unwrap();
+    f.frame(
+        vec![
+            Event::PointerMoved(first.center()),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                delta: egui::vec2(0.0, -900.0),
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        width,
+    );
+    for _ in 0..20 {
+        f.frame(vec![], width);
+    }
+    let output = f.frame(vec![], width);
+    assert!(text_rect(&output, "Entry 0").is_none());
+    let target = (1..80)
+        .filter_map(|i| text_rect(&output, &format!("Entry {i}")))
+        .find(|r| (240.0..480.0).contains(&r.center().y))
+        .unwrap();
+    f.click(target.center(), width);
+    assert_eq!(
+        f.client.file.as_ref().unwrap().path,
+        Path::new("src/app.rs")
+    );
+}
+
+#[test]
 fn cross_file_fragments_reach_markdown_and_html_sections_after_tab_switch() {
     let mut f = Fixture::new();
     f.files_open = false;

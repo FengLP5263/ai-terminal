@@ -253,6 +253,53 @@ mod tests {
     }
 
     #[test]
+    fn table_layout_tracks_document_width_scale_and_remote_image_loads() {
+        let ctx = egui::Context::default();
+        crate::appearance::setup(&ctx);
+        let prepare = |cell: &str| {
+            let source = format!("| Name |\n| --- |\n| {cell} |\n");
+            project_media::prepare_markdown(Path::new("."), Path::new("table.md"), &source, &|| {
+                false
+            })
+            .unwrap()
+            .unwrap()
+        };
+        let frame = |md: &Markdown, width| {
+            let mut layout = None;
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(width);
+                layout = Some(table_layout(ui, "table-0", &md.tables[0], md));
+            });
+            layout.unwrap()
+        };
+        let doc = prepare("A long line of text that wraps in a narrow window");
+        let wide = frame(&doc, 640.);
+        assert!(Arc::ptr_eq(&wide, &frame(&doc, 640.)));
+        let narrow = frame(&doc, 160.);
+        assert!(narrow.rows[1][0].size.y > wide.rows[1][0].size.y);
+        ctx.set_zoom_factor(1.33);
+        let scaled = frame(&doc, 160.);
+        assert!(!Arc::ptr_eq(&narrow, &scaled));
+        assert!(Arc::ptr_eq(&scaled, &frame(&doc, 160.)));
+        assert!(frame(&prepare("new"), 160.).width < scaled.width);
+
+        let uri = "https://badges.example.org/table";
+        let doc = prepare(&format!("![alt]({uri})"));
+        cache(&ctx).lock().unwrap().finish(uri.into(), None);
+        let fallback = frame(&doc, 640.);
+        let pixels = egui::ColorImage::filled([180, 24], Color32::WHITE);
+        let handle = ctx.load_texture("table-image", pixels, Default::default());
+        cache(&ctx).lock().unwrap().finish(
+            uri.into(),
+            Some(Loaded {
+                handle,
+                original: [180, 24],
+            }),
+        );
+        assert!(frame(&doc, 640.).width > fallback.width);
+    }
+
+    #[test]
     fn linked_images_use_response_dimensions_and_keep_their_targets_after_wrapping() {
         let ctx = egui::Context::default();
         let uri = "https://badges.example.org/current?style=flat";
