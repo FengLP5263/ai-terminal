@@ -734,10 +734,7 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
             {
                 for (requested, feature) in [
                     (patch.git_diff_layout.is_some(), "git_diff_layout"),
-                    (
-                        patch.pasted_image_preview.is_some() || patch.html_network_access.is_some(),
-                        "preview_settings",
-                    ),
+                    (patch.pasted_image_preview.is_some(), "preview_settings"),
                 ] {
                     if requested
                         && !check
@@ -770,6 +767,27 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                 }
             ) {
                 "preview_tabs"
+            } else if matches!(
+                parsed.command,
+                Command::Native {
+                    action: Action::FileWrap { .. }
+                }
+            ) {
+                "word_wrap"
+            } else if matches!(
+                parsed.command,
+                Command::Native {
+                    action: Action::FileStopPreview
+                }
+            ) {
+                "html_preview_stop"
+            } else if matches!(
+                parsed.command,
+                Command::Native {
+                    action: Action::JsonFold { .. } | Action::JsonView { .. }
+                }
+            ) {
+                "json_preview"
             } else {
                 "native_controls"
             };

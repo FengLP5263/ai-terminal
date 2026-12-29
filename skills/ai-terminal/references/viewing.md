@@ -6,6 +6,14 @@
 
 每个会话的文件和 Git 差异共用一个只读预览标签。先用 `ai-terminal-cli instance capabilities` 确认 `capabilities.preview_tabs=true`。用 `file show` 或 `git diff` 核对路径和 `preview_tab`。要保留当前标签，执行 `ai-terminal-cli file pin` 或 `ai-terminal-cli git pin`，相当于双击标签。文件加载完成后用 `file show` 查看 `editing`。可编辑文件进入源码编辑。对于 Markdown、HTML 和已保留的文本 SVG，可用 `file source` 与 `file preview` 切换显示。位图、PDF 和差异保持只读。当前标签类型不匹配时返回 `not_found`。旧管理器沿用原来的打开行为，无需执行 pin。
 
+`git more` 无更多记录时返回 `queued=false`。`git inspect` 和 `git open-diff` 必须使用已加载的提交或工作区更改。请求失败时原差异仍然打开，按块操作前须核对当前路径和版本。
+
+当 `capabilities.word_wrap=true` 时，在当前文本视图执行 `file wrap --enabled true` 或 `file wrap --enabled false`，等效于按需切换 Alt+Z。`file show` 的 `document.word_wrap` 返回当前状态，无法换行的视图返回 `null`。可编辑 SVG 的源码也支持换行。
+
+当 `capabilities.json_preview=true` 时，打开完整且符合预览限制的 JSON 后，`file show` 返回 `document.kind=json` 和 `document.source=false`。`file formatted` 读取全部格式化行，`file folds` 列出折叠范围的起始行 `line`、结束行 `end` 和折叠状态 `collapsed`。两条命令均可用 `--offset 0 --limit 100` 分页。按格式化行号执行 `file fold --line 2` 或 `file unfold --line 2`，行号从 1 开始且必须是可折叠的起始行。折叠只影响显示。`file source` 切回原文，`file preview` 返回预览，`file read` 始终读取源码页。旧管理器缺少对应能力时使用 `file read`。两种查询的结果都不进入操作回执缓存。
+
+当 `instance capabilities` 返回 `capabilities.html_interactive_default=true` 时，`file open` 打开可预览的 HTML 和 `file preview` 返回预览都会自动执行脚本并允许联网。只打开可信页面。用 `file show` 查看 `document.html_preview`，取值为 `pending`（等待显示）、`starting`（正在启动）、`interactive`（已启动）、`stopped`（已停止）、`unavailable`（不可用）或 `source`（源码）。用 `file source` 切换到源码并结束预览。旧管理器可能需要手动启动，且不返回此状态。若支持 `html_preview_stop`，可用 `file stop-preview` 停止当前 HTML 标签的交互。切换标签或会话后仍保持停止，`file preview` 可重新启动。旧管理器可用 `file source` 退出交互。
+
 标签显示宽度会随标题和 Git 短提交号调整。自动化按完整相对路径和完整提交号定位文件。用 `file close` 或 `git close-diff` 关闭当前文件或差异。
 
 ```powershell
@@ -31,7 +39,7 @@ ai-terminal-cli file close
 
 文件路径相对 project show 返回的 root；也接受该根内的绝对路径。拒绝 `..`、项目外路径和链接／junction；不会执行查看的脚本。open／refresh／翻页只是排队，show／list 返回 loading=true 时稍后查询；不要因尚未加载完成重复创建对象。读取失败查看 error；加载完成不等于文件成功。
 
-list 每级最多缓存 1,000 项、最多 64 个目录，响应携带 partial 和 next_offset；未展示完整时不能声称已枚举整个项目。file read 只返回当前有界文本页的 lines，--offset/--limit 为页内行下标，next_offset 用于响应分页；单次最多 200 项、序列化项约 256 KiB，按返回值继续。更大文件用 next/previous；show 给出字节偏移、首行、总字节和前后页标记。不要整文件连续读取来轮询状态。`file source` 和 `file preview` 可切换 Markdown 与 HTML 的源码和预览。切换 HTML 前先确认 `file show` 中的 `kind` 为 `html`。内置静态预览使用已保存的内容，不运行脚本或请求远程资源。`file close` 遇到未保存修改或正在保存的文件时返回 `unsaved_file`，由用户在标签页内处理。
+list 每级最多缓存 1,000 项、最多 64 个目录，响应携带 partial 和 next_offset；未展示完整时不能声称已枚举整个项目。file read 只返回当前有界文本页的 lines，--offset/--limit 为页内行下标，next_offset 用于响应分页；单次最多 200 项、序列化项约 256 KiB，按返回值继续。更大文件用 next/previous；show 给出字节偏移、首行、总字节和前后页标记。不要整文件连续读取来轮询状态。`file source` 和 `file preview` 可切换 Markdown 与 HTML 的源码和预览。切换 HTML 前先确认 `file show` 中的 `kind` 为 `html`。`file close` 遇到未保存修改或正在保存的文件时返回 `unsaved_file`，由用户在标签页内处理。
 
 ```powershell
 ai-terminal-cli image fit

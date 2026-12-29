@@ -48,11 +48,14 @@ const CASES: &[(Language, f32, Option<&str>)] = &[
     (Language::ZhCn, 1.0, Some("docs/样例 #1.html")),
     (Language::En, 1.33, Some("docs/样例 #1.html")),
     (Language::ZhCn, 1.0, Some("docs/样例 #1.html")),
+    (Language::ZhCn, 0.97, Some("docs/动态页面.html")),
     (Language::ZhCn, 1.0, Some("docs/动态页面.html")),
-    (Language::ZhCn, 1.0, Some("docs/动态页面.html")),
+    (Language::ZhCn, 1.0, Some(".rustc_info.json")),
+    (Language::En, 1.25, Some(".rustc_info.json")),
 ];
+const JSON_STAGE: usize = CASES.len() - 2;
 const COPY_STAGE: usize = 14;
-const INTERACTIVE_STAGE: usize = CASES.len() - 1;
+const INTERACTIVE_STAGE: usize = JSON_STAGE - 1;
 const DYNAMIC_STAGE: usize = INTERACTIVE_STAGE - 1;
 const HTML_STAGE: usize = DYNAMIC_STAGE - 3;
 const PDF_STAGE: usize = HTML_STAGE - 3;
@@ -75,6 +78,7 @@ struct Probe {
     renderer: egui_term::TextRendererSession,
     client: FileClient,
     view: FileView,
+    icons: ai_terminal::sidebar::Icons,
     git: GitView,
     terminal: TerminalBackend,
     root: PathBuf,
@@ -144,11 +148,15 @@ impl eframe::App for Probe {
         input
             .events
             .retain(|e| matches!(e, egui::Event::Screenshot { .. }));
-        if self.stage == DYNAMIC_STAGE
+        if matches!(self.stage, DYNAMIC_STAGE | INTERACTIVE_STAGE)
             && let Some(pos) = self.edit_point
         {
             input.focused = true;
-            input.events.push(egui::Event::PointerMoved(pos));
+            if self.edit_step == 0 {
+                // One movement, then a stationary pointer for the normal hover delay.
+                input.events.push(egui::Event::PointerMoved(pos));
+                self.edit_step = 1;
+            }
         }
         if self.stage == TABS_STAGE
             && self.frames > 3
@@ -161,7 +169,7 @@ impl eframe::App for Probe {
         }
         if matches!(
             self.stage,
-            COPY_STAGE | SOURCE_STAGE | FOLD_STAGE | EDIT_STAGE | EXIT_STAGE | INTERACTIVE_STAGE
+            COPY_STAGE | SOURCE_STAGE | FOLD_STAGE | EDIT_STAGE | EXIT_STAGE | HTML_STAGE
         ) && let Some(pos) = self.edit_point
         {
             input.focused = true;
@@ -359,12 +367,32 @@ impl eframe::App for Probe {
         );
         assert!(actions.file.is_none());
         self.view.poll_editors(&ctx, &mut self.client);
-        if (self.stage == MARKDOWN_SOURCE_STAGE || self.stage == HTML_STAGE + 2) && self.frames > 2
+        if (self.stage == MARKDOWN_SOURCE_STAGE
+            || self.stage == HTML_STAGE + 2
+            || self.stage == PDF_STAGE + 2)
+            && self.frames > 2
         {
             self.view.preview_mut().set_source(true);
         }
+        if self.stage == JSON_STAGE + 1
+            && self.frames > 2
+            && let Some(file) = &self.client.file
+            && let Some(data) = &file.data
+        {
+            let preview = self.view.preview_mut();
+            preview.prepare(&ctx, &file.path, data);
+            preview.set_source(true);
+            assert!(preview.set_word_wrap(data, true));
+        }
         if self.client.file.is_some() {
-            self.view.document(ui, &mut self.client, None);
+            let tab = (self.stage >= DYNAMIC_STAGE).then_some(project_ui::SessionTab {
+                id: "html-preview",
+                name: "PowerShell",
+                agent: ai_terminal::model::Agent::Shell,
+                avatar: ai_terminal::model::SessionAvatar::Sunny,
+                icons: &self.icons,
+            });
+            self.view.workspace(ui, &mut self.client, None, tab);
         } else {
             let view =
                 TerminalView::new(ui, &mut self.terminal).set_font(appearance::terminal_font(14.0));
@@ -375,11 +403,15 @@ impl eframe::App for Probe {
             self.edit_point = painted_label(ui, "样例 #1.html");
         }
         if self.frames > 3 && self.edit_point.is_none() {
-            if self.stage == DYNAMIC_STAGE {
-                self.edit_point = painted_label(ui, "在默认浏览器中打开");
-            } else if self.stage == INTERACTIVE_STAGE {
-                self.edit_point = painted_label(ui, "开启交互预览");
-            }
+            let target = match self.stage {
+                HTML_STAGE => Some("html-stop"),
+                DYNAMIC_STAGE if web_visible => Some("html-browser"),
+                INTERACTIVE_STAGE if web_visible => Some("document-preview-toggle"),
+                _ => None,
+            };
+            self.edit_point = target
+                .and_then(|id| ctx.read_response(egui::Id::new(id)))
+                .map(|response| response.rect.center());
         }
         if self.stage == COPY_STAGE {
             // Inspect the actual copy command from the production view without replacing the system clipboard.
@@ -458,19 +490,23 @@ impl eframe::App for Probe {
                 .read_response(egui::Id::new(COLLAPSE_BUTTON))
                 .is_some_and(|button| button.hovered());
         let edit_ready = match self.stage {
-            INTERACTIVE_STAGE => {
-                // The egui screenshot contains only the parent surface. Check the
-                // child window separately before accepting the host layout.
+            JSON_STAGE => ctx
+                .read_response(egui::Id::new(("json-fold", 1usize)))
+                .is_some(),
+            stage if stage == JSON_STAGE + 1 => self.view.preview_mut().controls().0,
+            DYNAMIC_STAGE | INTERACTIVE_STAGE => {
+                // The screenshot only contains the parent surface. Require the
+                // child to remain visible while the toolbar hint is showing.
+                let id = egui::Id::new(if self.stage == DYNAMIC_STAGE {
+                    "html-browser"
+                } else {
+                    "document-preview-toggle"
+                });
                 web_visible
-                    && self.edit_step > 2
                     && ctx.read_response(egui::Id::new("html-reload")).is_some()
-            }
-            DYNAMIC_STAGE => {
-                painted_label(ui, "联网已关闭").is_some()
-                    && self.edit_point.is_some_and(|target| {
-                        ctx.input(|input| input.pointer.hover_pos()) == Some(target)
-                            && painted_label(ui, "在默认浏览器中打开") == Some(target)
-                    })
+                    && ctx
+                        .read_response(id)
+                        .is_some_and(|button| button.hovered() && button.is_tooltip_open())
             }
             HTML_STAGE => painted_label(ui, "项目周报").is_some(),
             stage if stage == HTML_STAGE + 1 => {
@@ -536,6 +572,7 @@ fn main() -> eframe::Result {
         Some("exit") => EXIT_STAGE,
         Some("html") => HTML_STAGE,
         Some("interactive") => INTERACTIVE_STAGE,
+        Some("json") => JSON_STAGE,
         Some("pdf") => PDF_STAGE,
         _ => 0,
     };
@@ -543,7 +580,8 @@ fn main() -> eframe::Result {
         COPY_STAGE => COPY_STAGE + 1,
         EXIT_STAGE => PDF_STAGE,
         HTML_STAGE => INTERACTIVE_STAGE,
-        INTERACTIVE_STAGE => CASES.len(),
+        INTERACTIVE_STAGE => JSON_STAGE,
+        JSON_STAGE => CASES.len(),
         PDF_STAGE => HTML_STAGE,
         COMMENTS_STAGE => EXIT_STAGE,
         SOURCE_STAGE => COMMENTS_STAGE,
@@ -629,6 +667,13 @@ fn main() -> eframe::Result {
         )
         .unwrap();
     }
+    if first_stage == JSON_STAGE {
+        let data = args
+            .next()
+            .map(|path| std::fs::read(path).unwrap())
+            .unwrap_or_else(|| include_bytes!("../tests/fixtures/preview/compact.json").to_vec());
+        std::fs::write(root.join(".rustc_info.json"), data).unwrap();
+    }
     if first_stage == PDF_STAGE {
         std::fs::write(
             root.join("docs/阅读.pdf"),
@@ -701,6 +746,7 @@ fn main() -> eframe::Result {
                 renderer: egui_term::TextRendererSession::new(&cc.egui_ctx),
                 client,
                 view: Default::default(),
+                icons: ai_terminal::sidebar::Icons::new(&cc.egui_ctx),
                 git: Default::default(),
                 terminal,
                 root,

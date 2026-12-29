@@ -580,3 +580,128 @@ fn html_preview_accepts_only_complete_bounded_documents_and_keeps_source() {
         assert!(!data.content.lines.is_empty());
     }
 }
+
+#[test]
+fn json_presentation_preserves_lexemes_and_has_independent_source_and_folds() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = Path::new("cache.JSON");
+    let source =
+        r#"{"z":[1.200,-0,1e+40,{},[]],"a":"\"[},\n\\\u4e2d","a":999999999999999999999999}"#;
+    fs::write(dir.path().join(path), source).unwrap();
+    let doc = files::read_file(dir.path(), path, || false).unwrap();
+    assert_eq!(doc.content.lines.len(), 1);
+    assert_eq!(doc.content.lines[0].text, source);
+    let preview = doc.json.unwrap();
+    let lines = preview
+        .content
+        .lines
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            "{",
+            r#"  "z": ["#,
+            "    1.200,",
+            "    -0,",
+            "    1e+40,",
+            "    {},",
+            "    []",
+            "  ],",
+            r#"  "a": "\"[},\n\\\u4e2d","#,
+            r#"  "a": 999999999999999999999999"#,
+            "}"
+        ]
+    );
+    assert_eq!(
+        preview.folds.into_iter().collect::<Vec<_>>(),
+        [(1, 11), (2, 8)]
+    );
+    assert_eq!(fs::read_to_string(dir.path().join(path)).unwrap(), source);
+}
+
+#[test]
+fn invalid_partial_or_oversized_json_keeps_readable_source() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("text.txt", "[1,2]".to_owned()),
+        ("invalid.json", r#"{"abc":[1,]}"#.to_owned()),
+        ("multiple.json", "{} {}".to_owned()),
+        (
+            "deep.json",
+            format!("{}0{}", "[".repeat(130), "]".repeat(130)),
+        ),
+        (
+            "expanded.json",
+            format!("[{}1]", "0,".repeat(files::MAX_LINES)),
+        ),
+        (
+            "partial.json",
+            format!("{{}}{}1", "\n".repeat(files::MAX_LINES)),
+        ),
+    ] {
+        fs::write(dir.path().join(name), &source).unwrap();
+        let doc = files::read_file(dir.path(), Path::new(name), || false).unwrap();
+        assert!(doc.json.is_none(), "{name}");
+        assert!(!doc.content.lines.is_empty());
+    }
+}
+
+#[test]
+fn crlf_at_display_boundaries_preserves_bytes_and_source_characters() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = Path::new("edge.txt");
+    for size in [
+        files::MAX_CHARS - 2,
+        files::MAX_CHARS - 1,
+        files::MAX_CHARS,
+        files::MAX_CHARS + 1,
+        2 * files::MAX_CHARS - 1,
+    ] {
+        let line = "字".repeat(size);
+        let text = format!("{line}\r\nnext\tvalue");
+        fs::write(dir.path().join(path), &text).unwrap();
+        let doc = files::read_file(dir.path(), path, || false).unwrap();
+        assert_eq!(doc.bytes, text.len());
+        let lines = &doc.content.lines;
+        assert_eq!(lines.len(), size.div_ceil(files::MAX_CHARS) + 1);
+        assert_eq!(
+            lines[..lines.len() - 1]
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<String>(),
+            line
+        );
+        assert_eq!(lines.last().unwrap().text, "next\tvalue");
+        assert_eq!(lines.last().unwrap().new, Some(2));
+    }
+    let path = Path::new("control.json");
+    fs::write(dir.path().join(path), "[\"a\u{85}b\"]").unwrap();
+    let doc = files::read_file(dir.path(), path, || false).unwrap();
+    assert_eq!(doc.json.unwrap().content.lines[1].text, "  \"a\u{85}b\"");
+}
+
+#[test]
+fn focus_preserves_unchanged_html_but_disk_changes_and_reload_replace_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = Path::new("page.html");
+    let mut client = FileClient::new(egui::Context::default());
+    client.set_root(Some(dir.path()));
+    fs::write(dir.path().join(path), "<main>Hello</main>").unwrap();
+    let loaded = |client: &mut FileClient| {
+        wait(client, |c| c.file.as_ref().is_some_and(|f| !f.loading));
+        client.file.as_ref().unwrap().data.clone().unwrap()
+    };
+    client.open_file(path);
+    let initial = loaded(&mut client);
+    client.refresh_on_focus(false);
+    assert!(std::sync::Arc::ptr_eq(&initial, &loaded(&mut client)));
+    client.reload_file();
+    let reloaded = loaded(&mut client);
+    assert!(!std::sync::Arc::ptr_eq(&initial, &reloaded));
+    fs::write(dir.path().join(path), "<main>Changed</main>").unwrap();
+    client.refresh_on_focus(true);
+    let changed = loaded(&mut client);
+    assert_eq!(changed.content.lines[0].text, "<main>Changed</main>");
+}

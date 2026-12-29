@@ -107,10 +107,11 @@ fn webview_click_navigation_and_local_assets() {
         Arc::from(include_str!(
             "../../../../tests/fixtures/preview/dynamic.html"
         )),
-        false,
+        Some("overview"),
     )
     .unwrap();
     wait_for(&host, || host.ready().then_some(()));
+    expect(&host, "location.hash === '#overview'");
     expect(
         &host,
         "document.querySelector('small')?.textContent.includes('90')",
@@ -152,7 +153,7 @@ fn webview_click_navigation_and_local_assets() {
 // A different origin with a real HTTP response. No traffic leaves this machine.
 #[test]
 #[ignore = "needs the installed Windows WebView2 Runtime and a loopback listener"]
-fn webview_network_access_is_opt_in_and_revocable() {
+fn webview_loads_external_scripts_and_api_by_default() {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     let parent = hidden_parent();
@@ -207,32 +208,19 @@ fn webview_network_access_is_opt_in_and_revocable() {
             .catch(() => window.answer = 'blocked');</script>"#
     )
     .into();
-    for allowed in [false, true, false] {
-        let host = Host::start(
-            &ctx,
-            hwnd,
-            dir.path(),
-            Path::new("test.html"),
-            html.clone(),
-            allowed,
-        )
-        .unwrap();
+    {
+        let host = Host::start(&ctx, hwnd, dir.path(), Path::new("test.html"), html, None).unwrap();
         wait_for(&host, || host.ready().then_some(()));
         expect(&host, "typeof window.answer === 'string'");
         let result = evaluate(&host, "[!!window.externalLoaded, window.answer]");
         let requests: Vec<_> = hits.try_iter().collect();
-        if allowed {
-            assert_eq!(result, r#"[true,"api-ok"]"#, "{requests:?}");
-            for path in ["/app.js", "/api"] {
-                assert!(
-                    requests
-                        .iter()
-                        .any(|req| req.starts_with(&format!("GET {path} ")))
-                );
-            }
-        } else {
-            assert!(requests.is_empty(), "{requests:?}");
-            assert_eq!(result, r#"[false,"blocked"]"#);
+        assert_eq!(result, r#"[true,"api-ok"]"#, "{requests:?}");
+        for path in ["/app.js", "/api"] {
+            assert!(
+                requests
+                    .iter()
+                    .any(|req| req.starts_with(&format!("GET {path} ")))
+            );
         }
     }
     drop(stop);

@@ -116,20 +116,30 @@ fn save_capture(path: &Path, image: &egui::ColorImage) -> Result<Value, String> 
 }
 
 fn page<T: serde::Serialize>(items: &[T], offset: usize, limit: usize) -> ApiResult<Value> {
+    page_iter(items.iter(), offset, limit, std::convert::identity)
+}
+
+fn page_iter<T, R: serde::Serialize>(
+    items: impl ExactSizeIterator<Item = T>,
+    offset: usize,
+    limit: usize,
+    render: impl FnMut(T) -> R,
+) -> ApiResult<Value> {
     if limit == 0 || limit > 200 {
         return Err(invalid("limit must be between 1 and 200"));
     }
+    let total = items.len();
     let mut bytes = 0;
     let items_page: Vec<_> = items
-        .iter()
         .skip(offset)
         .take(limit)
+        .map(render)
         .take_while(|item| {
             bytes += serde_json::to_vec(item).map_or(262_145, |v| v.len());
             bytes <= 262_144
         })
         .collect();
-    if items_page.is_empty() && offset < items.len() {
+    if items_page.is_empty() && offset < total {
         return Err(ApiError::new(
             "too_large",
             "One item exceeds the response page budget",
@@ -137,7 +147,7 @@ fn page<T: serde::Serialize>(items: &[T], offset: usize, limit: usize) -> ApiRes
     }
     let next = offset.saturating_add(items_page.len());
     Ok(
-        json!({ "items":items_page,"total":items.len(),"offset":offset,"next_offset":(next < items.len()).then_some(next) } ),
+        json!({ "items":items_page,"total":total,"offset":offset,"next_offset":(next < total).then_some(next) } ),
     )
 }
 fn commit_id(id: &str) -> ApiResult<()> {
@@ -477,8 +487,15 @@ impl App {
                 };
                 let mut value = json!({ "open":true,"path":file.path,"preview_tab":self.project_view.preview_tab(),"editing":self.project_view.editing_document(&self.project_files),"loading":file.loading,"error":file.error.as_ref().map(read_error) } );
                 if let Some(data) = &file.data {
-                    let (source, zoom) = self.project_view.preview_mut().controls();
-                    value["document"] = json!({ "encoding":data.encoding,"page_bytes":data.bytes,"total_bytes":data.page.total_bytes,"page_offset":data.page.cursor.offset,"first_line":data.page.cursor.line,"has_next_page":data.page.next.is_some(),"has_previous_page":self.project_files.can_previous_page(),"kind":if data.pdf.is_some() { "pdf" } else if data.media.is_some(){ "media" } else if data.image.is_some(){ "image" } else if data.html.is_some(){ "html" } else if data.markdown.is_some(){ "markdown" } else{ "text" } ,"source":source,"image_zoom_percent":zoom.map(|v|v*100.) } );
+                    let preview = self.project_view.preview_mut();
+                    preview.prepare(ctx, &file.path, data);
+                    let (source, zoom) = preview.controls();
+                    value["document"] = json!({ "encoding":data.encoding,"page_bytes":data.bytes,"total_bytes":data.page.total_bytes,"page_offset":data.page.cursor.offset,"first_line":data.page.cursor.line,"has_next_page":data.page.next.is_some(),"has_previous_page":self.project_files.can_previous_page(),"kind":if data.pdf.is_some() { "pdf" } else if data.media.is_some(){ "media" } else if data.image.is_some(){ "image" } else if data.json.is_some(){ "json" } else if data.html.is_some(){ "html" } else if data.markdown.is_some(){ "markdown" } else{ "text" } ,"source":source,"image_zoom_percent":zoom.map(|v|v*100.) } );
+                    value["document"]["word_wrap"] = json!(preview.word_wrap(data));
+                    if data.html.is_some() {
+                        value["document"]["html_preview"] =
+                            json!(self.project_view.preview_mut().html_preview_status());
+                    }
                     if *content {
                         value["content"] = page(&data.content.lines, *offset, *limit)?;
                     }
@@ -499,14 +516,74 @@ impl App {
                 ctx.request_repaint();
                 Ok(json!({ "requested":direction } ))
             }
+            Action::FileWrap { enabled } => {
+                let data = self.native_document(ctx)?;
+                if !self
+                    .project_view
+                    .preview_mut()
+                    .set_word_wrap(&data, *enabled)
+                {
+                    return Err(invalid("Select a text source or a JSON preview"));
+                }
+                ctx.request_repaint();
+                Ok(json!({"word_wrap": enabled}))
+            }
+            Action::JsonView {
+                folds,
+                offset,
+                limit,
+            } => {
+                let data = self.native_document(ctx)?;
+                let preview = self.project_view.preview_mut();
+                let ranges = preview
+                    .json_folds(&data)
+                    .ok_or_else(|| invalid("Select a formatted JSON preview"))?;
+                if *folds {
+                    page_iter(
+                        ranges,
+                        *offset,
+                        *limit,
+                        |(line, end, collapsed)| json!({"line": line, "end": end, "collapsed": collapsed}),
+                    )
+                } else {
+                    page(&data.json.as_ref().unwrap().content.lines, *offset, *limit)
+                }
+            }
+            Action::JsonFold { line, collapsed } => {
+                let data = self.native_document(ctx)?;
+                if !self
+                    .project_view
+                    .preview_mut()
+                    .set_json_fold(&data, *line, *collapsed)
+                {
+                    return Err(invalid(
+                        "Select a fold header from file folds in JSON preview",
+                    ));
+                }
+                ctx.request_repaint();
+                Ok(json!({"line":line, "collapsed":collapsed}))
+            }
+            Action::FileStopPreview => {
+                self.native_document(ctx)?;
+                let preview = self.project_view.preview_mut();
+                if !preview.stop_html_preview() {
+                    return Err(invalid("Select an HTML preview"));
+                }
+                ctx.request_repaint();
+                Ok(json!({"html_preview": preview.html_preview_status()}))
+            }
             Action::FileMode { source } => {
                 self.native_document(ctx)?;
                 if !self.project_view.can_switch_source(&self.project_files) {
                     return Err(invalid(
-                        "Source/preview switching requires Markdown, HTML or a pinned editable SVG",
+                        "Source/preview switching requires JSON, Markdown, HTML or a pinned editable SVG",
                     ));
                 }
-                self.project_view.preview_mut().set_source(*source);
+                let preview = self.project_view.preview_mut();
+                preview.set_source(*source);
+                if !source {
+                    preview.resume_html_preview();
+                }
                 ctx.request_repaint();
                 Ok(json!({ "source":source } ))
             }
@@ -605,6 +682,12 @@ impl App {
                     .as_mut()
                     .ok_or_else(|| ApiError::new("unavailable", "Git is unavailable"))?;
                 if matches!(action, Action::GitMore) {
+                    if git.loading || git.snapshot.is_none() {
+                        return Err(ApiError::new("not_ready", "Wait for repository history"));
+                    }
+                    if !git.more_available() {
+                        return Ok(json!({"queued":false, "more_history":false}));
+                    }
                     git.more();
                 } else {
                     git.refresh();
@@ -617,9 +700,23 @@ impl App {
                     .git
                     .as_mut()
                     .ok_or_else(|| ApiError::new("unavailable", "Git is unavailable"))?;
+                let snapshot = git
+                    .snapshot
+                    .as_ref()
+                    .ok_or_else(|| ApiError::new("not_ready", "Wait for repository history"))?;
+                if !snapshot.commits.iter().any(|commit| &commit.id == id) {
+                    return Err(ApiError::new(
+                        "not_found",
+                        "Commit not in the loaded history",
+                    ));
+                }
+                let cached = git
+                    .inspection
+                    .as_ref()
+                    .is_some_and(|i| &i.id == id && i.error.is_none());
                 git.inspect(id);
                 self.git_view.select_commit(id);
-                Ok(json!({ "queued":true,"id":id } ))
+                Ok(json!({ "queued":!cached,"id":id } ))
             }
             Action::GitOpenDiff { path, commit } => {
                 if let Some(id) = commit {
@@ -632,7 +729,13 @@ impl App {
                     .git
                     .as_mut()
                     .ok_or_else(|| ApiError::new("unavailable", "Git is unavailable"))?;
-                self.project_view.open_diff(
+                if git.snapshot.is_none() {
+                    return Err(ApiError::new(
+                        "not_ready",
+                        "Wait for the repository snapshot",
+                    ));
+                }
+                if !self.project_view.open_diff(
                     ctx,
                     &mut self.project_files,
                     git,
@@ -641,7 +744,12 @@ impl App {
                         .map(|id| ai_terminal::git::PatchSource::Commit(id.clone()))
                         .unwrap_or(ai_terminal::git::PatchSource::WorkingTree),
                     path,
-                );
+                ) {
+                    return Err(ApiError::new(
+                        "not_found",
+                        "Change or commit not in the loaded repository",
+                    ));
+                }
                 self.sync_visibility();
                 ctx.request_repaint();
                 Ok(json!({ "queued":true,"path":path } ))
@@ -823,7 +931,7 @@ impl App {
         match section {
             GitSection::Status => {
                 if let Some(s) = &git.snapshot {
-                    value["status"] = json!({ "root":s.root,"branch":s.branch,"detached":s.detached,"unborn":s.unborn,"added":s.added,"deleted":s.deleted,"total_files":s.total_files,"partial":s.partial,"omitted_files":s.omitted_files,"more_history":s.more } );
+                    value["status"] = json!({ "root":s.root,"branch":s.branch,"detached":s.detached,"unborn":s.unborn,"added":s.added,"deleted":s.deleted,"total_files":s.total_files,"partial":s.partial,"omitted_files":s.omitted_files,"more_history":git.more_available() } );
                 }
             }
             GitSection::Files => {
@@ -836,7 +944,7 @@ impl App {
             GitSection::History => {
                 if let Some(s) = &git.snapshot {
                     value["commits"] = page(&s.commits, offset, limit)?;
-                    value["more_history"] = json!(s.more);
+                    value["more_history"] = json!(git.more_available());
                 }
             }
             GitSection::Commit => {
@@ -886,6 +994,29 @@ impl App {
 #[cfg(test)]
 mod bounded_tests {
     use super::*;
+    #[test]
+    fn pagination_only_builds_items_in_the_requested_range() {
+        let built = std::cell::Cell::new(0);
+        let render = |line| {
+            built.set(built.get() + 1);
+            json!({"line":line})
+        };
+        let rows = |offset, limit| page_iter(0..6001usize, offset, limit, render);
+        let result = rows(5900, 100).unwrap();
+        assert_eq!(built.get(), 100);
+        assert_eq!(result["total"], 6001);
+        assert_eq!(result["items"][0]["line"], 5900);
+        assert_eq!(result["next_offset"], 6000);
+        assert!(rows(6000, 100).unwrap()["next_offset"].is_null());
+        assert!(
+            rows(usize::MAX, 1).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(rows(0, 201).is_err());
+        assert_eq!(built.get(), 101);
+    }
     #[test]
     fn response_page_uses_byte_budget_for_wide_text() {
         let lines = vec!["中".repeat(4000); 200];

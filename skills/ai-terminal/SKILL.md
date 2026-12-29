@@ -10,6 +10,8 @@ description: "用户要求发送、回传或重发图片和文件时，通过 ai
 通过管理器执行操作，让界面与保存的数据同步。需要支持管理 CLI 的 Windows 版本；0.13.0 及以前没有此接口。命令默认输出 UTF-8 JSON，可显式加 `--json`。
 
 本技能的独立版本、最低 CLI 版本和来源见 [version.json](version.json)。先核对实例能力；技能更新不会给正在运行的旧管理器增加接口。
+查看长行或 JSON 时，先检查 `word_wrap` 和 `json_preview` 能力。用 `file show` 确认当前视图，`file formatted` 读格式化结果，`file folds` 查折叠行号，`file read` 读原文。详见[查看命令](references/viewing.md)。
+打开 HTML 预览会立即运行脚本并允许联网，只打开可信页面。先检查 `capabilities.html_interactive_default`，再用 `file show` 核对预览状态。支持 `html_preview_stop` 时，用 `file stop-preview` 保留标签并停止交互，`file preview` 重新启动。
 
 ## 选择入口与实例
 

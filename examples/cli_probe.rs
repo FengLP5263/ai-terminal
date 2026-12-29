@@ -149,6 +149,10 @@ fn native_driver(output: &Path, leader: &str) -> Value {
         true
     );
     assert_eq!(
+        ok(output, &["instance", "capabilities"])["capabilities"]["html_interactive_default"],
+        true
+    );
+    assert_eq!(
         ok(output, &["instance", "capabilities"])["capabilities"]["preview_settings"],
         true
     );
@@ -168,14 +172,12 @@ fn native_driver(output: &Path, leader: &str) -> Value {
                 layout,
                 "--pasted-image-preview",
                 flag,
-                "--html-network-access",
-                flag,
             ],
         );
         let result = ok(output, &["settings", "show"]);
         assert_eq!(result["settings"]["git_diff_layout"], layout);
         assert_eq!(result["settings"]["pasted_image_preview"], value);
-        assert_eq!(result["settings"]["html_network_access"], value);
+        assert!(result["settings"].get("html_network_access").is_none());
     }
     let pid = ok(output, &["session", "show", leader])["process_id"].clone();
     ok(
@@ -319,6 +321,79 @@ fn native_driver(output: &Path, leader: &str) -> Value {
     let listed = until(output, &["file", "list"], |v| v["loading"] == false);
     assert!(listed["total"].as_u64().unwrap() >= 4);
     assert_eq!(cli(output, &["file", "open", "--path", "../secret"]).0, 2);
+    let json = r#"{"list":[0.10,{"k":true}],"name":"test"}"#;
+    std::fs::write(project.join("compact.json"), json).unwrap();
+    ok(output, &["file", "open", "--path", "compact.json"]);
+    let doc = until(output, &["file", "show"], |v| v["loading"] == false);
+    assert_eq!(doc["document"]["kind"], "json");
+    assert_eq!(doc["document"]["word_wrap"], true);
+    assert_eq!(
+        ok(output, &["file", "read"])["content"]["items"][0]["text"],
+        json
+    );
+    assert_eq!(
+        ok(
+            output,
+            &["file", "formatted", "--offset", "2", "--limit", "1"]
+        )["items"][0]["text"],
+        "    0.10,"
+    );
+    assert_eq!(ok(output, &["file", "folds"])["total"], 3);
+    assert_eq!(cli(output, &["file", "stop-preview"]).0, 2);
+    let slice = ok(output, &["file", "folds", "--offset", "1", "--limit", "1"]);
+    assert_eq!(slice["total"], 3);
+    assert_eq!(slice["items"][0]["line"], 2);
+    assert_eq!(slice["next_offset"], 2);
+    assert_eq!(cli(output, &["file", "fold", "--line", "3"]).0, 2);
+    ok(output, &["file", "fold", "--line", "2"]);
+    assert_eq!(
+        ok(output, &["file", "folds"])["items"][1]["collapsed"],
+        true
+    );
+    ok(output, &["file", "source"]);
+    assert_eq!(cli(output, &["file", "folds"]).0, 2);
+    ok(output, &["file", "wrap", "--enabled", "true"]);
+    assert_eq!(ok(output, &["file", "show"])["document"]["word_wrap"], true);
+    ok(output, &["file", "preview"]);
+    ok(output, &["file", "unfold", "--line", "2"]);
+    assert_eq!(
+        ok(output, &["file", "folds"])["items"][1]["collapsed"],
+        false
+    );
+    ok(output, &["file", "close"]);
+    assert_eq!(
+        std::fs::read_to_string(project.join("compact.json")).unwrap(),
+        json
+    );
+    std::fs::write(project.join("preview.html"), "<main>Saved HTML</main>").unwrap();
+    ok(output, &["file", "open", "--path", "preview.html"]);
+    let page = until(output, &["file", "show"], |v| {
+        matches!(
+            v["document"]["html_preview"].as_str(),
+            Some("interactive" | "unavailable")
+        )
+    });
+    assert_eq!(page["document"]["kind"], "html");
+    assert_eq!(page["document"]["source"], false);
+    assert_eq!(
+        ok(output, &["file", "stop-preview"])["html_preview"],
+        "stopped"
+    );
+    assert_eq!(
+        ok(output, &["file", "show"])["document"]["html_preview"],
+        "stopped"
+    );
+    ok(output, &["file", "source"]);
+    assert_eq!(cli(output, &["file", "stop-preview"]).0, 2);
+    assert_eq!(
+        ok(output, &["file", "show"])["document"]["html_preview"],
+        "source"
+    );
+    ok(output, &["file", "preview"]);
+    until(output, &["file", "show"], |v| {
+        v["document"]["html_preview"] == page["document"]["html_preview"]
+    });
+    ok(output, &["file", "close"]);
     ok(output, &["file", "open", "--path", "sample.md"]);
     until(output, &["file", "show"], |v| v["loading"] == false);
     let read = ok(output, &["file", "read", "--limit", "1"]);
@@ -389,6 +464,12 @@ fn native_driver(output: &Path, leader: &str) -> Value {
     });
     let history = ok(output, &["git", "history"]);
     let sha = history["commits"]["items"][0]["id"].as_str().unwrap();
+    assert_eq!(history["more_history"], false);
+    assert_eq!(ok(output, &["git", "more"])["queued"], false);
+    assert_ne!(
+        cli(output, &["git", "inspect", "--commit", &"0".repeat(40)]).0,
+        0
+    );
     ok(output, &["panel", "open", "history"]);
     ok(output, &["git", "inspect", "--commit", sha]);
     until(output, &["git", "commit"], |v| {
@@ -413,6 +494,10 @@ fn native_driver(output: &Path, leader: &str) -> Value {
                 && v["block_result"]["pending"] != true
         })
     };
+    assert_ne!(
+        cli(output, &["git", "open-diff", "--path", "absent.txt"]).0,
+        0
+    );
     let initial = blocks("stage");
     let revision = initial["revision"].as_str().unwrap();
     let change = |verb: &str, revision: &str| {
@@ -495,7 +580,7 @@ fn native_driver(output: &Path, leader: &str) -> Value {
     });
     assert!(image.is_file());
     ok(output, &["floating", "hide"]);
-    json!({"ok":true,"settings_minimized":true,"duplicate_launch_restored":true,"live_pid_preserved":true,"float_transparency_percent":50,"files_paged":true,"markdown":true,"image":true,"audio_play_pause_seek":true,"git_readonly":true,"git_blocks":true,"explicit_terminal_io":true,"owned_stop_restart":true,"capture":true,"model_requests":false})
+    json!({"ok":true,"settings_minimized":true,"duplicate_launch_restored":true,"live_pid_preserved":true,"float_transparency_percent":50,"files_paged":true,"html_preview":page["document"]["html_preview"],"markdown":true,"image":true,"audio_play_pause_seek":true,"git_readonly":true,"git_blocks":true,"explicit_terminal_io":true,"owned_stop_restart":true,"capture":true,"model_requests":false})
 }
 fn driver(output: &Path, leader: &str, steps: &mpsc::Sender<Step>) -> Value {
     let deadline = Instant::now() + Duration::from_secs(8);

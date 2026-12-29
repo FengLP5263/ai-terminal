@@ -265,16 +265,6 @@ pub fn show_with_diagnostics(
             });
         });
         ui.add(egui::Separator::default().spacing(12.0));
-        section(ui, locale.text("HTML 交互预览", "Interactive HTML preview"), |ui| {
-            row(ui, locale.text("网络访问", "Network access"), |ui, _| {
-                switch(ui, "html-network-access", &mut preferences.html_network_access)
-                    .on_hover_text(locale.text(
-                        "网页可加载外部资源并发送数据。更改后将结束当前交互预览。",
-                        "Pages can load remote resources and send data. Changing this ends the current preview.",
-                    ))
-            });
-        });
-        ui.add(egui::Separator::default().spacing(12.0));
         section(ui, "Git", |ui| {
             row(ui, locale.text("差异视图", "Diff view"), |ui, width| {
                 let label = |layout| match layout {

@@ -15,7 +15,7 @@ pub use interactive::finish_webview_cleanup;
 mod markdown;
 mod pdf;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -88,7 +88,11 @@ pub struct View {
     next_reading_view: u64,
     reading_view: u64,
     source: bool,
+    wrap: Option<bool>,
+    collapsed: BTreeSet<usize>,
+    fold_stamp: Option<crate::project_files::Stamp>,
     selection: crate::git_ui::diff::Selection,
+    text_layout: crate::git_ui::diff::document::Layout,
     zoom: Option<f32>,
     pdf: pdf::Viewer,
     interactive: interactive::Preview,
@@ -107,10 +111,15 @@ pub struct View {
 }
 
 pub struct ViewBookmark {
+    html_stopped: bool,
+    positions: [Option<crate::git_ui::diff::document::Anchor>; 2],
     pdf_position: pdf::Position,
     location: (PathBuf, u64),
     reading_view: u64,
     source: bool,
+    wrap: Option<bool>,
+    collapsed: BTreeSet<usize>,
+    fold_stamp: Option<crate::project_files::Stamp>,
     zoom: Option<f32>,
     #[cfg(windows)]
     media_position: Option<crate::media_player::PlaybackPosition>,
@@ -121,10 +130,91 @@ impl View {
         self.select(ctx, path, data);
     }
     pub fn set_source(&mut self, source: bool) {
-        if source {
+        if source && !self.interactive.stopped() {
             self.stop_interactive();
         }
-        self.source = source;
+        if self.source != source {
+            self.selection = Default::default();
+            self.text_layout.reset_measurements();
+            self.source = source;
+        }
+    }
+
+    pub fn word_wrap(&self, data: &Document) -> Option<bool> {
+        if data.pdf.is_some()
+            || data.media.is_some()
+            || (data.content.binary
+                && !(self.source
+                    && data.image.is_some()
+                    && self
+                        .reading_location
+                        .as_ref()
+                        .is_some_and(|(path, _)| crate::project_files::edit::is_svg(path))))
+            || (!self.source
+                && (data.html.is_some() || data.markdown.is_some() || data.image.is_some()))
+        {
+            return None;
+        }
+        Some(self.wrap.unwrap_or_else(|| {
+            (!self.source && data.json.is_some())
+                || self
+                    .reading_location
+                    .as_ref()
+                    .is_some_and(|(path, _)| project_media::markdown_path(path))
+        }))
+    }
+
+    pub fn set_word_wrap(&mut self, data: &Document, enabled: bool) -> bool {
+        if self.word_wrap(data).is_none() {
+            return false;
+        }
+        self.wrap = Some(enabled);
+        true
+    }
+
+    pub(crate) fn handle_wrap_shortcut(&mut self, ui: &egui::Ui, data: &Document) {
+        if let Some(enabled) = self.word_wrap(data)
+            && ui.ctx().memory(|m| m.top_modal_layer().is_none())
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Z))
+        {
+            self.set_word_wrap(data, !enabled);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub fn json_folds(
+        &self,
+        data: &Document,
+    ) -> Option<impl ExactSizeIterator<Item = (usize, usize, bool)>> {
+        if self.source {
+            return None;
+        }
+        Some(
+            data.json
+                .as_ref()?
+                .folds
+                .iter()
+                .map(|(&start, &end)| (start, end, self.collapsed.contains(&start))),
+        )
+    }
+
+    pub fn set_json_fold(&mut self, data: &Document, line: usize, collapsed: bool) -> bool {
+        if self.source
+            || !data
+                .json
+                .as_ref()
+                .is_some_and(|json| json.folds.contains_key(&line))
+        {
+            return false;
+        }
+        if collapsed {
+            self.collapsed.insert(line);
+        } else {
+            self.collapsed.remove(&line);
+        }
+        self.text_layout.invalidate_folds();
+        true
     }
     pub fn set_zoom(&mut self, zoom: Option<f32>) {
         self.zoom = zoom;
@@ -156,9 +246,14 @@ impl View {
             .filter(|(current, _)| current == path)
             .map(|location| ViewBookmark {
                 location,
+                html_stopped: self.interactive.stopped(),
+                positions: self.text_layout.positions,
                 pdf_position: self.pdf_position,
                 reading_view: self.reading_view,
                 source: self.source,
+                wrap: self.wrap,
+                collapsed: std::mem::take(&mut self.collapsed),
+                fold_stamp: self.fold_stamp,
                 zoom: self.zoom,
                 #[cfg(windows)]
                 media_position: self
@@ -174,8 +269,15 @@ impl View {
 
     pub fn restore_bookmark(&mut self, bookmark: ViewBookmark) {
         self.reading_location = Some(bookmark.location);
+        if bookmark.html_stopped {
+            self.interactive.stop();
+        }
         self.reading_view = bookmark.reading_view;
         self.source = bookmark.source;
+        self.text_layout.positions = bookmark.positions;
+        self.wrap = bookmark.wrap;
+        self.collapsed = bookmark.collapsed;
+        self.fold_stamp = bookmark.fold_stamp;
         self.pdf_position = bookmark.pdf_position;
         self.zoom = bookmark.zoom;
         #[cfg(windows)]
@@ -189,16 +291,22 @@ impl View {
         self.pending_anchor = None;
         self.pdf_position = Default::default();
         self.source = false;
+        self.wrap = None;
+        self.text_layout = Default::default();
+        self.collapsed.clear();
+        self.fold_stamp = None;
         self.zoom = None;
         #[cfg(windows)]
         {
             self.media_position = None;
         }
         self.release_rendered(ctx);
+        self.stop_interactive();
     }
 
     fn release_rendered(&mut self, ctx: &egui::Context) {
         self.selection = Default::default();
+        self.text_layout.reset_measurements();
         if self.document.is_none() {
             return;
         }
@@ -210,7 +318,6 @@ impl View {
         self.document = None;
         self.texture = None;
         self.pdf = Default::default();
-        self.stop_interactive();
         self.note = None;
         self.pending_link = None;
     }
@@ -239,13 +346,25 @@ impl View {
                 .as_ref()
                 .is_none_or(|(_, offset)| *offset != data.page.cursor.offset)
         {
+            self.text_layout.positions = Default::default();
             self.next_reading_view = self.next_reading_view.wrapping_add(1);
             self.reading_view = self.next_reading_view;
+        }
+        // Never carry a live WebView across reads. An explicit stop belongs
+        // to this tab and survives reloads and bookmark restoration.
+        if !same_file || !self.interactive.stopped() {
+            self.stop_interactive();
         }
         self.release_rendered(ctx);
         self.reading_location = Some((path.to_owned(), data.page.cursor.offset));
         self.document = Some(data.clone());
+        if !same_file || self.fold_stamp != Some(data.stamp) {
+            self.text_layout.positions = Default::default();
+            self.fold_stamp = Some(data.stamp);
+            self.collapsed.clear();
+        }
         if !same_file {
+            self.wrap = None;
             self.pdf_position = Default::default();
             self.source = false;
             self.zoom = None;
@@ -306,21 +425,15 @@ impl View {
             return false;
         }
         let mut browser = false;
-        let label = if let Some(page) = &data.html {
+        let label = if !self.source && data.json.is_some() {
+            format!(
+                "JSON · {} · {}",
+                data.encoding,
+                byte_size(data.page.total_bytes)
+            )
+        } else if let Some(page) = &data.html {
             let kind = if self.interactive.active() {
-                if self.interactive.allows_network() {
-                    i18n::tr(
-                        ui.ctx(),
-                        "HTML 交互预览 · 联网已开启",
-                        "Interactive HTML · Network on",
-                    )
-                } else {
-                    i18n::tr(
-                        ui.ctx(),
-                        "HTML 交互预览 · 联网已关闭",
-                        "Interactive HTML · Network off",
-                    )
-                }
+                i18n::tr(ui.ctx(), "HTML 交互预览", "Interactive HTML")
             } else if page.needs_script {
                 "HTML"
             } else {
@@ -335,7 +448,9 @@ impl View {
             format!("{} · {}", data.encoding, byte_size(data.page.total_bytes))
         };
         chrome::file_navigation(ui, "document-reading-navigation", switch, |bar| {
-            if let Some(page) = &data.html {
+            if !self.source
+                && let Some(page) = &data.html
+            {
                 browser = self.interactive.toolbar(bar, page);
             }
             let width = bar.available_width().max(0.0);
@@ -363,6 +478,16 @@ impl View {
         if let Some(image) = &data.image {
             self.show_image(ui, image, data.page.total_bytes, switch, preview_status);
             return None;
+        }
+        if !self.source
+            && let Some(page) = &data.html
+        {
+            self.interactive.begin(
+                page,
+                client.root.as_deref(),
+                path,
+                self.pending_anchor.as_deref(),
+            );
         }
         if self.reading_navigation(ui, data, switch) {
             client.open_in_browser(path);
@@ -453,17 +578,36 @@ impl View {
         if let Some(note) = &self.note {
             chrome::document_notice(ui, note);
         }
-        if preview_available && !self.source {
+        if !self.source
+            && let Some(json) = &data.json
+        {
+            let wrap = self.word_wrap(data).unwrap_or_default();
+            if let Some(line) = self.text_layout.show(
+                ui,
+                &json.content,
+                self.reading_view,
+                wrap,
+                &mut self.selection,
+                Some((&json.folds, &self.collapsed)),
+            ) {
+                self.set_json_fold(data, line, !self.collapsed.contains(&line));
+                ui.ctx().request_repaint();
+            }
+        } else if preview_available && !self.source {
             if let Some(page) = &data.html
-                && (self.interactive.engaged() || page.empty || page.needs_script)
+                && (self.interactive.active() || page.empty || page.needs_script)
             {
-                if self
-                    .interactive
-                    .show(ui, page, client.root.as_deref(), path)
-                {
-                    client.open_in_browser(path);
-                }
+                self.interactive.show(ui);
             } else {
+                if data.html.is_some() && self.interactive.failed() {
+                    chrome::document_notice(
+                        ui,
+                        locale.text(
+                            "无法启动 WebView2，已显示静态预览。",
+                            "WebView2 unavailable. Showing a static preview.",
+                        ),
+                    );
+                }
                 self.show_rich_document(ui, path);
             }
         } else {
@@ -471,8 +615,8 @@ impl View {
                 chrome::document_notice(
                     ui,
                     locale.text(
-                        "此 HTML 文件超出静态预览限制，已显示源码。",
-                        "HTML exceeds static preview limits. Showing source.",
+                        "此 HTML 文件超出预览限制，已显示源码。",
+                        "HTML exceeds preview limits. Showing source.",
                     ),
                 );
             }
@@ -505,12 +649,13 @@ impl View {
                 None,
             );
         } else {
-            crate::git_ui::diff::body(
+            self.text_layout.show(
                 ui,
                 &data.content,
-                ("project-document", self.reading_view),
-                true,
+                self.reading_view,
+                self.word_wrap(data).unwrap_or(false),
                 &mut self.selection,
+                None,
             );
         }
     }

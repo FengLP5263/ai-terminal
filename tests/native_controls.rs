@@ -81,6 +81,7 @@ fn native_parser_covers_ui_domains_and_rejects_ambiguous_options() {
             "file", "list", "--path", "src", "--offset", "10", "--limit", "20",
         ],
         vec!["file", "preview"],
+        vec!["file", "stop-preview"],
         vec!["file", "pin"],
         vec!["git", "pin"],
         vec!["image", "zoom", "--percent", "200"],
@@ -136,7 +137,7 @@ fn native_parser_covers_ui_domains_and_rejects_ambiguous_options() {
         vec!["floating", "set", "--x", "1"],
         vec!["settings", "set", "--scale", "NaN"],
         vec!["settings", "set", "--git-diff-layout", "stacked"],
-        vec!["settings", "set", "--html-network-access", "maybe"],
+        vec!["settings", "set", "--html-network-access", "true"],
         vec!["settings", "set", "--pasted-image-preview", "maybe"],
         vec!["media", "volume"],
         vec!["terminal", "write", "current", "--text", "a", "--file", "b"],
@@ -214,6 +215,18 @@ fn newer_cli_preflights_old_manager_without_sending_a_native_mutation() {
     use std::{sync::Arc, time::Duration};
     for (arguments, info) in [
         (
+            vec!["file", "stop-preview"],
+            serde_json::json!({"capabilities":{"native_controls":true,"html_interactive_default":true}}),
+        ),
+        (
+            vec!["file", "wrap", "--enabled", "true"],
+            serde_json::json!({"capabilities":{"native_controls":true,"files":true}}),
+        ),
+        (
+            vec!["file", "fold", "--line", "1"],
+            serde_json::json!({"capabilities":{"native_controls":true,"files":true}}),
+        ),
+        (
             vec!["file", "pin"],
             serde_json::json!({"capabilities":{"native_controls":true,"files":true}}),
         ),
@@ -222,7 +235,7 @@ fn newer_cli_preflights_old_manager_without_sending_a_native_mutation() {
             serde_json::json!({"capabilities":{"native_controls":true,"settings":true,"preview_settings":true}}),
         ),
         (
-            vec!["settings", "set", "--html-network-access", "true"],
+            vec!["settings", "set", "--pasted-image-preview", "true"],
             serde_json::json!({"capabilities":{"native_controls":true,"settings":true}}),
         ),
         (
@@ -271,4 +284,37 @@ fn newer_cli_preflights_old_manager_without_sending_a_native_mutation() {
         assert_eq!(value["error"]["code"], "unsupported_command");
         assert!(server.receiver.try_recv().is_err());
     }
+}
+
+#[test]
+fn file_wrap_and_json_commands_validate_inputs() {
+    for verb in ["formatted", "folds"] {
+        let action = parse(&["file", verb]).unwrap();
+        assert!(!action.mutates());
+        assert!(!action.cache_receipt());
+    }
+    assert!(parse(&["file", "fold", "--line", "1"]).unwrap().mutates());
+    assert!(parse(&["file", "stop-preview"]).unwrap().mutates());
+    assert!(matches!(
+        parse(&["file", "wrap", "--enabled", "false"]).unwrap(),
+        Action::FileWrap { enabled: false }
+    ));
+    assert!(matches!(
+        parse(&["file", "unfold", "--line", "123"]).unwrap(),
+        Action::JsonFold {
+            line: 123,
+            collapsed: false
+        }
+    ));
+    assert!(matches!(
+        parse(&["file", "formatted", "--limit", "5"]).unwrap(),
+        Action::JsonView {
+            folds: false,
+            limit: 5,
+            ..
+        }
+    ));
+    assert!(parse(&["file", "wrap", "--enabled", "sometimes"]).is_err());
+    assert!(parse(&["file", "fold", "--line", "0"]).is_err());
+    assert!(parse(&["file", "unfold"]).is_err());
 }

@@ -422,16 +422,17 @@ impl Tabs {
         readers: &mut Readers<'_>,
         source: PatchSource,
         path: &str,
-    ) {
+    ) -> bool {
         self.track(readers.client, readers.git.as_deref());
         let Some(git) = readers.git.as_deref_mut() else {
-            return;
+            return false;
         };
         if !git.open_file(source.clone(), path) {
-            return;
+            return false;
         }
         self.remember(ctx, readers);
         self.activate_document(Target::Diff(source, path.to_owned()));
+        true
     }
 
     pub fn save(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>) -> Option<DocumentTabs> {
@@ -1112,7 +1113,7 @@ fn session_tab(
         icon.set_center(rect.center());
     }
     // The tab slot already matches a file icon. Only sidebar and floating discs need padding.
-    let icon = chrome::avatar_square(icon.center(), icon.width(), ui.pixels_per_point());
+    let icon = chrome::pixel_aligned_square(icon.center(), icon.width(), ui.pixels_per_point());
     if !session.icons.paint_portrait(
         ui.painter(),
         icon,

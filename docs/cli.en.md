@@ -53,18 +53,26 @@ ai-terminal-cli file open --path README.md
 
 Files and Git diffs share one read-only preview tab per session. Check `capabilities.preview_tabs=true` with `ai-terminal-cli instance capabilities` first. Verify the path and `preview_tab` with `file show` or `git diff`. Use `ai-terminal-cli file pin` or `ai-terminal-cli git pin` to keep the selected tab, just like a double-click. Check `editing` in `file show` after loading. Editable files open in the source editor. Use `file source` and `file preview` to switch views for Markdown, HTML and pinned text SVGs. Raster images, PDFs and diffs stay read-only. A mismatched tab returns `not_found`. On older managers, skip pinning and use their existing open behavior.
 
-Run `ai-terminal-cli instance capabilities` first. When `capabilities.git_diff_layout` is true, use `--git-diff-layout side_by_side|inline` to set the diff layout for all sessions. The default is side by side. When `capabilities.preview_settings` is true, use `--pasted-image-preview` and `--html-network-access` to control pasted image previews and network access for interactive HTML previews. Skip unsupported options on older managers.
+When history ends, `git more` returns `queued=false`. Use a loaded commit or working tree change for `git inspect` and `git open-diff`. A rejected request leaves the previous diff open. Check its path and revision before acting on any block.
+
+With `capabilities.word_wrap=true`, use `file wrap --enabled true` or `file wrap --enabled false` for the current text view. Alt+Z toggles the same option. Check `document.word_wrap` in `file show`. It is `null` for unsupported views. Editable SVG source also supports wrapping.
+
+With `capabilities.json_preview=true`, opening a complete JSON file within preview limits returns `document.kind=json` and `document.source=false` in `file show`. Use `file formatted` to read the full formatted listing and `file folds` to list ranges with `line`, `end` and `collapsed`. Both accept `--offset 0 --limit 100`. Use `file fold --line 2` or `file unfold --line 2` with a one-based formatted header from the list. Folding only affects display. Switch with `file source` and `file preview`. `file read` always reads the source page and works as a fallback for older managers. Neither query stores its result in the operation receipt cache.
+
+When `instance capabilities` reports `capabilities.html_interactive_default=true`, `file open` and `file preview` run supported HTML with scripts and network access. Open only trusted pages. Use `file show` to read `document.html_preview`. It can be `pending`, `starting`, `interactive`, `stopped`, `unavailable` or `source`. Use `file source` to end the preview. Older managers may require a manual start and omit the status. With `html_preview_stop`, `file stop-preview` stops the HTML tab across tab and session switches. Use `file preview` to restart. On older managers, use `file source` to leave the interactive view.
+
+Run `ai-terminal-cli instance capabilities` first. When `capabilities.git_diff_layout` is true, use `--git-diff-layout side_by_side|inline` to set the diff layout for all sessions. The default is side by side. When `capabilities.preview_settings` is true, use `--pasted-image-preview` to control pasted image previews. Skip unsupported options on older managers.
 
 ```powershell
 ai-terminal-cli settings set --git-diff-layout side_by_side
-ai-terminal-cli settings set --pasted-image-preview true --html-network-access false
+ai-terminal-cli settings set --pasted-image-preview true
 ai-terminal-cli settings show
 ```
 
-Run `ai-terminal-cli settings show` to check `settings.git_diff_layout`, `settings.pasted_image_preview` and `settings.html_network_access`. Narrow panes temporarily show inline diffs without changing the saved layout.
+Run `ai-terminal-cli settings show` to check `settings.git_diff_layout` and `settings.pasted_image_preview`. Narrow panes temporarily show inline diffs without changing the saved layout.
 
 - [Settings/windows](../skills/ai-terminal/references/settings.en.md): all visible settings, floating enable/transparency/border/zoom/position, collapsing, hiding and restoring the sidebar, window state and capture.
-- [Files/Git/media](../skills/ai-terminal/references/viewing.en.md): lazy tree, paginated reads, read-only PDF previews, static HTML previews, rendered Markdown, image zoom, media playback, Git diffs and block operations. Use `git blocks` to get the block ID and revision for `git stage-block`, `git unstage-block` or `git restore-block`. Restore changes the working tree and requires explicit authorization and `--force`.
+- [Files/Git/media](../skills/ai-terminal/references/viewing.en.md): lazy tree, paginated reads, read-only PDF previews, interactive HTML previews, rendered Markdown, image zoom, media playback, Git diffs and block operations. Use `git blocks` to get the block ID and revision for `git stage-block`, `git unstage-block` or `git restore-block`. Restore changes the working tree and requires explicit authorization and `--force`.
 - [Terminal interaction](../skills/ai-terminal/references/terminal.en.md): explicit viewport reads, text/keys/local scrolling, stop/restart and unread acknowledgement.
 
 Commands reuse native implementations. Settings validate/save before immediate application. Files/Git/media queue asynchronous work; inspect loading/error and actual results. The CLI does not operate system file pickers, installation/uninstallation, other applications or the user's clipboard, and adds no Git writes absent from the GUI. See `--help` for the complete command list.

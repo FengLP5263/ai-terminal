@@ -12,6 +12,7 @@ use std::{
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const MAX_PENDING: usize = 24;
+pub(super) const CONTENT_POLICY: &str = "default-src 'self' http: https:; script-src 'self' 'unsafe-inline' http: https:; style-src 'self' 'unsafe-inline' http: https:; img-src 'self' data: blob: http: https:; font-src 'self' data: http: https:; connect-src 'self' http: https: ws: wss:; media-src 'self' data: blob: http: https:; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 pub(super) const HTML: &str = "text/html; charset=utf-8";
 
 pub(super) struct Resource {
@@ -20,7 +21,6 @@ pub(super) struct Resource {
 }
 pub(super) struct Resources {
     origin: String,
-    network: bool,
     pub start: String,
     file: PathBuf,
     saved: Arc<str>,
@@ -34,7 +34,7 @@ impl Resources {
         root: &Path,
         document: &Path,
         saved: Arc<str>,
-        network: bool,
+        anchor: Option<&str>,
     ) -> std::io::Result<Self> {
         let origin = format!("https://{}.invalid/", uuid::Uuid::new_v4().simple());
         let file = PathBuf::from(
@@ -42,11 +42,20 @@ impl Resources {
                 .file_name()
                 .ok_or(std::io::ErrorKind::InvalidInput)?,
         );
+        // Give a selected dotfile a virtual entry name. Only the in-memory
+        // document gets this alias; hidden sibling paths stay inaccessible.
+        let file = if file.to_string_lossy().starts_with('.') {
+            PathBuf::from(format!("{}.html", uuid::Uuid::new_v4().simple()))
+        } else {
+            file
+        };
         let mut start = url::Url::parse(&origin).expect("fixed preview origin");
         start
             .path_segments_mut()
             .unwrap()
             .push(&file.to_string_lossy());
+        // Document links have already been percent-decoded once.
+        start.set_fragment(anchor.map(|text| text.replace('%', "%25")).as_deref());
         let base = document.parent().unwrap_or(Path::new("")).to_owned();
         let root = root.to_owned();
         let (requests, inbox) = mpsc::sync_channel::<PathBuf>(MAX_PENDING);
@@ -64,7 +73,6 @@ impl Resources {
             })?;
         Ok(Self {
             origin,
-            network,
             start: start.into(),
             file,
             saved,
@@ -74,24 +82,15 @@ impl Resources {
     }
 
     // Leave external web requests to WebView2. A rejected local asset must
-    // never fall through to the network, even when online resources are allowed.
+    // never fall through to the network.
     pub fn use_network(&self, uri: &str) -> bool {
-        self.network
-            && !uri.starts_with(&self.origin)
+        !uri.starts_with(&self.origin)
             && url::Url::parse(uri).is_ok_and(|url| {
                 matches!(url.scheme(), "https" | "http" | "ws" | "wss")
                     && url
                         .host_str()
                         .is_some_and(|host| !host.trim_end_matches('.').ends_with(".invalid"))
             })
-    }
-
-    pub fn content_policy(&self) -> &'static str {
-        if self.network {
-            "default-src 'self' http: https:; script-src 'self' 'unsafe-inline' http: https:; style-src 'self' 'unsafe-inline' http: https:; img-src 'self' data: blob: http: https:; font-src 'self' data: http: https:; connect-src 'self' http: https: ws: wss:; media-src 'self' data: blob: http: https:; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        } else {
-            "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        }
     }
 
     pub fn route(&self, url: &str) -> Option<PathBuf> {
@@ -182,41 +181,65 @@ fn read(root: &Path, base: &Path, path: &Path) -> Option<Resource> {
 mod tests {
     use super::*;
     #[test]
-    fn online_mode_preserves_local_resource_boundaries() {
+    fn external_requests_preserve_local_resource_boundaries() {
         let root = tempfile::tempdir().unwrap();
-        for online in [false, true] {
-            let resources = Resources::new(
-                egui::Context::default(),
-                root.path(),
-                Path::new("page.html"),
-                Arc::from("saved"),
-                online,
-            )
-            .unwrap();
-            for request in [
-                "https://example.com/style.css",
-                "http://127.0.0.1:8000/api",
-                "wss://example.com/events",
-                "ws://localhost:3000/",
-            ] {
-                assert_eq!(resources.use_network(request), online);
-                assert!(resources.route(request).is_none());
-            }
-            for request in [
-                "file:///C:/private",
-                "javascript:document",
-                "ftp://example.com/a",
-                &resources.start,
-                &format!("{}secret.env", resources.origin),
-                &format!("{}%2egit/secret.js", resources.origin),
-            ] {
-                assert!(!resources.use_network(request));
-            }
-            assert_eq!(
-                resources.content_policy().contains("connect-src 'none'"),
-                !online
-            );
+        let resources = Resources::new(
+            egui::Context::default(),
+            root.path(),
+            Path::new("page.html"),
+            Arc::from("saved"),
+            Some("第二节 #1%20abc"),
+        )
+        .unwrap();
+        for request in [
+            "https://example.com/style.css",
+            "http://127.0.0.1:8000/api",
+            "wss://example.com/events",
+            "ws://localhost:3000/",
+        ] {
+            assert!(resources.use_network(request));
+            assert!(resources.route(request).is_none());
         }
+        for request in [
+            "file:///C:/private",
+            "javascript:document",
+            "ftp://example.com/a",
+            "https://other.invalid/file.js",
+            &resources.start,
+            &format!("{}secret.env", resources.origin),
+            &format!("{}%2egit/secret.js", resources.origin),
+        ] {
+            assert!(!resources.use_network(request));
+        }
+        assert!(
+            resources
+                .start
+                .ends_with("#%E7%AC%AC%E4%BA%8C%E8%8A%82%20#1%2520abc")
+        );
+        assert_eq!(
+            resources.route(&resources.start).unwrap(),
+            Path::new("page.html")
+        );
+    }
+
+    #[test]
+    fn selected_hidden_entry_only_exposes_its_saved_document() {
+        let root = tempfile::tempdir().unwrap();
+        let page = Resources::new(
+            egui::Context::default(),
+            root.path(),
+            Path::new(".preview.html"),
+            Arc::from("saved"),
+            None,
+        )
+        .unwrap();
+        let entry = page.route(&page.start).unwrap();
+        assert_eq!(page.saved(&entry), Some(&b"saved"[..]));
+        assert!(page.route(&format!("{}.other.html", page.origin)).is_none());
+        assert!(
+            page.route(&format!("{}%2eprivate.js", page.origin))
+                .is_none()
+        );
     }
 
     #[test]
@@ -230,7 +253,7 @@ mod tests {
             root.path(),
             Path::new("docs/首页 #.html"),
             Arc::from("saved"),
-            false,
+            None,
         )
         .unwrap();
         assert!(page.route(&format!("{}comb.js", page.origin)).is_some());

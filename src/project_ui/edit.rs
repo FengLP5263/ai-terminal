@@ -288,17 +288,17 @@ impl Editors {
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
-        root: &Path,
-        path: &Path,
+        location: (&Path, &Path),
+        wrap: bool,
         tabbed: bool,
         switch: Option<&mut bool>,
         picker: &mut super::PathPicker<'_>,
     ) {
-        let Some(index) = self.index(root, path) else {
+        let Some(index) = self.index(location.0, location.1) else {
             return;
         };
         let editor = &mut self.entries[index];
-        editor.show(ui, tabbed, switch, picker);
+        editor.show(ui, wrap, tabbed, switch, picker);
         if self.highlight.is_none()
             && let State::Editing { draft, style, .. } = &editor.state
             && *draft != style.text
@@ -352,6 +352,7 @@ pub(super) struct Editor {
     state: State,
     stamp: Stamp,
     focus: bool,
+    last_wrap: Option<bool>,
     confirm_close: bool,
     collapsed: Vec<Fold>,
     visible_section: Option<usize>,
@@ -379,6 +380,7 @@ impl Editor {
             state,
             stamp,
             focus: true,
+            last_wrap: None,
             confirm_close: false,
             collapsed: Vec::new(),
             visible_section: None,
@@ -576,6 +578,7 @@ impl Editor {
     fn show(
         &mut self,
         ui: &mut egui::Ui,
+        wrap: bool,
         tabbed: bool,
         switch: Option<&mut bool>,
         picker: &mut super::PathPicker<'_>,
@@ -650,10 +653,10 @@ impl Editor {
         if let Some(line) = jump_to {
             self.collapsed.retain(|range| !range.hides(line));
         }
+        let wrap_changed = self.last_wrap.replace(wrap).is_some_and(|old| old != wrap);
         let editor_bounds = ui.available_rect_before_wrap();
         let height = editor_bounds.height().max(1.0);
         let menu_open = outline::menu_open(ui);
-        let wrap = outline.is_some();
         chrome::scroll_viewport(
             ui,
             egui::ScrollArea::new([!wrap, true])
@@ -681,8 +684,6 @@ impl Editor {
                 let number_x = viewport.left() + number_right;
                 let code_left = viewport.left() + gutter;
                 let width = (scroll_viewport.width() - gutter).max(1.0);
-                // Code-OSS Markdown contributes a language-specific word-wrap default.
-                // https://github.com/microsoft/vscode/blob/main/extensions/markdown-language-features/package.json
                 let wrap_width = if wrap {
                     (width - space_width).max(1.0)
                 } else {
@@ -729,6 +730,10 @@ impl Editor {
                         .inner
                     })
                     .inner;
+                if !wrap && output.galley.size().x + space_width > width {
+                    // Leave room for the caret after the last glyph at fractional DPI.
+                    ui.set_min_width(gutter + output.galley.size().x + space_width);
+                }
                 if let Some(selection) = input.rejected {
                     output.cursor_range = Some(selection);
                     output.state.cursor.set_char_range(Some(selection));
@@ -884,16 +889,21 @@ impl Editor {
                 // another part of the file must never snap back to the cursor.
                 if let Some(mut caret) = caret_rect
                     && jump_to.is_none()
-                    && (output.response.changed()
+                    && (wrap_changed
+                        || output.response.changed()
                         || ui.input(|input| {
                             input.events.iter().any(|event| {
                                 matches!(event, egui::Event::Key { pressed: true, .. })
                             })
                         }))
-                    && (caret.top() < pinned_bottom || caret.left() < code_left)
+                    && (caret.top() < pinned_bottom
+                        || caret.left() < code_left
+                        || caret.right() + space_width > viewport.right()
+                        || (wrap_changed && caret.bottom() > viewport.bottom()))
                 {
                     caret.min.y -= pinned_bottom - viewport_top;
                     caret.min.x -= gutter;
+                    caret.max.x += space_width;
                     ui.scroll_to_rect_animation(caret, None, egui::style::ScrollAnimation::none());
                 }
                 let response = output.response;
@@ -1056,43 +1066,15 @@ fn paint_gutter(
             if let Some((range, collapsed)) = range {
                 let center = egui::pos2(fold_x + FOLD_GUTTER / 2.0, top + row.size.y / 2.0);
                 let hit = egui::Rect::from_center_size(center, egui::vec2(FOLD_GUTTER, row.size.y));
-                let label = if collapsed {
-                    i18n::tr(ui.ctx(), "展开代码块", "Expand code block")
-                } else {
-                    i18n::tr(ui.ctx(), "折叠代码块", "Fold code block")
-                };
-                let response = ui
-                    .interact(
-                        hit,
-                        output.response.id.with(("fold", number)),
-                        if gutter.enabled {
-                            egui::Sense::click()
-                        } else {
-                            egui::Sense::hover()
-                        },
-                    )
-                    .on_hover_text(label);
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, gutter.enabled, label)
-                });
-                let hovered = gutter_hovered && response.hovered();
-                let focused = response.has_focus();
-                if hovered {
-                    ui.painter().rect_filled(hit, 3.0, chrome::HOVER);
-                }
-                if collapsed || gutter_hovered || focused {
-                    ui.painter().text(
-                        center,
-                        egui::Align2::CENTER_CENTER,
-                        if collapsed { "\u{eab6}" } else { "\u{eab4}" },
-                        super::glyph_font((gutter.font.size - 2.0).max(10.0)),
-                        if hovered || focused {
-                            chrome::TEXT
-                        } else {
-                            chrome::SECONDARY
-                        },
-                    );
-                }
+                let response = fold_button(
+                    ui,
+                    hit,
+                    output.response.id.with(("fold", number)),
+                    gutter.enabled,
+                    collapsed,
+                    gutter_hovered,
+                    gutter.font.size,
+                );
                 if collapsed {
                     ui.painter().with_clip_rect(output.text_clip_rect).text(
                         egui::pos2(output.galley_pos.x + row.rect().right() + 6.0, top + inset),
@@ -1158,4 +1140,51 @@ fn receive<T>(reply: &Reply<T>) -> Option<Result<T, FileError>> {
             Some(Err(FileError::Io("File editing worker stopped".into())))
         }
     }
+}
+
+pub(crate) fn fold_button(
+    ui: &egui::Ui,
+    hit: egui::Rect,
+    id: egui::Id,
+    enabled: bool,
+    collapsed: bool,
+    gutter_hovered: bool,
+    font_size: f32,
+) -> egui::Response {
+    let label = if collapsed {
+        i18n::tr(ui.ctx(), "展开代码块", "Expand code block")
+    } else {
+        i18n::tr(ui.ctx(), "折叠代码块", "Fold code block")
+    };
+    let response = ui
+        .interact(
+            hit,
+            id,
+            if enabled {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            },
+        )
+        .on_hover_text(label);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let hovered = gutter_hovered && response.hovered();
+    let focused = response.has_focus();
+    if hovered {
+        ui.painter().rect_filled(hit, 3.0, chrome::HOVER);
+    }
+    if collapsed || gutter_hovered || focused {
+        ui.painter().text(
+            hit.center(),
+            egui::Align2::CENTER_CENTER,
+            if collapsed { "\u{eab6}" } else { "\u{eab4}" },
+            super::glyph_font((font_size - 2.0).max(10.0)),
+            if hovered || focused {
+                chrome::TEXT
+            } else {
+                chrome::SECONDARY
+            },
+        );
+    }
+    response
 }

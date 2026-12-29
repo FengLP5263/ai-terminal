@@ -135,7 +135,6 @@ pub struct UiSettings {
     pub terminal_font_size: f32,
     pub terminal_font: crate::font_choice::FontChoice,
     pub pasted_image_preview: bool,
-    pub html_network_access: bool,
     pub git_diff_layout: GitDiffLayout,
     pub git_panel_open: bool,
     pub project_files_open: bool,
@@ -159,7 +158,6 @@ impl Default for UiSettings {
             terminal_font_size: 14.0,
             terminal_font: crate::font_choice::FontChoice::default(),
             pasted_image_preview: false,
-            html_network_access: false,
             git_diff_layout: GitDiffLayout::default(),
             git_panel_open: false,
             project_files_open: false,
@@ -469,6 +467,23 @@ mod tests {
         assert_eq!(read.sessions[0].name, "中文项目");
     }
     #[test]
+    fn legacy_html_switch_is_ignored_without_losing_other_preferences() {
+        for old in [true, false] {
+            let prefs: UiSettings = serde_json::from_value(serde_json::json!({
+                "html_network_access": old, "pasted_image_preview": true
+            }))
+            .unwrap();
+            assert!(prefs.pasted_image_preview);
+            assert!(
+                serde_json::to_value(prefs)
+                    .unwrap()
+                    .get("html_network_access")
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn old_workspace_keeps_sessions_and_defaults_new_preferences() {
         let old = r#"{"sessions":[],"active":null}"#;
         let workspace: Workspace = serde_json::from_str(old).unwrap();
@@ -479,8 +494,6 @@ mod tests {
         assert_eq!(workspace.ui.git_diff_layout, GitDiffLayout::SideBySide);
         workspace.ui.git_diff_layout = GitDiffLayout::Inline;
         workspace.ui.pasted_image_preview = true;
-        assert!(!workspace.ui.html_network_access);
-        workspace.ui.html_network_access = true;
         workspace.ui.terminal_font_size = 18.0;
         let read: Workspace =
             serde_json::from_slice(&serde_json::to_vec(&workspace).unwrap()).unwrap();

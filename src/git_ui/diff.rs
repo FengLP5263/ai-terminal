@@ -7,6 +7,7 @@ use crate::{
 use egui::{Color32, FontId, Id, RichText, text::CCursor};
 use std::sync::{Arc, Weak};
 
+pub(crate) mod document;
 mod selection;
 mod split;
 

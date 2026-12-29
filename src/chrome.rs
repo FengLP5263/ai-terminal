@@ -354,6 +354,36 @@ pub(crate) fn action_button(
     rail: bool,
     paint_icon: impl FnOnce(&egui::Painter, Color32),
 ) -> Response {
+    painted_action(ui, rect, id, label, rail, paint_icon).on_hover_text(label)
+}
+
+// WebView2 paints a child HWND below the document toolbar, above egui's
+// surface. Keep hints on the tab side without hiding or resizing the page.
+pub(crate) fn navigation_action(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: egui::Id,
+    label: &str,
+    paint_icon: impl FnOnce(&egui::Painter, Color32),
+) -> Response {
+    let response = painted_action(ui, rect, id, label, false, paint_icon);
+    let mut hint = egui::Tooltip::for_enabled(&response);
+    hint.popup = hint
+        .popup
+        .align(egui::RectAlign::TOP_END)
+        .align_alternatives(&[egui::RectAlign::TOP, egui::RectAlign::TOP_START]);
+    hint.show(|ui| ui.label(label));
+    response
+}
+
+fn painted_action(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: egui::Id,
+    label: &str,
+    rail: bool,
+    paint_icon: impl FnOnce(&egui::Painter, Color32),
+) -> Response {
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
@@ -378,7 +408,7 @@ pub(crate) fn action_button(
             Color32::from_gray(24)
         };
         ui.painter().rect_filled(rect, 6, tile);
-        let disc = avatar_square(rect.center(), AVATAR, ui.pixels_per_point());
+        let disc = pixel_aligned_square(rect.center(), AVATAR, ui.pixels_per_point());
         ui.painter()
             .circle_filled(disc.center(), disc.width() / 2.0, fill);
     } else {
@@ -392,7 +422,7 @@ pub(crate) fn action_button(
             Color32::from_gray(110)
         },
     );
-    response.on_hover_text(label)
+    response
 }
 
 pub fn icon_button(ui: &mut egui::Ui, id: egui::Id, icon: ActionIcon, label: &str) -> Response {
@@ -419,7 +449,7 @@ pub(crate) fn glyph_button(
     })
 }
 
-pub(crate) fn avatar_square(center: egui::Pos2, side: f32, pixels_per_point: f32) -> Rect {
+pub(crate) fn pixel_aligned_square(center: egui::Pos2, side: f32, pixels_per_point: f32) -> Rect {
     let side = (side * pixels_per_point).round().max(1.0);
     let min = (center * pixels_per_point - Vec2::splat(side / 2.0)).round() / pixels_per_point;
     Rect::from_min_size(min, Vec2::splat(side / pixels_per_point))
@@ -443,7 +473,7 @@ pub(crate) fn sidebar_button(
 ) -> Response {
     let side = sidebar_button_size(rail);
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
-    let glyph = avatar_square(rect.center(), AVATAR_ICON, ui.pixels_per_point());
+    let glyph = pixel_aligned_square(rect.center(), AVATAR_ICON, ui.pixels_per_point());
     action_button(ui, rect, id, label, rail, |painter, color| {
         paint_action(painter, glyph, icon, color);
     })

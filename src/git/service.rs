@@ -271,8 +271,11 @@ impl GitClient {
         self.refresh();
         true
     }
+    pub fn more_available(&self) -> bool {
+        self.limit < MAX_COMMITS && self.snapshot.as_ref().is_some_and(|s| s.more)
+    }
     pub fn more(&mut self) {
-        if self.limit < MAX_COMMITS {
+        if self.more_available() {
             self.limit = (self.limit + PAGE).min(MAX_COMMITS);
             self.refresh();
         }

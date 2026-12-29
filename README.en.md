@@ -84,11 +84,11 @@ Click an underlined project path in the terminal to open the file. Drag to selec
 | --- | --- |
 | Source and configuration | Edit text with syntax highlighting and indentation guides. Press `Ctrl+S` to save. A dot on the tab marks unsaved changes. |
 | Markdown | Switch between source and preview, jump to or fold sections and view tables, local images, code blocks and offline math. |
-| HTML | Static previews run no scripts. For a trusted file, choose **Start interactive preview** to use buttons, forms and navigation, or open it in your default browser. |
+| HTML | Trusted pages open directly in interactive preview with online resources. Switch to source or open in your default browser. |
 | PDFs and images | Scroll continuously through PDFs, jump to pages and zoom. Fit images to the window, inspect actual size and see transparent areas. |
 | Audio and video | Play media and resume from your previous position when you return. Format support depends on Windows codecs. |
 
-The main window uses Rust, egui and ConPTY. Interactive HTML previews load the system WebView2 runtime on demand. The installer ships no browser engine. For external resources and APIs, enable network access under **Settings → Interactive HTML preview**. Access is off by default. The option applies to all projects and changing it ends the current preview.
+The main window uses Rust, egui and ConPTY. HTML previews use the system WebView2 Runtime on demand. The installer ships no browser engine. **Open only trusted HTML files. Scripts run automatically and can send data to external servers.**
 
 [Files and editing](docs/files.en.md) · [Markdown example](assets/readme/markdown-preview.en.png) · [Image example](assets/readme/image-preview.en.png) · [Git panel](docs/git.en.md) · [Commit history example](assets/readme/git-history.en.png)
 

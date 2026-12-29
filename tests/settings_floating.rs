@@ -322,17 +322,8 @@ fn settings_switches_language_through_the_dropdown_and_toggles_the_island() {
     let (out, prefs) = frame(vec![]);
     assert_eq!(prefs.language, Language::En);
     assert!(text_rect(&out, "Interface language").is_some());
-    assert!(!prefs.html_network_access);
-    for expected in [true, false] {
-        frame(vec![]);
-        let pos = switch_response(&ctx, "html-network-access").rect.center();
-        for pressed in [true, false] {
-            frame(pointer(pos, pressed));
-        }
-        let (_, prefs) = frame(vec![]);
-        assert_eq!(prefs.html_network_access, expected);
-        assert!(!prefs.pasted_image_preview && !prefs.floating_enabled);
-    }
+    assert!(text_rect(&out, "Network access").is_none());
+    assert!(text_rect(&out, "Interactive HTML preview").is_none());
     assert!(text_rect(&out, "Done").is_none());
     assert!(!prefs.pasted_image_preview && !prefs.floating_enabled);
     let pos = switch_response(&ctx, "pasted-image-preview").rect.center();
@@ -424,10 +415,11 @@ fn settings_rows_align_and_fit_wide_and_narrow_views_without_changing_global_sty
                 );
             }
             let tr = locale.resolve();
+            assert!(text_rect(&output, tr.text("网络访问", "Network access")).is_none());
             let labels = [
                 tr.text("界面语言", "Interface language"),
                 tr.text("终端字体", "Terminal font"),
-                tr.text("网络访问", "Network access"),
+                tr.text("粘贴图片预览", "Pasted image previews"),
                 tr.text("差异视图", "Diff view"),
                 tr.text("置顶状态浮窗", "Always-on-top status bar"),
                 tr.text("浮窗缩放", "Floating bar scale"),
@@ -1093,7 +1085,6 @@ fn floating_border_defaults_on_and_switch_saves_without_changing_opacity() {
 fn settings_switches_keep_their_targets_and_only_toggle_on_release() {
     let keys = [
         "pasted-image-preview",
-        "html-network-access",
         "floating-enabled",
         "floating-border",
     ];
@@ -1126,7 +1117,6 @@ fn settings_switches_keep_their_targets_and_only_toggle_on_release() {
             let locale = language.resolve();
             let labels = [
                 locale.text("粘贴图片预览", "Pasted image previews"),
-                locale.text("网络访问", "Network access"),
                 locale.text("置顶状态浮窗", "Always-on-top status bar"),
                 locale.text("浮窗边框", "Floating border"),
                 locale.text("浮窗缩放", "Floating bar scale"),
@@ -1134,7 +1124,6 @@ fn settings_switches_keep_their_targets_and_only_toggle_on_release() {
             .map(|s| text_rect(&out, s));
             let values = [
                 prefs.pasted_image_preview,
-                prefs.html_network_access,
                 prefs.floating_enabled,
                 prefs.floating_border,
             ];
@@ -1145,12 +1134,12 @@ fn settings_switches_keep_their_targets_and_only_toggle_on_release() {
         }
         let (layout, mut values, _) = frame(vec![]);
         assert!(layout.1.iter().all(Option::is_some));
-        let border = layout.0[3].center();
-        assert!(!switch_response(&ctx, keys[3]).enabled());
+        let border = layout.0[2].center();
+        assert!(!switch_response(&ctx, keys[2]).enabled());
         for pressed in [true, false] {
             assert_eq!(frame(pointer(border, pressed)).1, values);
         }
-        for i in [0, 1, 2, 3, 3, 2, 1, 0] {
+        for i in [0, 1, 2, 2, 1, 0] {
             let rect = layout.0[i];
             assert!(switch_response(&ctx, keys[i]).enabled());
             let pos = rect.center();

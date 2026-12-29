@@ -18,8 +18,6 @@ pub struct SettingsPatch {
     pub git_diff_layout: Option<crate::model::GitDiffLayout>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pasted_image_preview: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub html_network_access: Option<bool>,
     pub floating_enabled: Option<bool>,
     pub floating_border: Option<bool>,
     pub floating_scale_percent: Option<f32>,
@@ -80,9 +78,6 @@ impl SettingsPatch {
         }
         if let Some(v) = self.pasted_image_preview {
             p.pasted_image_preview = v;
-        }
-        if let Some(v) = self.html_network_access {
-            p.html_network_access = v;
         }
         if let Some(v) = self.floating_enabled {
             p.floating_enabled = v;
@@ -170,6 +165,19 @@ pub enum Action {
     FilePage {
         direction: PageDirection,
     },
+    FileWrap {
+        enabled: bool,
+    },
+    JsonView {
+        folds: bool,
+        offset: usize,
+        limit: usize,
+    },
+    JsonFold {
+        line: usize,
+        collapsed: bool,
+    },
+    FileStopPreview,
     FileMode {
         source: bool,
     },
@@ -287,6 +295,7 @@ impl Action {
                 | Self::ProjectShow
                 | Self::DirectoryList { .. }
                 | Self::FileShow { .. }
+                | Self::JsonView { .. }
                 | Self::GitShow { .. }
                 | Self::TerminalRead { .. }
                 | Self::Media {

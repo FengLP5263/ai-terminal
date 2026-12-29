@@ -8,7 +8,14 @@ const BREADCRUMB_SIZE: f32 = 13.0;
 pub(crate) const TOOL_SIZE: f32 = 24.0;
 
 pub(crate) fn codicon(painter: &egui::Painter, center: egui::Pos2, glyph: &str, color: Color32) {
-    let font = FontId::new(ACTION_ICON, FontFamily::Name("codicons".into()));
+    // The code glyph has short chevrons. Size it for optical height, not
+    // just its advance width. Keep the same hit target in both modes.
+    let size = match glyph {
+        "\u{ea70}" => ACTION_ICON + 3.,
+        "\u{eac4}" => ACTION_ICON + 4.,
+        _ => ACTION_ICON,
+    };
+    let font = FontId::new(size, FontFamily::Name("codicons".into()));
     let icon = painter.layout_no_wrap(glyph.into(), font, color);
     painter.galley(center - icon.mesh_bounds.center().to_vec2(), icon, color);
 }
@@ -21,7 +28,7 @@ pub(crate) fn preview_action(ui: &mut Ui, rect: Rect, source: &mut bool) {
         ("\u{eac4}", locale.text("源码", "Source"))
     };
     let id = egui::Id::new("document-preview-toggle");
-    let response = super::action_button(ui, rect, id, label, false, |painter, color| {
+    let response = super::navigation_action(ui, rect, id, label, |painter, color| {
         codicon(painter, rect.center(), glyph, color);
     });
     if response.clicked() {

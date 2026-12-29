@@ -13,6 +13,26 @@ spec.loader.exec_module(preview)
 
 
 class PreviewProjectTests(unittest.TestCase):
+    def test_failed_second_update_keeps_the_complete_pending_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            build = root / "build"
+            build.mkdir()
+            for name in preview.BUNDLE:
+                (build / name).write_bytes(b"active")
+            active, _ = preview.stage_build(root, build, None)
+            (root / "preview-host").write_text("123 bin-a", encoding="ascii")
+            for name in preview.BUNDLE:
+                (build / name).write_bytes(b"pending")
+            pending, _ = preview.stage_build(root, build, 123)
+            (build / preview.BUNDLE[0]).write_bytes(b"partial")
+            (build / preview.BUNDLE[1]).unlink()
+            with self.assertRaises(FileNotFoundError):
+                preview.stage_build(root, build, 123)
+            for name in preview.BUNDLE:
+                self.assertEqual((active / name).read_bytes(), b"active")
+                self.assertEqual((pending / name).read_bytes(), b"pending")
+
     def test_update_stages_only_changed_builds_and_preserves_the_active_profile(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

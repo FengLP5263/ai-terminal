@@ -15,6 +15,20 @@ use windows::{
 };
 const LIMIT: usize = 128 * 1024;
 const STEP: Duration = Duration::from_millis(250);
+const INBOX_CAPACITY: usize = 32;
+
+// Never block the heartbeat pump or acknowledge a private message we
+// couldn't queue. Ignored callbacks and protocol pings still get their ACK.
+fn enqueue(messages: &SyncSender<Message>, message: Option<Message>) -> Result<Option<Peer>> {
+    let Some(message) = message else {
+        return Ok(None);
+    };
+    match messages.try_send(message) {
+        Ok(()) => Ok(None),
+        Err(mpsc::TrySendError::Full(msg)) => Ok(Some(msg.peer)),
+        Err(mpsc::TrySendError::Disconnected(_)) => Err(Error::Stopped),
+    }
+}
 
 struct Apartment;
 impl Apartment {
@@ -175,7 +189,7 @@ impl Stream {
         url: String,
     ) -> Result<Self> {
         let (commands, events) = mpsc::sync_channel(32);
-        let (messages, inbox) = mpsc::sync_channel(32);
+        let (messages, inbox) = mpsc::sync_channel(INBOX_CAPACITY);
         let (ready, rx) = mpsc::sync_channel(1);
         let stop = Guard::default();
         let failure = Arc::new(std::sync::OnceLock::new());
@@ -303,11 +317,10 @@ impl Pump<'_> {
                 match events.recv_timeout(STEP) {
                     Ok(Event::Binary(bytes, received)) => {
                         let (ack, message) = client.accept(&bytes, received, &self.creds.id)?;
-                        if let Some(ack) = ack {
+                        if enqueue(&self.messages, message)?.is_none()
+                            && let Some(ack) = ack
+                        {
                             socket.send_bytes(&ack)?;
-                        }
-                        if let Some(message) = message {
-                            let _ = self.messages.try_send(message);
                         }
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => (),
@@ -347,14 +360,17 @@ impl Pump<'_> {
                     }
                 }
                 Ok(Event::Frame(v, received)) => {
-                    let body = if ding {
-                        let Some((ack, body)) = dingtalk::frame(&v)? else {
-                            continue;
-                        };
-                        socket.send(&ack)?;
-                        let Some(body) = body else { continue };
-                        body
-                    } else {
+                    if ding {
+                        if let Some((ack, body)) = dingtalk::frame(&v)? {
+                            let message =
+                                body.as_ref().and_then(|v| parse(self.channel, v, received));
+                            if enqueue(&self.messages, message)?.is_none() {
+                                socket.send(&ack)?;
+                            }
+                        }
+                        continue;
+                    }
+                    let body = {
                         // WeCom sends this when another client takes over. Do not
                         // start a reconnect fight with the new owner.
                         if v["body"]["event"]["eventtype"] == "disconnected_event" {
@@ -388,9 +404,17 @@ impl Pump<'_> {
                             continue;
                         }
                     };
-                    if let Some(msg) = parse(self.channel, &body, received) {
-                        // A burst of private messages must not tear down an active turn.
-                        let _ = self.messages.try_send(msg);
+                    if let Some(peer) =
+                        enqueue(&self.messages, parse(self.channel, &body, received))?
+                    {
+                        // WeCom callbacks have no success ACK to withhold. Reply to the
+                        // validated private sender without replacing a pending upload.
+                        send_cmd(
+                            &socket,
+                            "aibot_send_msg",
+                            json!({"chatid":peer.user,
+                            "msgtype":"markdown","markdown":{"content":"未提交。消息队列已满，请稍后再发。"}}),
+                        )?;
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => (),
@@ -554,6 +578,58 @@ mod tests {
             let (message, _peer) = received.join().unwrap();
             assert_eq!(message["sequence"], sequence);
         }
+    }
+
+    #[test]
+    fn full_private_inbox_withholds_success_ack_but_keeps_heartbeats_alive() {
+        let (stream, _, mut ws) = fixture(Channel::DingTalk);
+        let callback = |id: usize| {
+            let msg = json!({"conversationType":"1","conversationId":"cid","msgId":id.to_string(),
+                "senderStaffId":"staff", "createAt":now_ms(),"msgtype":"text","text":{"content":"test"}});
+            json!({"type":"CALLBACK","headers":{"topic":"/v1.0/im/bot/messages/get","messageId":id.to_string()},"data":msg.to_string()})
+        };
+        for id in 0..INBOX_CAPACITY {
+            send(&mut ws, callback(id));
+            assert_eq!(receive(&mut ws)["headers"]["messageId"], id.to_string());
+        }
+        send(&mut ws, callback(INBOX_CAPACITY));
+        send(
+            &mut ws,
+            json!({"type":"SYSTEM","headers":{"topic":"ping","messageId":"heartbeat"},"data":"{}"}),
+        );
+        assert_eq!(receive(&mut ws)["headers"]["messageId"], "heartbeat");
+        assert_eq!(stream.next(&Guard::default(), None).unwrap().id, "0");
+        send(&mut ws, callback(INBOX_CAPACITY));
+        assert_eq!(
+            receive(&mut ws)["headers"]["messageId"],
+            INBOX_CAPACITY.to_string()
+        );
+    }
+
+    #[test]
+    fn wecom_full_inbox_replies_only_to_the_private_sender() {
+        let (stream, _, mut ws) = fixture(Channel::WeCom);
+        let callback = |id: usize| {
+            json!({"cmd":"aibot_msg_callback","headers":{"req_id":id.to_string()},
+            "body":{"msgid":id.to_string(),"aibotid":"robot","chattype":"single",
+                "from":{"userid":format!("staff-{id}")},"msgtype":"text","text":{"content":"hi"}}})
+        };
+        for id in 0..=INBOX_CAPACITY {
+            send(&mut ws, callback(id));
+            if id % 8 == 7 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let busy = receive(&mut ws);
+        assert_eq!(busy["cmd"], "aibot_send_msg");
+        assert_eq!(busy["body"]["chatid"], format!("staff-{INBOX_CAPACITY}"));
+        assert!(
+            busy["body"]["markdown"]["content"]
+                .as_str()
+                .unwrap()
+                .contains("未提交")
+        );
+        assert_eq!(stream.next(&Guard::default(), None).unwrap().id, "0");
     }
 
     #[test]

@@ -9,7 +9,7 @@ Native controls (require a manager with native_controls capability):
   settings set [--language system|zh_cn|en] [--font FONT_ID] [--scale 50..250]
       [--sidebar-collapsed true|false] [--sidebar-hidden true|false] [--sidebar-width 190..420]
       [--git-diff-layout side_by_side|inline]   Requires git_diff_layout
-      [--pasted-image-preview true|false] [--html-network-access true|false]
+      [--pasted-image-preview true|false]
       [--floating-enabled true|false] [--floating-border true|false]
       [--floating-scale 50..250] [--floating-transparency 0..100]
       [--file SETTINGS_PATCH.json]
@@ -32,6 +32,12 @@ Native controls (require a manager with native_controls capability):
       File and Git opens share one preview tab. Check preview_tab in file show or git diff.
       Requires preview_tabs. file show also reports editing.
   file next | previous | first | reload | source | preview
+  file stop-preview                        Keep HTML stopped on this tab (html_preview_stop)
+      file preview restarts it. Check document.html_preview with file show.
+  file wrap --enabled true|false           Alt+Z on the active text view (word_wrap)
+  file formatted | folds [--offset N --limit N]     JSON preview lines or fold ranges
+  file fold --line N | unfold --line N      One-based formatted header (json_preview)
+      file show reports document.kind, source and word_wrap. file read stays on source.
   image fit | original | zoom --percent 5..800
   media status | play | pause | seek --seconds N | volume --percent 0..100
   git status | files | history | commit | diff [--offset N --limit N]
@@ -49,7 +55,10 @@ Native controls (require a manager with native_controls capability):
   terminal scroll ID --lines N|--offset N    Local history; never sends mouse/key input
   session stop ID [--force] | restart ID [--force] | acknowledge ID
 
-Preview switches require preview_settings. Changing HTML network access ends the active interactive preview.
+Pasted image previews require preview_settings. With html_interactive_default, opening a
+previewable HTML file runs scripts and loads online resources in WebView2. Open trusted
+pages only. file show reports document.html_preview (starting, interactive,
+stopped, unavailable, source or pending).
 Percentages are human percentages: --transparency 50 means 50% transparent.
 Main/floating scale and position remain independent. Settings validate before save.
 File/Git I/O is asynchronous: loading=true means queued; query again after it settles.
@@ -129,9 +138,6 @@ fn settings(args: &mut Args) -> ApiResult<SettingsPatch> {
     }
     if let Some(v) = flag_bool(args, "pasted-image-preview")? {
         p.pasted_image_preview = Some(v);
-    }
-    if let Some(v) = flag_bool(args, "html-network-access")? {
-        p.html_network_access = Some(v);
     }
     if let Some(v) = flag_bool(args, "floating-enabled")? {
         p.floating_enabled = Some(v);
@@ -277,6 +283,24 @@ pub(super) fn parse(args: &mut Args) -> ApiResult<Option<(Action, usize)>> {
         },
         ("file", "next" | "previous" | "first" | "reload") => Action::FilePage {
             direction: serde_json::from_value(serde_json::json!(verb)).unwrap(),
+        },
+        ("file", "stop-preview") => Action::FileStopPreview,
+        ("file", "wrap") => Action::FileWrap {
+            enabled: boolean(args.required("enabled")?)?,
+        },
+        ("file", "folds" | "formatted") => Action::JsonView {
+            folds: verb == "folds",
+            offset: number(args.take("offset"), 0)?,
+            limit: number(args.take("limit"), 200)?,
+        },
+        ("file", "fold" | "unfold") => Action::JsonFold {
+            line: args
+                .required("line")?
+                .parse::<usize>()
+                .ok()
+                .filter(|line| *line > 0)
+                .ok_or_else(|| invalid("Use a positive JSON line number"))?,
+            collapsed: verb == "fold",
         },
         ("file", "source" | "preview") => Action::FileMode {
             source: verb == "source",

@@ -1,5 +1,5 @@
 //! All WebView2 objects and callbacks stay on the winit STA. Never nest a message pump.
-use super::resources::{HTML, MAX_PENDING, Resources};
+use super::resources::{CONTENT_POLICY, HTML, MAX_PENDING, Resources};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::VecDeque,
@@ -121,7 +121,7 @@ impl Host {
         root: &Path,
         path: &Path,
         source: Arc<str>,
-        network: bool,
+        anchor: Option<&str>,
     ) -> Result<Self> {
         // SAFETY: winit provides the HWND and pumps this same thread's STA.
         unsafe {
@@ -129,7 +129,7 @@ impl Host {
         }
         let apartment = Apartment;
         let resources =
-            Resources::new(ctx.clone(), root, path, source, network).map_err(|_| E_FAIL)?;
+            Resources::new(ctx.clone(), root, path, source, anchor).map_err(|_| E_FAIL)?;
         let profile = tempfile::Builder::new()
             .prefix("ai-terminal-webview-")
             .tempdir()
@@ -187,12 +187,7 @@ impl Host {
         while let Ok(response) = state.resources.results.try_recv() {
             let request = state.pending.borrow_mut().pop_front().ok_or(E_FAIL)?;
             let content = response.as_ref().map(|r| (r.mime, r.bytes.as_ref()));
-            respond(
-                &browser.env,
-                &request.request,
-                content,
-                state.resources.content_policy(),
-            )?;
+            respond(&browser.env, &request.request, content)?;
         }
         let ppp = ctx.pixels_per_point();
         let bounds = RECT {
@@ -353,11 +348,10 @@ impl State {
                     if state.resources.use_network(&url) {
                         return Ok(());
                     }
-                    let policy = state.resources.content_policy();
                     let environment = &state.browser.get().ok_or(E_FAIL)?.env;
                     if let Some(path) = state.resources.route(&url) {
                         if let Some(source) = state.resources.saved(&path) {
-                            return respond(environment, &args, Some((HTML, source)), policy);
+                            return respond(environment, &args, Some((HTML, source)));
                         }
                         if state.pending.borrow().len() < MAX_PENDING {
                             let deferral = args.GetDeferral()?;
@@ -368,12 +362,12 @@ impl State {
                                 });
                                 return Ok(());
                             }
-                            let result = respond(environment, &args, None, policy);
+                            let result = respond(environment, &args, None);
                             deferral.Complete()?;
                             return result;
                         }
                     }
-                    respond(environment, &args, None, policy)
+                    respond(environment, &args, None)
                 })),
                 &mut token,
             )?;
@@ -480,7 +474,6 @@ fn respond(
     env: &ICoreWebView2Environment,
     request: &ICoreWebView2WebResourceRequestedEventArgs,
     content: Option<(&str, &[u8])>,
-    policy: &str,
 ) -> Result<()> {
     let (status, reason, mime, bytes) = match content {
         Some((mime, bytes)) => (200, w!("OK"), mime, bytes),
@@ -492,7 +485,7 @@ fn respond(
         ),
     };
     let headers = HSTRING::from(format!(
-        "Content-Type: {mime}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {policy}\r\n"
+        "Content-Type: {mime}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {CONTENT_POLICY}\r\n"
     ));
     // SAFETY: SHCreateMemStream copies the bounded bytes. WebView2 retains the stream.
     unsafe {

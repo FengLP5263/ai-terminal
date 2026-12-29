@@ -14,7 +14,9 @@ use std::{
 };
 
 pub(crate) mod edit;
+mod json;
 mod search;
+pub use json::JsonPreview;
 pub use search::{SearchMatch, SearchResults};
 
 pub const MAX_ENTRIES: usize = 1000;
@@ -77,6 +79,7 @@ pub struct Document {
     pub page: Page,
     pub pdf: Option<Arc<pdf::Pdf>>,
     pub image: Option<Arc<crate::project_media::PreviewImage>>,
+    pub json: Option<JsonPreview>,
     pub markdown: Option<crate::project_media::Markdown>,
     pub html: Option<crate::project_media::html::Page>,
     pub media: Option<crate::project_media::Playable>,
@@ -322,15 +325,22 @@ pub(crate) fn plain_content(path: &str) -> FilePatch {
     }
 }
 fn push_segment(content: &mut FilePatch, text: &str, number: Option<u64>) {
-    let text = syntax::display_text(text);
-    content.max_columns = content
-        .max_columns
-        .max(text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum());
+    // Like the editor, let egui lay out the tab glyph. Replacing tabs or
+    // control characters here corrupts clipboard selections and CLI reads.
+    content.max_columns = content.max_columns.max(
+        text.chars()
+            .map(|c| match c {
+                '\t' => 4,
+                c if c.is_ascii() => 1,
+                _ => 2,
+            })
+            .sum(),
+    );
     content.lines.push(PatchLine {
         kind: PatchKind::Context,
         old: None,
         new: number,
-        text,
+        text: text.to_owned(),
     });
 }
 pub fn read_file(
@@ -381,6 +391,7 @@ pub fn read_page(
             },
             pdf: Some(Arc::new(pdf)),
             image: None,
+            json: None,
             markdown: None,
             html: None,
             media: None,
@@ -401,6 +412,7 @@ pub fn read_page(
             },
             image: None,
             pdf: None,
+            json: None,
             markdown: None,
             html: None,
             media: Some(crate::project_media::Playable {
@@ -425,6 +437,7 @@ pub fn read_page(
             },
             image: Some(Arc::new(image)),
             pdf: None,
+            json: None,
             markdown: None,
             html: None,
             media: None,
@@ -459,6 +472,7 @@ pub fn read_page(
             },
             image: Some(Arc::new(image)),
             pdf: None,
+            json: None,
             markdown: None,
             html: None,
             media: None,
@@ -481,14 +495,15 @@ pub fn read_page(
         }
         used_utf8 += ch.len_utf8();
         used_bytes += encoding.bytes(ch);
+        // Count both bytes of CRLF, but never let its CR fill a segment
+        // (which would display a space) or start a phantom continuation row.
+        if ch == '\r' && (text[used_utf8..].starts_with('\n') || used_utf8 == text.len() && !eof) {
+            continue;
+        }
         if ch == '\n' {
             // A full-width segment was already emitted; do not duplicate its row.
             if !segment.is_empty() || numbered {
-                push_segment(
-                    &mut content,
-                    segment.strip_suffix('\r').unwrap_or(&segment),
-                    numbered.then_some(line),
-                );
+                push_segment(&mut content, &segment, numbered.then_some(line));
             }
             segment.clear();
             chars = 0;
@@ -536,6 +551,16 @@ pub fn read_page(
     } else {
         None
     };
+    let json = if cursor.offset == 0
+        && next.is_none()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    {
+        json::prepare(path, &text[..used_utf8], &cancelled)
+    } else {
+        None
+    };
     let prepared = if markdown {
         crate::project_media::prepare_markdown(root, path, &text[..used_utf8], &cancelled)?
     } else {
@@ -560,6 +585,7 @@ pub fn read_page(
         },
         image: None,
         pdf: None,
+        json,
         markdown: prepared,
         html,
         media: None,
@@ -636,6 +662,7 @@ pub struct FileClient {
     shared: Arc<Shared>,
     next_directory: u64,
     file_cursor: Cursor,
+    focus_refresh: bool,
     page_history: Vec<Cursor>,
     search: Option<SearchState>,
 }
@@ -797,6 +824,7 @@ impl FileClient {
             browser: None,
             next_directory: 0,
             file_cursor: Cursor::default(),
+            focus_refresh: false,
             page_history: vec![],
             search: None,
             shared,
@@ -992,6 +1020,7 @@ impl FileClient {
         if let Some(data) = &state.data {
             if data.media.is_none() {
                 self.request_page(data.page.cursor);
+                self.focus_refresh = true;
             }
         } else {
             self.reload_file();
@@ -1045,6 +1074,7 @@ impl FileClient {
         state.loading = true;
         state.error = None;
         self.file_cursor = cursor;
+        self.focus_refresh = false;
         let path = state.path.clone();
         let ticket = self.shared.ticket.fetch_add(1, Ordering::Relaxed) + 1;
         self.request(&path, Kind::File(ticket, cursor));
@@ -1140,7 +1170,20 @@ impl FileClient {
                         state.loading = false;
                         match result {
                             Ok(data) => {
-                                state.data = Some(data);
+                                // A focus check must not rerun unchanged scripts or
+                                // discard form input. Explicit reload always replaces it.
+                                let keep_html = self.focus_refresh
+                                    && state.data.as_ref().is_some_and(|old| {
+                                        old.stamp == data.stamp
+                                            && old
+                                                .html
+                                                .as_ref()
+                                                .zip(data.html.as_ref())
+                                                .is_some_and(|(a, b)| a.source == b.source)
+                                    });
+                                if !keep_html {
+                                    state.data = Some(data);
+                                }
                                 state.error = None;
                             }
                             Err(error) => {

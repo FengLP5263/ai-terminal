@@ -1288,11 +1288,27 @@ fn saved_preview(name: &str) {
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
         let output = f.frame(vec![], 930.0);
-        if text_rect(&output, "New Original").is_some() {
+        let refreshed = if name.ends_with(".html") {
+            f.client
+                .file
+                .as_ref()
+                .and_then(|file| file.data.as_ref())
+                .is_some_and(|data| data.html.is_some() && data.bytes == "New Original\n".len())
+                && text_rect(&output, hint).is_none()
+                && f.view.preview_mut().html_preview_status() == "starting"
+        } else {
+            text_rect(&output, "New Original").is_some()
+        };
+        if refreshed {
             assert!(text_rect(&output, hint).is_none());
             break;
         }
-        assert!(Instant::now() < deadline, "saved preview did not refresh");
+        assert!(
+            Instant::now() < deadline,
+            "saved preview did not refresh: {} {:?}",
+            f.view.preview_mut().html_preview_status(),
+            std::fs::read_to_string(&full)
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(std::fs::read_to_string(full).unwrap(), "New Original\n");
@@ -1388,6 +1404,9 @@ fn selecting_the_current_page_copies_long_lines_without_added_breaks() {
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|f| f.data.is_some())
     });
+    // Direct FileClient opens are already pinned. Choose the original JSON for editing.
+    f.frame(vec![], 1200.);
+    f.view.preview_mut().set_source(true);
     let editor = f.editor(Path::new("package.json"), 1200.0);
     f.click(editor.rect.left_top() + egui::vec2(6.0, 8.0), 1200.0);
     let output = f.frame(
@@ -1968,11 +1987,12 @@ fn markdown_renders_code_switches_to_source_and_routes_only_safe_local_links() {
     assert_eq!(f.ctx.read_response(id).unwrap().rect, action);
     let preview_icon = glyph_size(&output, "\u{ea70}");
     assert!(
-        // Match the visible widths. The eye is naturally flatter than the code glyph.
-        (preview_icon.x - source_icon.x).abs() <= 1.0
-            && preview_icon.x >= 13.0
+        // Allow for the different proportions of the two symbols while
+        // keeping both clear of the edges of their shared 24 pt button.
+        (13.0..=18.0).contains(&preview_icon.x)
             && preview_icon.y >= 8.0
-            && source_icon.y >= 11.0,
+            && source_icon.y >= 13.0
+            && source_icon.x <= action.width() - 4.0,
         "{preview_icon:?}, {source_icon:?}"
     );
     f.click(action.center(), 1200.0);
@@ -2121,8 +2141,12 @@ fn tabbed_svg_shares_the_zoom_row_and_keeps_source_action_in_place() {
     assert_eq!(fit.center().y, action.center().y);
     assert!(fit.right() <= action.left());
     assert!(text_rect(&output, "100%").is_some());
+    let data = f.client.file.as_ref().unwrap().data.clone().unwrap();
+    assert_eq!(f.view.preview_mut().word_wrap(&data), None);
     f.click(action.center(), width);
     let editor = f.editor(path, width);
+    f.frame(vec![alt_z()], width);
+    assert_eq!(f.view.preview_mut().word_wrap(&data), Some(true));
     assert_eq!(f.ctx.read_response(id).unwrap().rect, action);
     f.click(editor.rect.left_top() + egui::vec2(0.5, 8.0), width);
     f.frame(vec![Event::Text(" ".into())], width);
@@ -2529,6 +2553,18 @@ fn cross_file_fragments_reach_markdown_and_html_sections_after_tab_switch() {
             f.frame(vec![], width);
         }
         let after = f.frame(vec![], width);
+        if target == html {
+            assert_eq!(f.view.preview_mut().html_preview_status(), "starting");
+            stop_html(&mut f, width);
+            for _ in 0..20 {
+                f.frame(vec![], width);
+            }
+        }
+        let after = if target == html {
+            f.frame(vec![], width)
+        } else {
+            after
+        };
         let rect = text_rect(&after, heading).expect("linked heading");
         assert!(
             rect.top() >= 0. && rect.bottom() <= 720.,
@@ -4426,6 +4462,20 @@ fn html_browser_menu_dispatches_one_encoded_file_url_only_on_explicit_click() {
     );
 }
 
+fn toolbar_rect(f: &Fixture, key: &str) -> Rect {
+    f.ctx
+        .read_response(egui::Id::new(key))
+        .unwrap_or_else(|| panic!("missing {key}"))
+        .rect
+}
+
+fn stop_html(f: &mut Fixture, width: f32) {
+    f.frame(vec![], width);
+    f.click(toolbar_rect(f, "html-stop").center(), width);
+    f.frame(vec![], width);
+    assert_eq!(f.view.preview_mut().html_preview_status(), "stopped");
+}
+
 #[test]
 fn html_static_preview_uses_local_styles_and_preserves_source() {
     let mut f = Fixture::new();
@@ -4447,6 +4497,7 @@ fn html_static_preview_uses_local_styles_and_preserves_source() {
         c.file.as_ref().is_some_and(|s| s.data.is_some())
     });
     f.frame(vec![], 1200.);
+    stop_html(&mut f, 1200.);
     let output = f.frame(vec![], 1200.);
     assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="你好 & Welcome" && t.galley.job.sections[0].format.color==egui::Color32::from_rgb(222,81,99))));
     assert!(text_rect(&output, "remote image").is_some());
@@ -4469,6 +4520,13 @@ fn html_static_preview_uses_local_styles_and_preserves_source() {
     f.click(f.ctx.read_response(toggle).unwrap().rect.center(), 1200.);
     f.editor(path, 1200.);
     f.click(f.ctx.read_response(toggle).unwrap().rect.center(), 1200.);
+    // A source round trip must not restart scripts after a manual stop.
+    f.frame(vec![], 1200.);
+    assert_eq!(f.view.preview_mut().html_preview_status(), "stopped");
+    f.click(toolbar_rect(&f, "html-interactive").center(), 1200.);
+    f.frame(vec![], 1200.);
+    assert_eq!(f.view.preview_mut().html_preview_status(), "starting");
+    stop_html(&mut f, 1200.);
     let output = f.frame(vec![], 1200.);
     assert_eq!(
         std::fs::read_to_string(f.root.path().join(path)).unwrap(),
@@ -4515,7 +4573,7 @@ fn search_menu_offers_html_actions_and_copies_the_project_path() {
 }
 
 #[test]
-fn html_shell_offers_an_explicit_browser_action_without_running_scripts() {
+fn html_shell_starts_inline_without_launching_an_external_browser() {
     let mut f = Fixture::new();
     let path = Path::new("blank.html");
     std::fs::write(
@@ -4529,7 +4587,7 @@ fn html_shell_offers_an_explicit_browser_action_without_running_scripts() {
     });
     f.frame(vec![], 1200.);
     let output = f.frame(vec![], 1200.);
-    assert!(text_rect(&output, "Open in default browser").is_some());
+    assert!(toolbar_rect(&f, "html-browser").is_positive());
     assert!(text_rect(&output, "dynamic").is_none());
     assert!(
         !output
@@ -4556,10 +4614,11 @@ fn html_loading_shell_with_navigation_offers_browser_without_auto_launch() {
     for width in [1200., 650., 1200.] {
         f.frame(vec![], width);
         let output = f.frame(vec![], width);
-        assert!(text_rect(&output, "Start interactive preview").is_some());
+        assert_eq!(f.view.preview_mut().html_preview_status(), "starting");
+        assert!(text_rect(&output, "Start interactive preview").is_none());
         assert!(text_rect(&output, "正在加载...").is_none());
         assert!(text_rect(&output, "确认").is_none());
-        assert!(text_rect(&output, "Open in default browser").is_some());
+        assert!(toolbar_rect(&f, "html-browser").is_positive());
         assert!(
             !output
                 .platform_output
@@ -4568,10 +4627,8 @@ fn html_loading_shell_with_navigation_offers_browser_without_auto_launch() {
                 .any(|cmd| matches!(cmd, egui::OutputCommand::OpenUrl(_)))
         );
     }
-    let output = f.frame(vec![], 1200.);
-    let pos = text_rect(&output, "Open in default browser")
-        .unwrap()
-        .center();
+    f.frame(vec![], 1200.);
+    let pos = toolbar_rect(&f, "html-browser").center();
     let file = f.root.path().join(path);
     assert_browser_opens(&mut f, pos, &file);
 }
@@ -4609,7 +4666,7 @@ fn assert_browser_opens(f: &mut Fixture, pos: Pos2, file: &Path) {
 }
 
 #[test]
-fn interactive_html_needs_a_click_and_can_be_cancelled_or_switched_to_source() {
+fn html_starts_only_on_display_and_can_be_stopped_or_switched_to_source() {
     let mut f = Fixture::new();
     let path = Path::new("dashboard.html");
     let source = b"<main>Static content</main><script>document.title = 'Hello'</script>";
@@ -4618,45 +4675,25 @@ fn interactive_html_needs_a_click_and_can_be_cancelled_or_switched_to_source() {
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|s| s.data.is_some())
     });
-    let click_action = |f: &mut Fixture, id: &'static str| {
-        f.frame(vec![], 1200.);
-        let pos = f
-            .ctx
-            .read_response(egui::Id::new(id))
-            .unwrap()
-            .rect
-            .center();
-        f.click(pos, 1200.);
-    };
-    for cancel in [true, false] {
-        f.frame(vec![], 1200.);
-        let output = f.frame(vec![], 1200.);
-        assert!(text_rect(&output, "Static content").is_some());
-        assert!(text_rect(&output, "Start interactive preview").is_none());
-        click_action(&mut f, "html-interactive");
-        let output = f.frame(vec![], 1200.);
-        let pos = text_rect(&output, "Start interactive preview")
-            .unwrap()
-            .center();
-        f.click(pos, 1200.);
-        // No native window here. Exercise pending startup without running any script.
-        let output = f.frame(vec![], 1200.);
-        assert!(
-            !output
-                .platform_output
-                .commands
-                .iter()
-                .any(|cmd| matches!(cmd, egui::OutputCommand::OpenUrl(_)))
-        );
-        let cancel_pos = text_rect(&output, "Cancel").unwrap().center();
-        if cancel {
-            f.click(cancel_pos, 1200.);
-        } else {
-            click_action(&mut f, "document-preview-toggle");
-            click_action(&mut f, "document-preview-toggle");
-        }
+    assert_eq!(f.view.preview_mut().html_preview_status(), "pending");
+    f.frame(vec![], 1200.);
+    let output = f.frame(vec![], 1200.);
+    assert_eq!(f.view.preview_mut().html_preview_status(), "starting");
+    f.click(text_rect(&output, "Cancel").unwrap().center(), 1200.);
+    for _ in 0..3 {
+        assert!(text_rect(&f.frame(vec![], 1200.), "Static content").is_some());
+        assert_eq!(f.view.preview_mut().html_preview_status(), "stopped");
     }
-    assert!(text_rect(&f.frame(vec![], 1200.), "Static content").is_some());
+    for (id, expected) in [
+        ("html-interactive", "starting"),
+        ("document-preview-toggle", "source"),
+        ("document-preview-toggle", "starting"),
+    ] {
+        f.frame(vec![], 1200.);
+        f.click(toolbar_rect(&f, id).center(), 1200.);
+        f.frame(vec![], 1200.);
+        assert_eq!(f.view.preview_mut().html_preview_status(), expected);
+    }
     assert_eq!(std::fs::read(f.root.path().join(path)).unwrap(), source);
 }
 
@@ -4669,120 +4706,79 @@ fn html_stop_is_centered_and_only_appears_during_interactive_preview() {
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|s| s.data.is_some())
     });
-    let button = |f: &Fixture, id: &str| {
-        f.ctx
-            .read_response(egui::Id::new(id))
-            .unwrap_or_else(|| panic!("missing {id} at {}x", f.ctx.zoom_factor()))
-            .rect
-    };
     // read_response uses the preceding layout. Draw the new toolbar before querying it.
     let toolbar = |f: &mut Fixture| {
         f.frame(vec![], 1200.);
         f.frame(vec![], 1200.)
     };
-    for zoom in [1., 1.33, 2.] {
+    for zoom in [0.97, 1., 1.07, 1.25, 1.33, 1.5, 1.75, 2.] {
         f.ctx.set_zoom_factor(zoom);
         // egui rescales the previous viewport on the first pass after a zoom change.
         f.frame(vec![Event::PointerGone], 1200.);
-        toolbar(&mut f);
-        f.click(button(&f, "html-interactive").center(), 1200.);
-        toolbar(&mut f);
-        assert!(f.ctx.read_response(egui::Id::new("html-stop")).is_none());
-        f.click(button(&f, "html-static").center(), 1200.);
-        assert!(text_rect(&toolbar(&mut f), "Static preview").is_some());
-
-        f.click(button(&f, "html-interactive").center(), 1200.);
-        let prompt = f.frame(vec![], 1200.);
-        f.click(
-            text_rect(&prompt, "Start interactive preview")
-                .unwrap()
-                .center(),
-            1200.,
-        );
         let output = toolbar(&mut f);
-        let stop = button(&f, "html-stop");
-        let browser = button(&f, "html-browser");
+        let stop = toolbar_rect(&f, "html-stop");
+        let browser = toolbar_rect(&f, "html-browser");
         assert_eq!(stop.size(), browser.size());
         assert_eq!(stop.center().y, browser.center().y);
-        let center = stop.center();
-        assert!(
-            output
+        let check_center = |output: &egui::FullOutput| {
+            let scale = output.pixels_per_point;
+            let square = output
                 .shapes
                 .iter()
-                .any(|s| matches!(&s.shape, egui::Shape::Circle(c)
-            if c.center == center && c.stroke.width > 0. && c.radius > 5.))
-        );
-        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-            if r.rect.center() == center && r.rect.width() == r.rect.height() && r.fill == ai_terminal::chrome::FAILED)));
-        f.click(center, 1200.);
-        assert!(text_rect(&f.frame(vec![], 1200.), "Static preview").is_some());
-    }
-}
-
-#[test]
-fn changing_network_access_ends_html_startup_and_requires_another_click() {
-    let mut f = Fixture::new();
-    let path = Path::new("interactive.html");
-    std::fs::write(
-        f.root.path().join(path),
-        include_bytes!("fixtures/preview/dynamic.html"),
-    )
-    .unwrap();
-    f.client.open_file(path);
-    wait(&mut f.client, |client| {
-        client.file.as_ref().is_some_and(|file| file.data.is_some())
-    });
-    f.frame(vec![], 1200.);
-    for allow in [true, false] {
-        let output = f.frame(vec![], 1200.);
-        let status = if allow {
-            "Network off"
-        } else {
-            "Network on · Open trusted files only"
-        };
-        assert!(text_rect(&output, status).is_some());
-        assert!(text_rect(&output, "This page needs JavaScript").is_none());
-        assert!(text_rect(&output, "Open in default browser").is_some());
-        let launch = text_rect(&output, "Start interactive preview")
-            .unwrap()
-            .center();
-        f.click(launch, 1200.);
-        let output = f.frame(vec![], 1200.);
-        let mode = if allow { "Network off" } else { "Network on" };
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(t) if t.galley.job.text.contains(mode))));
-        assert!(text_rect(&output, "Cancel").is_some());
-        f.view.preview_mut().set_html_network_access(allow);
-        let output = f.frame(vec![], 1200.);
-        assert!(text_rect(&output, "Start interactive preview").is_some());
-        assert!(text_rect(&output, "Cancel").is_none());
-    }
-}
-
-#[test]
-fn html_preview_buttons_keep_their_bounds_at_hover_edges() {
-    fn layout(output: &egui::FullOutput) -> [(Rect, Rect); 2] {
-        ["开启交互预览", "在默认浏览器中打开"].map(|label| {
-            let text = text_rect(output, label).unwrap();
-            let button = output
-                .shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Rect(shape)
-                        if shape.rect.contains(text.center()) && shape.rect.height() < 50. =>
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == ai_terminal::chrome::FAILED
+                            && stop.contains(r.rect.center()) =>
                     {
-                        Some(shape.rect)
+                        Some(r.rect)
                     }
                     _ => None,
                 })
-                .unwrap();
-            (button, text)
-        })
+                .expect("stop square");
+            let ring = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Circle(c)
+                        if stop.contains(c.center) && c.radius > 5. && c.stroke.width > 0. =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("stop ring");
+            // Check final physical edges, including the odd 9 px square at 150%.
+            let min = (square.min * scale).round();
+            let max = (square.max * scale).round();
+            assert_eq!(max - min, egui::Vec2::splat((6.0 * scale).round()));
+            let painted = min.lerp(max, 0.5);
+            assert!(
+                painted.distance(ring * scale) < 0.001,
+                "{zoom}: {painted:?} vs {ring:?}"
+            );
+            assert!(((ring - stop.center()) * scale).abs().max_elem() <= 0.501);
+            (square, ring)
+        };
+        let baseline = check_center(&output);
+        for events in [
+            vec![Event::PointerMoved(stop.center())],
+            vec![],
+            vec![Event::PointerGone],
+        ] {
+            assert_eq!(check_center(&f.frame(events, 1200.)), baseline);
+            assert_eq!(toolbar_rect(&f, "html-stop"), stop);
+        }
+        stop_html(&mut f, 1200.);
+        assert!(text_rect(&toolbar(&mut f), "Static preview").is_some());
+        assert!(f.ctx.read_response(egui::Id::new("html-stop")).is_none());
+        f.click(toolbar_rect(&f, "html-interactive").center(), 1200.);
     }
+}
 
+#[test]
+fn html_dynamic_stop_and_retry_do_not_require_a_network_prompt() {
     let mut f = Fixture::new();
-    i18n::apply(&f.ctx, Language::ZhCn);
-    let path = Path::new("index.html");
+    let path = Path::new("interactive.html");
     std::fs::write(
         f.root.path().join(path),
         include_bytes!("fixtures/preview/dynamic.html"),
@@ -4792,35 +4788,150 @@ fn html_preview_buttons_keep_their_bounds_at_hover_edges() {
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|s| s.data.is_some())
     });
-    for scale in [1., 1.365, 1.5] {
-        f.ctx.set_zoom_factor(scale);
-        f.frame(vec![Event::PointerGone], 1200.);
-        let idle = f.frame(vec![], 1200.);
-        assert!(text_rect(&idle, "联网已关闭").is_some());
-        let bounds = layout(&idle);
-        for (button, _) in bounds {
-            // The old hover padding lost a point on each edge, causing hit testing
-            // to alternate even with a stationary pointer.
-            for point in [
-                button.center(),
-                button.left_center() + egui::vec2(0.5, 0.),
-                button.center_bottom() - egui::vec2(0., 0.5),
-            ] {
-                for frame in 0..5 {
-                    let events = if frame == 0 {
-                        vec![Event::PointerMoved(point)]
-                    } else {
-                        vec![]
-                    };
-                    let output = f.frame(events, 1200.);
-                    assert_eq!(layout(&output), bounds, "scale {scale} at {point:?}");
-                    assert_eq!(
-                        output.platform_output.cursor_icon,
-                        egui::CursorIcon::PointingHand
-                    );
-                }
-            }
+    for _ in 0..2 {
+        let output = f.frame(vec![], 1200.);
+        assert!(text_rect(&output, "Cancel").is_some());
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(t) if t.galley.job.text.contains("Network "))));
+        stop_html(&mut f, 1200.);
+        let output = f.frame(vec![], 1200.);
+        f.click(
+            text_rect(&output, "Start interactive preview")
+                .unwrap()
+                .center(),
+            1200.,
+        );
+    }
+}
+
+#[test]
+fn html_without_a_native_window_falls_back_and_waits_for_explicit_retry() {
+    struct MissingWindow;
+    impl raw_window_handle::HasWindowHandle for MissingWindow {
+        fn window_handle(
+            &self,
+        ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+            Err(raw_window_handle::HandleError::Unavailable)
         }
+    }
+
+    for (html, label) in [
+        ("<main>Saved content</main>", "Saved content"),
+        ("<script>document.title='demo'</script>", "Retry"),
+    ] {
+        let mut f = Fixture::new();
+        let path = Path::new("fallback.html");
+        std::fs::write(f.root.path().join(path), html).unwrap();
+        f.client.open_file(path);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|s| s.data.is_some())
+        });
+        f.frame(vec![], 1200.);
+        assert!(
+            !f.view
+                .preview_mut()
+                .finish_interactive(&f.ctx, &MissingWindow)
+        );
+        for _ in 0..3 {
+            let frame = f.frame(vec![], 1200.);
+            assert_eq!(f.view.preview_mut().html_preview_status(), "unavailable");
+            assert!(text_rect(&frame, label).is_some());
+            assert!(
+                !frame
+                    .platform_output
+                    .commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, egui::OutputCommand::OpenUrl(_)))
+            );
+        }
+        f.view.preview_mut().resume_html_preview();
+        f.frame(vec![], 1200.);
+        assert_eq!(f.view.preview_mut().html_preview_status(), "starting");
+    }
+}
+
+#[test]
+fn html_toolbar_hints_stay_above_the_webview_and_controls_do_not_move() {
+    for (language, scale) in [
+        (Language::ZhCn, 0.97),
+        (Language::ZhCn, 1.),
+        (Language::En, 1.),
+        (Language::En, 1.25),
+        (Language::En, 1.33),
+        (Language::ZhCn, 1.5),
+    ] {
+        let mut f = Fixture::new();
+        i18n::apply(&f.ctx, language);
+        f.ctx.set_zoom_factor(scale);
+        f.session = Some("Shell");
+        f.ctx
+            .global_style_mut(|style| style.interaction.tooltip_delay = 0.);
+        let path = Path::new("index.html");
+        std::fs::write(f.root.path().join(path), "<main>Body</main>").unwrap();
+        f.view.open_document(&f.ctx, &mut f.client, None, path);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|s| s.data.is_some())
+        });
+        for _ in 0..4 {
+            f.frame(vec![], 1200.);
+        }
+        let locale = language.resolve();
+        let labels = [
+            locale.text("源码", "Source"),
+            locale.text("在默认浏览器中打开", "Open in default browser"),
+            locale.text("退出交互预览", "Exit interactive preview"),
+        ];
+        let layout = |f: &Fixture| {
+            ["document-preview-toggle", "html-browser", "html-stop"].map(|key| toolbar_rect(f, key))
+        };
+        let bounds = layout(&f);
+        for (slot, label) in bounds.into_iter().zip(labels) {
+            f.frame(vec![Event::PointerMoved(slot.center())], 1200.);
+            for _ in 0..5 {
+                f.frame(vec![], 1200.);
+            }
+            assert_eq!(layout(&f), bounds);
+            let output = f.frame(vec![], 1200.);
+            let hint =
+                text_rect(&output, label).unwrap_or_else(|| panic!("missing {label} at {scale}"));
+            assert!(
+                hint.bottom() <= slot.top() && hint.top() >= 0.,
+                "{label}: {hint:?} vs {slot:?}"
+            );
+            f.frame(vec![Event::PointerGone], 1200.);
+            assert_eq!(layout(&f), bounds);
+        }
+        let toolbar = f.frame(vec![], 1200.);
+        let icon_size = |frame: &egui::FullOutput, glyph: &str| {
+            frame
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == glyph => {
+                        Some(text.visual_bounding_rect().size())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let browser = icon_size(&toolbar, "\u{eb14}");
+        let source = icon_size(&toolbar, "\u{eac4}");
+        f.click(bounds[0].center(), 1200.);
+        let preview = icon_size(&f.frame(vec![], 1200.), "\u{ea70}");
+        // Width alone missed the short code glyph. Compare height and the
+        // combined footprint of both dimensions against the adjacent action.
+        let scale_px = toolbar.pixels_per_point;
+        let height_delta_px = ((source.y - browser.y).abs() * scale_px).round();
+        assert!(
+            height_delta_px <= (2.0 * scale_px).round()
+                && (source.x + source.y - browser.x - browser.y).abs() <= 4.0
+                && source.x <= bounds[0].width() - 4.0
+                && (preview.x - browser.x).abs() <= 1.5,
+            "scale={scale} browser={browser:?} source={source:?} preview={preview:?}"
+        );
+        f.click(bounds[0].center(), 1200.);
+        f.frame(vec![Event::PointerGone], 1200.);
+        stop_html(&mut f, 1200.);
     }
 }
 
@@ -5207,5 +5318,325 @@ fn variable_tab_titles_and_square_close_keep_their_bounds_until_release() {
         assert!(text_rect(&closed, names[1]).is_none());
         assert_eq!(f.client.file.as_ref().unwrap().path, Path::new(names[2]));
         assert_eq!(text_rect(&closed, names[0]).unwrap(), titles[0]);
+    }
+}
+
+fn alt_z() -> Event {
+    Event::Key {
+        key: egui::Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::ALT,
+    }
+}
+
+#[test]
+fn compact_json_folds_without_moving_controls_and_switches_to_original_text() {
+    for (language, zoom) in [
+        (Language::ZhCn, 1.),
+        (Language::En, 1.),
+        (Language::ZhCn, 1.07),
+        (Language::En, 1.33),
+    ] {
+        let mut f = Fixture::new();
+        i18n::apply(&f.ctx, language);
+        f.ctx.set_zoom_factor(zoom);
+        f.session = Some("Shell");
+        f.files_open = false;
+        let width = 940.;
+        let path = Path::new("compact.json");
+        let source = format!(
+            r#"{{"options":{{"items":[1,2]}},"message":"{}"}}"#,
+            "字母ABC".repeat(55)
+        );
+        std::fs::write(f.root.path().join(path), &source).unwrap();
+        f.view.open_document(&f.ctx, &mut f.client, None, path);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|s| s.data.is_some())
+        });
+        // egui applies zoom on the next pass and responses refer to the previous frame.
+        for _ in 0..3 {
+            f.frame(vec![], width);
+        }
+        let output = f.frame(vec![], width);
+        let data = f.client.file.as_ref().unwrap().data.clone().unwrap();
+        assert_eq!(f.view.preview_mut().word_wrap(&data), Some(true));
+        let outer = egui::Id::new(("json-fold", 2usize));
+        let inner = egui::Id::new(("json-fold", 3usize));
+        let switch = egui::Id::new("document-preview-toggle");
+        let hit = f.ctx.read_response(outer).unwrap().rect;
+        let toggle = f.ctx.read_response(switch).unwrap().rect;
+        let label = r#"  "options": {"#;
+        let bounds = text_rect(&output, label).unwrap();
+        let pos = hit.center();
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for (step, events) in [
+            vec![Event::PointerMoved(pos)],
+            vec![],
+            vec![click(true)],
+            vec![click(false)],
+            vec![Event::PointerGone],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let frame = f.frame(events, width);
+            if step < 3 {
+                assert!(text_rect(&frame, r#"    "items": ["#).is_some());
+            }
+            assert_eq!(f.ctx.read_response(outer).unwrap().rect, hit);
+            assert_eq!(f.ctx.read_response(switch).unwrap().rect, toggle);
+            assert_eq!(text_rect(&frame, label), Some(bounds));
+        }
+        let folded = f.frame(vec![], width);
+        assert!(text_rect(&folded, r#"    "items": ["#).is_none());
+        assert!(f.ctx.read_response(inner).is_none());
+        assert!(
+            f.view
+                .preview_mut()
+                .json_folds(&data)
+                .unwrap()
+                .any(|(line, _, collapsed)| line == 2 && collapsed)
+        );
+        f.click(pos, width);
+        f.frame(vec![], width);
+        f.frame(vec![], width);
+        assert!(f.ctx.read_response(inner).is_some());
+        f.click(toggle.center(), width);
+        let single = f.frame(vec![], width);
+        let line = text_rect(&single, &source).unwrap();
+        assert!(line.width() > width);
+        let wrapped = f.frame(vec![alt_z()], width);
+        let wrapped = text_rect(&wrapped, &source).unwrap();
+        assert!(wrapped.height() > line.height() && wrapped.right() <= width);
+        f.click(wrapped.left_top() + egui::vec2(5., 5.), width);
+        let all = Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        let copy = f.frame(vec![all, Event::Copy], width);
+        assert!(
+            copy.platform_output
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd,egui::OutputCommand::CopyText(value) if value==&source))
+        );
+        f.editor(path, width);
+        let frame = f.frame(vec![], width);
+        assert!(text_rect(&frame, &source).unwrap().height() > line.height());
+        let nowrap = f.frame(vec![alt_z()], width);
+        assert!(text_rect(&nowrap, &source).unwrap().width() > width);
+        assert!(!f.view.has_unsaved_edits());
+        assert_eq!(
+            std::fs::read_to_string(f.root.path().join(path)).unwrap(),
+            source
+        );
+    }
+}
+
+#[test]
+fn wrap_is_tab_local_and_reflows_plain_text_without_editing() {
+    let mut f = Fixture::new();
+    f.session = Some("Shell");
+    f.files_open = false;
+    let path = Path::new("long.txt");
+    let line = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(10);
+    std::fs::write(f.root.path().join(path), format!("{line}\nlast")).unwrap();
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| s.data.is_some())
+    });
+    let original = f.frame(vec![], 940.);
+    assert!(text_rect(&original, &line).unwrap().width() > 940.);
+    let wrapped = f.frame(vec![alt_z()], 940.);
+    let wide = text_rect(&wrapped, &line).unwrap();
+    let narrow = f.frame(vec![], 540.);
+    let small = text_rect(&narrow, &line).unwrap();
+    assert!(small.height() > wide.height() && small.right() <= 540.);
+    assert!(text_rect(&narrow, "last").unwrap().top() >= small.bottom() - 1.);
+    assert!(
+        (text_rect(&narrow, "2").unwrap().top() - text_rect(&narrow, "last").unwrap().top()).abs()
+            < 5.
+    );
+    f.editor(path, 940.);
+    f.view
+        .open_document(&f.ctx, &mut f.client, None, Path::new("src/app.rs"));
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| s.data.is_some())
+    });
+    f.frame(vec![], 940.);
+    let other = f.client.file.as_ref().unwrap().data.clone().unwrap();
+    assert_eq!(f.view.preview_mut().word_wrap(&other), Some(false));
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    f.wait_for_editor(path, 940.);
+    let restored = f.frame(vec![], 940.);
+    assert!(
+        text_rect(&restored, &format!("{line}\nlast"))
+            .unwrap()
+            .height()
+            >= wide.height()
+    );
+    assert!(!f.view.has_unsaved_edits());
+}
+
+fn open_test_tab(f: &mut Fixture, path: &Path) {
+    f.view.open_document(&f.ctx, &mut f.client, None, path);
+    wait(&mut f.client, |c| {
+        c.file
+            .as_ref()
+            .is_some_and(|s| !s.loading && s.data.is_some())
+    });
+    for _ in 0..3 {
+        f.frame(vec![], 900.);
+    }
+}
+
+#[test]
+fn stopped_html_survives_tab_changes_until_an_explicit_restart() {
+    let mut f = Fixture::new();
+    f.session = Some("Shell");
+    f.files_open = false;
+    let path = Path::new("stopped.html");
+    std::fs::write(
+        f.root.path().join(path),
+        "<main>Static</main><script>document.title='test'</script>",
+    )
+    .unwrap();
+    open_test_tab(&mut f, path);
+    f.editor(path, 900.);
+    f.view.preview_mut().set_source(false);
+    f.frame(vec![], 900.);
+    stop_html(&mut f, 900.);
+    open_test_tab(&mut f, Path::new("src/app.rs"));
+    assert!(!f.view.preview_mut().stop_html_preview());
+    open_test_tab(&mut f, path);
+    assert_eq!(f.view.preview_mut().html_preview_status(), "stopped");
+    f.client.reload_file();
+    wait(&mut f.client, |c| !c.file.as_ref().unwrap().loading);
+    f.frame(vec![], 900.);
+    assert_eq!(f.view.preview_mut().html_preview_status(), "stopped");
+    f.view.preview_mut().resume_html_preview();
+    f.frame(vec![], 900.);
+    assert_eq!(f.view.preview_mut().html_preview_status(), "starting");
+}
+
+#[test]
+fn json_keeps_the_top_field_across_zoom_wrap_resize_and_tab_changes() {
+    let mut f = Fixture::new();
+    f.session = Some("Shell");
+    f.files_open = false;
+    let path = Path::new("wrapped.json");
+    let fields = (0..240)
+        .map(|i| format!(r#""field_{i:03}":"{}""#, "abcdef".repeat(42)))
+        .collect::<Vec<_>>()
+        .join(",");
+    std::fs::write(f.root.path().join(path), format!("{{{fields}}}")).unwrap();
+    open_test_tab(&mut f, path);
+    f.editor(path, 900.);
+    f.view.preview_mut().set_source(false);
+    for _ in 0..4 {
+        f.frame(vec![], 900.);
+    }
+    for _ in 0..3 {
+        f.frame(
+            vec![
+                Event::PointerMoved(egui::pos2(363., 250.)),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    phase: egui::TouchPhase::Move,
+                    delta: egui::vec2(0., -430.),
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            900.,
+        );
+        for _ in 0..20 {
+            f.frame(vec![], 900.);
+        }
+    }
+    let top = |f: &mut Fixture, width| {
+        for _ in 0..4 {
+            f.frame(vec![], width);
+        }
+        f.frame(vec![], width)
+            .shapes
+            .iter()
+            .find_map(|s| {
+                if let egui::Shape::Text(t) = &s.shape
+                    && s.clip_rect
+                        .intersects(t.galley.rect.translate(t.pos.to_vec2()))
+                    && t.galley.job.text.contains("field_")
+                {
+                    return Some(t.galley.job.text.clone());
+                }
+                None
+            })
+            .unwrap()
+    };
+    let before = top(&mut f, 900.);
+    assert!(!before.contains("field_000"));
+    open_test_tab(&mut f, Path::new("src/app.rs"));
+    open_test_tab(&mut f, path);
+    assert_eq!(top(&mut f, 900.), before);
+    assert_eq!(top(&mut f, 680.), before);
+    f.ctx.set_zoom_factor(1.07);
+    assert_eq!(top(&mut f, 680.), before);
+    for _ in 0..2 {
+        f.frame(vec![alt_z()], 680.);
+        assert_eq!(top(&mut f, 680.), before);
+    }
+}
+
+#[test]
+fn toggling_wrap_keeps_keyboard_selection_and_editor_caret_visible() {
+    let mut f = Fixture::new();
+    f.files_open = false;
+    f.session = Some("Shell");
+    let path = Path::new("sample.txt");
+    let text = format!("a\t{}", "abcdef".repeat(1200));
+    std::fs::write(f.root.path().join(path), &text).unwrap();
+    open_test_tab(&mut f, path);
+    let output = f.frame(vec![], 900.);
+    let first = text_rect(&output, &text[..4000]).unwrap();
+    f.click(first.left_center() + egui::vec2(20., 0.), 900.);
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    f.frame(vec![key(egui::Key::A, Modifiers::COMMAND)], 900.);
+    f.frame(vec![alt_z()], 900.);
+    let output = f.frame(vec![Event::Copy], 900.);
+    assert!(
+        output
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c,egui::OutputCommand::CopyText(t) if t==&text))
+    );
+    f.frame(vec![alt_z()], 900.);
+    let editor = f.editor(path, 900.);
+    f.click(editor.rect.left_top() + egui::vec2(20., 10.), 900.);
+    for event in [key(egui::Key::End, Modifiers::NONE), alt_z(), alt_z()] {
+        f.frame(vec![event], 900.);
+        for _ in 0..5 {
+            f.frame(vec![], 900.);
+        }
+        let output = f.frame(vec![], 900.);
+        let state = egui::text_edit::TextEditState::load(&f.ctx, editor.id).unwrap();
+        let cursor = state.cursor.char_range().unwrap().primary;
+        assert_eq!(cursor.index.0, text.len());
+        assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text==text && s.clip_rect.intersects(t.galley.pos_from_cursor(cursor).translate(t.pos.to_vec2())))));
     }
 }

@@ -139,9 +139,11 @@ preview.6：git_repository 以真实隔离 Git 验证暂存＋未暂存的净差
 
 0.8.0-preview.3：settings_floating 验证头像纹理及标准字形使用最终物理像素，覆盖不同主／浮窗比例与实际点击；检查语言／字体／浮窗滑块即时生效、无完成按钮、宽窄中英列对齐及全局样式不变。floating_scale_probe 的 18 图改含三种 Shell 与三种 Agent，并在根窗口独立绘制同尺寸 Shell 参考图；核对像素差异、尺寸、定位与点击。settings_probe 生成 10 图，覆盖中英、宽窄、150%、浮窗禁用、重命名与两种确认框，不管理真实进程或调用模型。
 
-构建文件探针后，运行 `target/release/examples/project_files_probe.exe output/<unique-html> html`。查看第 31 至 33 张截图，依次核对 HTML 静态预览、133% 下的英文文件菜单和源码。探针不调用外部浏览器。
+构建文件探针后，运行 `target/release/examples/project_files_probe.exe output/<unique-html> html`。检查第 31 至 34 张截图，依次核对停止后的静态页面、133% 英文文件菜单、源码、外部打开提示。换用新目录和 `interactive` 参数检查第 35 张的源码提示。两项提示均应显示在按钮上方。父窗口截图不含原生子窗口，探针单独断言 WebView2 同时可见。用 `cargo test --locked --offline --lib webview -- --ignored --test-threads=1` 验证导航、本地资源与默认跨源加载的回环服务。
 
 Windows PDF 与密集 JSON 核查。构建下方文件探针后，运行 `target/release/examples/project_files_probe.exe output/<unique-pdf> pdf`。检查第 28 至 30 张截图中的 PDF 首页、133% 缩放下的横版第二页，以及密集字符串和闭合括号的配色。
+
+在 Windows 上运行 `target/release/examples/project_files_probe.exe output/<unique-json> json`。检查第 36 张截图的格式化预览与折叠箭头、第 37 张截图在 125% 缩放时的源码换行与单一行号。可在末尾追加本地单行 JSON 样例路径，探针会将副本放进隔离项目。
 
 0.9.0 项目文件核查：`cargo build --offline --locked --release --bins --example project_files_probe`，再运行 `target/release/examples/project_files_probe.exe output/<unique-project-files>`。12 张原生图覆盖文件树、中文／emoji、JSON、Rust、脚本、UTF-16、空／大／二进制／无效编码和返回终端；仅使用自建样例和无 profile PowerShell，Job Object 只回收自身 PTY，不执行查看的代码或请求模型。project_files 回归验证惰性、限额、刷新、取消、过期结果与 junction；project_ui 验证实际文件夹／文件／切换按钮及字体图标；App 回归验证文档下输入隔离、后台排空及原 PID／输入恢复。截图与真实用户验收分别记录。
 

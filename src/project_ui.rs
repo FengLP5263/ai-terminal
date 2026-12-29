@@ -17,12 +17,13 @@ pub(crate) use breadcrumbs::PathPicker;
 mod edit;
 mod tabs;
 pub use edit::ExitSaveStatus;
+pub(crate) use edit::fold_button;
 pub use tabs::{DocumentTabs, SessionTab, TerminalAction};
 
 const PANEL_SNAP_DISTANCE: f32 = 24.0;
 const SEARCH_BUTTON_ID: &str = "project-file-search-toggle";
 const SEARCH_INPUT_ID: &str = "project-file-search";
-const FOLD_GUTTER: f32 = 14.0;
+pub(crate) const FOLD_GUTTER: f32 = 14.0;
 
 pub(crate) fn source_gutter(last_line: usize, digit_width: f32) -> (f32, f32) {
     // Match the editor’s five-digit minimum, folding lane and line decoration gap.
@@ -1100,9 +1101,9 @@ impl FileView {
         git: &mut GitClient,
         source: PatchSource,
         path: &str,
-    ) {
+    ) -> bool {
         let (tabs, mut readers) = self.tab_readers(client, Some(git));
-        tabs.open_diff(ctx, &mut readers, source, path);
+        tabs.open_diff(ctx, &mut readers, source, path)
     }
 
     pub fn close_document(
@@ -1274,6 +1275,12 @@ impl FileView {
             if !tabbed && switch.is_some() {
                 readers.preview.set_source(source);
             }
+            let wrap = if let Some(data) = &state.data {
+                readers.preview.handle_wrap_shortcut(ui, data);
+                readers.preview.word_wrap(data).unwrap_or(false)
+            } else {
+                false
+            };
             if let Some(root) = &root
                 && let Some(data) = &state.data
                 && source
@@ -1318,8 +1325,8 @@ impl FileView {
                         ui,
                         i18n::tr(
                             &ctx,
-                            "此 HTML 文件超出静态预览限制，已显示源码。",
-                            "HTML exceeds static preview limits. Showing source.",
+                            "此 HTML 文件超出预览限制，已显示源码。",
+                            "HTML exceeds preview limits. Showing source.",
                         ),
                     );
                 }
@@ -1340,8 +1347,8 @@ impl FileView {
                 if editing {
                     readers.editors.show(
                         ui,
-                        root,
-                        &state.path,
+                        (root, &state.path),
+                        wrap,
                         tabbed || switch.is_some(),
                         navigation_switch.as_mut(),
                         &mut picker,
@@ -1432,6 +1439,7 @@ impl FileView {
 fn has_source_switch(state: &crate::project_files::FileState, preview: bool) -> bool {
     state.data.as_ref().is_some_and(|data| {
         data.html.is_some()
+            || data.json.is_some()
             || data.markdown.is_some()
             || (!preview
                 && data.image.is_some()

@@ -10,6 +10,8 @@ description: "Use ai-terminal-cli when asked to send, return or resend files and
 Operate through the manager so its UI and saved data stay synchronized. Requires a CLI-enabled Windows version; 0.13.0 and earlier do not expose this API. Commands emit UTF-8 JSON by default and accept --json.
 
 See [version.json](version.json) for this Skill's independent version, minimum CLI version and source. Inspect instance capabilities; updating the Skill does not add interfaces to a running older manager.
+For long lines and JSON, check `word_wrap` and `json_preview` first. Use `file show` for the current view, `file formatted` for formatted JSON, `file folds` for fold headers and `file read` for source. See [viewing commands](references/viewing.en.md).
+HTML previews can run scripts and access the network immediately. Only open trusted HTML. Check `capabilities.html_interactive_default` and `file show` for the current preview state. With `html_preview_stop`, use `file stop-preview` to stop the page while keeping its tab. Restart with `file preview`.
 
 ## Select the executable and instance
 

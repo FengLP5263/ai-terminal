@@ -102,6 +102,7 @@ def create_text(project, cases):
     write(project / "回归测试索引.md", "\n".join(regressions))
 
     samples = {
+        "docs/compact.json": (FIXTURES / "compact.json").read_bytes(),
         "docs/样例 #1.html": (FIXTURES / "page.html").read_bytes(),
         "docs/动态页面.html": (FIXTURES / "dynamic.html").read_bytes(),
         "docs/阅读.pdf": (FIXTURES / "reading.pdf").read_bytes(),
@@ -179,6 +180,8 @@ def create_text(project, cases):
         ).encode("utf-8"),
         "large/分页示例.txt": "".join(f"{n:05d} · {'分页内容 ABC 0123456789 ' * 5}\n" for n in range(1, 22001)),
         "large/超长一行.txt": "长行 👩🏽‍💻 " * 2500 + "\n末尾\n",
+        "large/阅读位置.json": json.dumps({f"field_{i:03}": "abcdef" * 50 for i in range(240)}),
+        "large/换行边界.txt": ("A" * 3999 + "\r\n" + "B" * 4000 + "\r\nitem\tvalue\r\n").encode(),
         "large/长字符串.json": json.dumps(
             {"options": {"values": ['sample("file}]") ' * 180, "end"]}}, indent=2,
         ) + "\n",
@@ -451,18 +454,34 @@ def stage_build(stage, binaries, pid):
             return current, False
         slot = "bin-b" if host[1] == "bin-a" else "bin-a"
     bundle = stage / slot
-    bundle.mkdir(exist_ok=True)
     if bundle.resolve() != bundle or stage.resolve() != stage:
         raise RuntimeError("Preview build slots must be local directories.")
-    for name in BUNDLE:
-        # Replacing files keeps the last complete bundle runnable on a failed build.
-        with tempfile.NamedTemporaryFile(dir=bundle, delete=False) as copy:
-            path = Path(copy.name)
+    if bundle.exists() and any(p.name not in BUNDLE or not p.is_file() for p in bundle.iterdir()):
+        raise RuntimeError("Unexpected contents in the preview build slot.")
+    # A previous update may still be waiting for confirmation. Prepare and
+    # verify every file before replacing that candidate as a single directory.
+    with tempfile.TemporaryDirectory(dir=stage, prefix=".preview-build-") as temporary:
+        incoming = Path(temporary) / "incoming"
+        incoming.mkdir()
+        for name in BUNDLE:
+            shutil.copy2(binaries / name, incoming / name)
+            if not filecmp.cmp(binaries / name, incoming / name, shallow=False):
+                raise RuntimeError(f"Preview copy verification failed for {name}.")
+        if pid and (stage / "preview-host").read_text(encoding="ascii").split() != host:
+            raise RuntimeError("Preview restarted during staging. Retry the update.")
+        previous = stage / f".previous-{uuid.uuid4().hex}"
+        if bundle.exists():
+            bundle.rename(previous)
         try:
-            shutil.copy2(binaries / name, path)
-            path.replace(bundle / name)
-        finally:
-            path.unlink(missing_ok=True)
+            incoming.rename(bundle)
+        except BaseException:
+            if previous.exists():
+                previous.rename(bundle)
+            raise
+        if previous.exists():
+            for name in BUNDLE:
+                (previous / name).unlink(missing_ok=True)
+            previous.rmdir()
     return bundle, True
 
 

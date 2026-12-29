@@ -1136,11 +1136,6 @@ impl App {
     }
 
     fn start_shutdown(&mut self, ctx: &egui::Context) {
-        // Keep preview connections until saving succeeds, so cancellation and
-        // save errors cannot silently log out the running preview.
-        if !self.reload_pending() {
-            self.gateway = gateway::Gateway::default();
-        }
         let workspace = self.workspace_snapshot();
         let path = self.directory.join("sessions.json");
         let skip_save = self.load_failed || self.smoke;
@@ -1156,7 +1151,6 @@ impl App {
         match crate::shutdown::SaveTask::start(save, wake) {
             Ok(task) => {
                 self.confirm_exit = false;
-                self.project_view.preview_mut().stop_interactive();
                 self.closing = Some(ShutdownPhase::Saving(task));
                 self.sync_visibility();
                 ctx.request_repaint();
@@ -1191,10 +1185,9 @@ impl App {
                     match result {
                         Ok(()) => {
                             self.dirty = false;
-                            if self.reload_pending() {
-                                self.snapshot_reload();
-                                self.gateway = gateway::Gateway::default();
-                            }
+                            // The window and its live connections survive a failed save.
+                            self.snapshot_reload();
+                            self.gateway = gateway::Gateway::default();
                             self.project_view.release_document(ctx);
                             let resources: Vec<_> = self
                                 .sessions
@@ -1295,9 +1288,6 @@ impl App {
         self.poll_control(ctx);
         self.gateway
             .tick(&mut self.sessions, ctx, self.bridge.as_ref());
-        self.project_view
-            .preview_mut()
-            .set_html_network_access(self.preferences.html_network_access);
         if self.closing.is_some() {
             return;
         }
@@ -2254,9 +2244,6 @@ impl App {
             &mut self.preferences,
             Some(&mut self.diagnostics.open),
         ) {
-            self.project_view
-                .preview_mut()
-                .set_html_network_access(self.preferences.html_network_access);
             if previous_image_preview != self.preferences.pasted_image_preview {
                 self.clear_disabled_image_previews();
             }
@@ -3686,6 +3673,7 @@ Send-State 'state=clear'; Wait-Step 5
         session.backend = Some(backend);
         app.sessions.push(session);
         app.directory = invalid.clone();
+        app.gateway.open = true;
         app.dirty = true;
         app.confirm_exit = true;
         app.begin_shutdown(&ctx);
@@ -3697,6 +3685,7 @@ Send-State 'state=clear'; Wait-Step 5
         }
         assert!(!app.allow_exit && !app.shutdown_saved);
         assert!(app.confirm_exit && app.save_error.is_some());
+        assert!(app.gateway.open);
         assert_eq!(std::fs::read(&invalid).unwrap(), b"keep");
         assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
         assert!(app.sessions[0].job.is_some() && !watch.exited());

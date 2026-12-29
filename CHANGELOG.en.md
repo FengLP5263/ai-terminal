@@ -4,6 +4,31 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [Unreleased]
+
+## [0.41.0] - 2026-12-29
+
+### Added
+
+- JSON opens in a foldable formatted preview. Alt+Z toggles text wrapping. The management CLI can read formatted JSON, control folds and set wrapping.
+
+### Changed
+
+- Supported local HTML files now open in interactive preview. Scripts run immediately and can load online resources. Only open trusted pages. The former network switch and CLI option have been removed. Use `file show` to check the preview state.
+
+### Fixed
+
+- Keep the reading position through wrapping, zoom and tab switches. Keep the caret visible and preserve selections, tabs and line endings when copying.
+- HTML tabs remember manual stops. Returning to an unchanged page from another application keeps its state. The CLI supports `file stop-preview`.
+- Generate JSON fold lists by page and keep read results out of receipts. Git commands report rejected requests.
+- Retain IM connections if saving on exit fails. Avoid confirming private messages when the enterprise inbox is full. Preserve the previous complete preview build on copy failure.
+- Toolbar hints appear above the HTML preview so the page cannot cover them. The source and preview icons now match the size of adjacent controls.
+
+### Upgrade notes
+
+- **Open only trusted HTML files.** The previous offline setting no longer applies. Remove `--html-network-access` from automation scripts. Use `ai-terminal-cli file stop-preview` to stop the current page. The bundled Skill is now at 0.26.0.
+- Back up your data directory before upgrading. The default is `%LOCALAPPDATA%/ai-terminal`. To restore the old network controls, exit the app and use 0.40.1 with your backup.
+
 ## [0.40.1] - 2026-12-29
 
 ### Changed

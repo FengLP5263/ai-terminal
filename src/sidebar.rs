@@ -319,11 +319,11 @@ impl Icons {
 
     pub fn paint(&self, painter: &egui::Painter, rect: Rect, agent: Agent) {
         let ppp = painter.pixels_per_point();
-        let rect = chrome::avatar_square(rect.center(), rect.width(), ppp);
+        let rect = chrome::pixel_aligned_square(rect.center(), rect.width(), ppp);
         painter.circle_filled(rect.center(), rect.width() / 2.0, Color32::from_gray(29));
         let avatar_pixels = (rect.width() * ppp).round();
         let icon_pixels = (avatar_pixels * chrome::AVATAR_ICON / chrome::AVATAR).round();
-        let icon = chrome::avatar_square(rect.center(), icon_pixels / ppp, ppp);
+        let icon = chrome::pixel_aligned_square(rect.center(), icon_pixels / ppp, ppp);
         self.paint_agent_icon(painter, icon, agent);
     }
 
@@ -555,7 +555,7 @@ fn paint_card(
         rect.center().y,
     );
     let avatar = if collapsed {
-        chrome::avatar_square(avatar_center, chrome::AVATAR, ui.pixels_per_point())
+        chrome::pixel_aligned_square(avatar_center, chrome::AVATAR, ui.pixels_per_point())
     } else {
         Rect::from_center_size(avatar_center, Vec2::splat(chrome::AVATAR))
     };
@@ -577,7 +577,7 @@ fn paint_card(
         fill,
     );
     let paint_channel = |channel: RemoteChannel, center: Pos2| {
-        let icon = chrome::avatar_square(center, 14., ui.pixels_per_point());
+        let icon = chrome::pixel_aligned_square(center, 14., ui.pixels_per_point());
         painter.circle_filled(icon.center(), 9., Color32::from_gray(24));
         painter.circle_stroke(icon.center(), 9., egui::Stroke::new(1., fill));
         let (image, _) = channel.item(ui.ctx());

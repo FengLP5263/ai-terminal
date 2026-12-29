@@ -1,0 +1,1 @@
+{"project":"AI Terminal","build":{"steps":["编译","test",{"result":true,"timings":[1.20,2e-3]}],"log":"This single string wraps with the window. The escaped newline \n belongs to the value, as do commas, [brackets], {braces}, and \"quoted text\". 自动换行仅改变显示方式，复制和保存不添加换行。"},"id":123456789012345678901234567890,"empty":[]}

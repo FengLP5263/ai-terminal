@@ -53,18 +53,26 @@ ai-terminal-cli file open --path README.md
 
 每个会话的文件和 Git 差异共用一个只读预览标签。先用 `ai-terminal-cli instance capabilities` 确认 `capabilities.preview_tabs=true`。用 `file show` 或 `git diff` 核对路径和 `preview_tab`。要保留当前标签，执行 `ai-terminal-cli file pin` 或 `ai-terminal-cli git pin`，相当于双击标签。文件加载完成后用 `file show` 查看 `editing`。可编辑文件进入源码编辑。对于 Markdown、HTML 和已保留的文本 SVG，可用 `file source` 与 `file preview` 切换显示。位图、PDF 和差异保持只读。当前标签类型不匹配时返回 `not_found`。旧管理器沿用原来的打开行为，无需执行 pin。
 
-先运行 `ai-terminal-cli instance capabilities`。`capabilities.git_diff_layout` 为 true 时可用 `--git-diff-layout side_by_side|inline` 设置所有会话的差异视图，默认并排。`capabilities.preview_settings` 为 true 时可用 `--pasted-image-preview` 和 `--html-network-access` 切换粘贴图片预览和 HTML 交互预览联网。旧管理器缺少对应能力时，跳过该操作。
+`git more` 无更多记录时返回 `queued=false`。`git inspect` 和 `git open-diff` 必须使用已加载的提交或工作区更改。请求失败时原差异仍然打开，按块操作前须核对当前路径和版本。
+
+当 `capabilities.word_wrap=true` 时，在当前文本视图执行 `file wrap --enabled true` 或 `file wrap --enabled false`，等效于按需切换 Alt+Z。`file show` 的 `document.word_wrap` 返回当前状态，无法换行的视图返回 `null`。可编辑 SVG 的源码也支持换行。
+
+当 `capabilities.json_preview=true` 时，打开完整且符合预览限制的 JSON 后，`file show` 返回 `document.kind=json` 和 `document.source=false`。`file formatted` 读取全部格式化行，`file folds` 列出折叠范围的起始行 `line`、结束行 `end` 和折叠状态 `collapsed`。两条命令均可用 `--offset 0 --limit 100` 分页。按格式化行号执行 `file fold --line 2` 或 `file unfold --line 2`，行号从 1 开始且必须是可折叠的起始行。折叠只影响显示。`file source` 切回原文，`file preview` 返回预览，`file read` 始终读取源码页。旧管理器缺少对应能力时使用 `file read`。两种查询的结果都不进入操作回执缓存。
+
+当 `instance capabilities` 返回 `capabilities.html_interactive_default=true` 时，`file open` 打开可预览的 HTML 和 `file preview` 返回预览都会自动执行脚本并允许联网。只打开可信页面。用 `file show` 查看 `document.html_preview`，取值为 `pending`（等待显示）、`starting`（正在启动）、`interactive`（已启动）、`stopped`（已停止）、`unavailable`（不可用）或 `source`（源码）。用 `file source` 切换到源码并结束预览。旧管理器可能需要手动启动，且不返回此状态。若支持 `html_preview_stop`，可用 `file stop-preview` 停止当前 HTML 标签的交互。切换标签或会话后仍保持停止，`file preview` 可重新启动。旧管理器可用 `file source` 退出交互。
+
+先运行 `ai-terminal-cli instance capabilities`。`capabilities.git_diff_layout` 为 true 时可用 `--git-diff-layout side_by_side|inline` 设置所有会话的差异视图，默认并排。`capabilities.preview_settings` 为 true 时可用 `--pasted-image-preview` 切换粘贴图片预览。旧管理器缺少对应能力时，跳过该操作。
 
 ```powershell
 ai-terminal-cli settings set --git-diff-layout side_by_side
-ai-terminal-cli settings set --pasted-image-preview true --html-network-access false
+ai-terminal-cli settings set --pasted-image-preview true
 ai-terminal-cli settings show
 ```
 
-用 `ai-terminal-cli settings show` 核对 `settings.git_diff_layout`、`settings.pasted_image_preview` 和 `settings.html_network_access`。窗口过窄时临时显示行内差异，保存的布局不变。
+用 `ai-terminal-cli settings show` 核对 `settings.git_diff_layout` 和 `settings.pasted_image_preview`。窗口过窄时临时显示行内差异，保存的布局不变。
 
 - [设置与窗口](../skills/ai-terminal/references/settings.md)：全部可见设置、浮窗开关／透明度／边框／缩放／位置，侧栏收起、完全隐藏与恢复，窗口状态和截图。
-- [文件／Git／媒体](../skills/ai-terminal/references/viewing.md)：惰性文件树、分页阅读、PDF 只读预览、HTML 静态预览、Markdown 渲染、图片缩放、音视频播放、Git 差异和按块操作。用 `git blocks` 查询块编号和版本，再用 `git stage-block`、`git unstage-block` 或 `git restore-block` 操作指定块。还原会修改工作区，需明确授权并传入 `--force`。
+- [文件／Git／媒体](../skills/ai-terminal/references/viewing.md)：惰性文件树、分页阅读、PDF 只读预览、HTML 交互预览、Markdown 渲染、图片缩放、音视频播放、Git 差异和按块操作。用 `git blocks` 查询块编号和版本，再用 `git stage-block`、`git unstage-block` 或 `git restore-block` 操作指定块。还原会修改工作区，需明确授权并传入 `--force`。
 - [终端交互](../skills/ai-terminal/references/terminal.md)：显式视口读取、文字／按键／本地滚动、停止／重启和未读确认。
 
 这些接口使用现有原生实现；设置先校验再保存，立即生效。文件／Git／媒体异步排队，用 loading／error 和实际结果核实。CLI 不接管系统文件选择器、安装卸载、其他应用或用户的剪贴板，也不提供界面本就没有的 Git 写操作。命令完整列表见 `--help`。
