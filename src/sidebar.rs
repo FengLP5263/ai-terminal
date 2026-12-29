@@ -1349,8 +1349,17 @@ pub fn shell_menu(trigger: &egui::Response) -> Option<Agent> {
         .show(|ui| {
             ui.set_min_width(148.0);
             ui.spacing_mut().interact_size.y = chrome::CONTROL;
+            let icon_id = egui::Id::new("shell-menu-icon");
             for shell in [Agent::Shell, Agent::Cmd, Agent::Bash] {
-                if ui.button(shell.label()).clicked() {
+                let icon = egui::Atom::custom(icon_id, Vec2::splat(chrome::ACTION_ICON));
+                let row = egui::Button::new((icon, shell.label()))
+                    .gap(8.0)
+                    .atom_ui(ui);
+                if let Some(rect) = row.rect(icon_id) {
+                    // Center the Codicons glyph on the label's visible letters.
+                    chrome::paint_shell(ui.painter(), rect.translate(Vec2::Y * 1.5), shell);
+                }
+                if row.response.clicked() {
                     selected = Some(shell);
                     ui.close();
                 }

@@ -4,6 +4,23 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.40.0] - 2026-12-29
+
+### Added
+
+- Files and Git diffs now share one read-only preview tab per session, marked by an italic title. Click another file or diff to replace the preview. Double-click the tab to keep it and edit the source of editable files. Images, PDFs and diffs stay read-only.
+- Run `ai-terminal-cli file pin` or `ai-terminal-cli git pin` to keep the current tab. Check `preview_tab` with `file show` or `git diff`. The bundled Skill is now 0.24.0.
+
+### Improvements and fixes
+
+- Use the code and eye icons to switch between source and preview. The new terminal menu shows an icon for each shell, with a monochrome PowerShell icon alongside CMD and Git Bash.
+- Fixed stale characters and background colors that could appear next to double-width emoji such as red hearts after a partial terminal redraw.
+
+### Usage notes
+
+- To keep several files open, double-click each tab you want to keep. Opening another preview preserves pinned tabs and unsaved changes.
+- When using the CLI with an older manager, check `preview_tabs` with `instance capabilities` before running `pin`.
+
 ## [0.39.0] - 2026-12-28
 
 ### Added

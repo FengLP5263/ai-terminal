@@ -453,7 +453,7 @@ pub fn paint_shell(painter: &egui::Painter, rect: Rect, agent: crate::model::Age
     use crate::model::Agent;
     // Official Microsoft Codicons terminal glyphs, shared by menus and avatars.
     let (glyph, color) = match agent {
-        Agent::Shell => ("\u{ebc7}", Color32::from_rgb(83, 145, 254)),
+        Agent::Shell => ("\u{ebc7}", Color32::WHITE),
         Agent::Bash => ("\u{ebca}", Color32::from_rgb(133, 200, 145)),
         _ => ("\u{ebc4}", Color32::from_gray(210)),
     };

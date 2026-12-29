@@ -1037,11 +1037,16 @@ fn collapsed_toolbar_matches_session_tiles_and_keeps_a_compact_pitch() {
 }
 
 fn text_rect(output: &egui::FullOutput, wanted: &str) -> Option<Rect> {
-    fn find(shape: &egui::Shape, wanted: &str) -> Option<Rect> {
+    text_shape(output, wanted).map(|text| Rect::from_min_size(text.pos, text.galley.size()))
+}
+
+fn text_shape<'a>(
+    output: &'a egui::FullOutput,
+    wanted: &str,
+) -> Option<&'a egui::epaint::TextShape> {
+    fn find<'a>(shape: &'a egui::Shape, wanted: &str) -> Option<&'a egui::epaint::TextShape> {
         match shape {
-            egui::Shape::Text(text) if text.galley.job.text == wanted => {
-                Some(Rect::from_min_size(text.pos, text.galley.size()))
-            }
+            egui::Shape::Text(text) if text.galley.job.text == wanted => Some(text),
             egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, wanted)),
             _ => None,
         }
@@ -1072,6 +1077,65 @@ fn new_session_is_a_shell_menu_without_directory_or_agent_selection() {
         assert!(text_rect(output, "Agent").is_none());
         let cmd = text_rect(output, "CMD").unwrap();
         assert_eq!(h.click(cmd.center(), collapsed).create, Some(Agent::Cmd));
+    }
+}
+
+#[test]
+fn shell_menu_icons_share_stable_click_targets_with_their_labels() {
+    use ai_terminal::i18n::{self, Language};
+    let shells = [
+        (Agent::Shell, "\u{ebc7}"),
+        (Agent::Cmd, "\u{ebc4}"),
+        (Agent::Bash, "\u{ebca}"),
+    ];
+    let layout = |h: &Harness| {
+        let output = h.output.as_ref().unwrap();
+        let bounds = |text| text_shape(output, text).unwrap().visual_bounding_rect();
+        shells.map(|(shell, glyph)| (bounds(glyph), bounds(shell.label())))
+    };
+    for (language, zoom, collapsed) in [(Language::ZhCn, 1.33, false), (Language::En, 0.97, true)] {
+        let mut h = Harness::new();
+        i18n::apply(&h.ctx, language);
+        h.ctx.set_zoom_factor(zoom);
+        for _ in 0..3 {
+            h.frame(vec![], collapsed);
+        }
+        let trigger = h
+            .ctx
+            .read_response(egui::Id::new(ai_terminal::chrome::NEW_TERMINAL_ID))
+            .unwrap()
+            .rect;
+        for (index, (shell, _)) in shells.into_iter().enumerate() {
+            h.click(trigger.center(), collapsed);
+            h.frame(vec![], collapsed);
+            let rows = layout(&h);
+            let (icon, label) = rows[index];
+            assert!((icon.center().y - label.center().y).abs() < 1.5);
+            assert!(icon.right() < label.left());
+            assert!((icon.center().x - rows[0].0.center().x).abs() < 1.0);
+            assert!((label.left() - rows[0].1.left()).abs() < 1.5);
+            let pos = if collapsed {
+                label.center()
+            } else {
+                icon.center()
+            };
+            for events in [
+                vec![Event::PointerMoved(pos)],
+                vec![],
+                vec![Event::PointerMoved(trigger.center())],
+                vec![],
+                Harness::pointer(pos, true),
+                vec![],
+            ] {
+                assert!(h.frame(events, collapsed).create.is_none());
+                assert_eq!(layout(&h), rows);
+            }
+            assert_eq!(
+                h.frame(Harness::pointer(pos, false), collapsed).create,
+                Some(shell)
+            );
+            h.frame(vec![], collapsed);
+        }
     }
 }
 

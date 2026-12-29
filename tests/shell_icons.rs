@@ -6,7 +6,7 @@ fn shell_avatars_use_the_pinned_codicons_glyphs_at_each_scale() {
     let ctx = egui::Context::default();
     appearance::setup(&ctx);
     let icons = Icons::new(&ctx);
-    for scale in [1.0, 1.5, 2.0] {
+    for scale in [1.0, 1.33, 1.5, 2.0] {
         ctx.set_zoom_factor(scale);
         for (agent, glyph) in [
             (Agent::Shell, "\u{ebc7}"),
@@ -36,6 +36,9 @@ fn shell_avatars_use_the_pinned_codicons_glyphs_at_each_scale() {
                     .all(|s| s.format.font_id.family == FontFamily::Name("codicons".into()))
             );
             assert!(galley.size().x > 0.0 && galley.size().y > 0.0);
+            if agent == Agent::Shell {
+                assert_eq!(galley.job.sections[0].format.color, egui::Color32::WHITE);
+            }
         }
     }
 }
