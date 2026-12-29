@@ -39,6 +39,18 @@ pub(crate) fn layout_font_rows(
     width: f32,
     rows: usize,
 ) -> Arc<Galley> {
+    layout_styled_rows(ctx, text, font_id, color, width, rows, false)
+}
+
+pub(crate) fn layout_styled_rows(
+    ctx: &egui::Context,
+    text: &str,
+    font_id: FontId,
+    color: Color32,
+    width: f32,
+    rows: usize,
+    italics: bool,
+) -> Arc<Galley> {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = width.max(1.0);
     job.wrap.max_rows = rows;
@@ -63,6 +75,7 @@ pub(crate) fn layout_font_rows(
             egui::TextFormat {
                 font_id: font,
                 color: if emoji { Color32::TRANSPARENT } else { color },
+                italics: italics && !emoji,
                 ..Default::default()
             },
         );

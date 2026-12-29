@@ -29,6 +29,8 @@ python scripts/skill_bundle.py verify --path output/skills/<skill-archive>.zip
 
 It includes ai-terminal/, LICENSE.txt and a verifiable SHA-256 manifest. Full Windows software ZIPs also include the CLI and skill directory. Install a CLI-enabled version first if your old package lacks it; installing a Skill does not add an API to an older manager.
 
+Skill 0.24.0 covers preview tabs for files and Git diffs. Check the `preview_tabs` capability first.
+
 Skill 0.23.0 documents Git block operations, diff layout and preview settings. Use AI Terminal 0.39.0 or later and check the relevant capability first (`git_blocks`, `git_diff_layout` or `preview_settings`).
 
 Skill 0.22.0 adds instructions for starting Antigravity CLI and resuming conversations. Use `--agent agy` with AI Terminal 0.38.0 or later.

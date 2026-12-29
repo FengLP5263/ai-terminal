@@ -105,6 +105,16 @@ pub(super) fn draft_id(root: &Path, path: &Path) -> egui::Id {
     egui::Id::new(("project-text-draft", root, path))
 }
 
+pub(super) fn preview_navigation(
+    ui: &mut egui::Ui,
+    root: &Path,
+    path: &Path,
+    switch: Option<&mut bool>,
+    picker: &mut super::PathPicker<'_>,
+) {
+    outline::navigation(ui, picker, Some((root, path)), None, None, false, switch);
+}
+
 impl Editors {
     pub fn open(&mut self, ctx: &Context, root: &Path, path: &Path, stamp: Stamp) {
         if let Some(index) = self.index(root, path) {
@@ -400,7 +410,7 @@ impl Editor {
         )
     }
 
-    fn blocks_close(&self) -> bool {
+    pub(super) fn blocks_close(&self) -> bool {
         self.saving() || self.dirty()
     }
 

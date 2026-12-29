@@ -29,6 +29,8 @@ python scripts/skill_bundle.py verify --path output/skills/<技能包文件名>.
 
 独立 ZIP 含 ai-terminal/、LICENSE.txt 和可回读的 SHA-256 manifest。完整 Windows 软件 ZIP 也携带 CLI 与技能目录。历史安装包没有 CLI 时，应先使用支持此接口的版本；安装 Skill 不会给旧管理器补接口。
 
+Skill 0.24.0 增加了文件和 Git 差异预览标签的操作说明。先检查 `preview_tabs` 能力。
+
 Skill 0.23.0 增加 Git 差异块操作、差异布局和预览设置的说明。使用 AI Terminal 0.39.0 或更高版本，先检查 `git_blocks`、`git_diff_layout` 和 `preview_settings` 中对应的能力。
 
 Skill 0.22.0 增加了 Antigravity CLI 的启动和历史恢复用法。请配合 AI Terminal 0.38.0 或更高版本使用 `--agent agy`。

@@ -45,6 +45,7 @@ Suppose Codex is fixing a sign-in form and you want to run the tests yourself. U
 ![The main terminal, sign-in form, test file and PowerShell share one session. All three sign-in tests pass.](assets/readme/session-tabs.en.png)
 
 - **The upper-left + creates a separate session** for another project. **The terminal + in the header adds a tab to this session** for tests, a development server or Git commands.
+- Click a file or Git diff to reuse the session’s italic preview tab. Double-click the tab to keep it open and edit supported files.
 - The main session stays on the left. Drag files, Git diffs and terminal tabs into any order. Press `Esc` to cancel a drag. The tab bar hides when you close the last extra tab.
 - Switching sessions keeps terminals running and preserves unsaved edits. Closing a manual terminal tab ends its process and child processes.
 

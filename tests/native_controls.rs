@@ -81,6 +81,8 @@ fn native_parser_covers_ui_domains_and_rejects_ambiguous_options() {
             "file", "list", "--path", "src", "--offset", "10", "--limit", "20",
         ],
         vec!["file", "preview"],
+        vec!["file", "pin"],
+        vec!["git", "pin"],
         vec!["image", "zoom", "--percent", "200"],
         vec!["media", "seek", "--seconds", "1.25"],
         vec!["git", "open-diff", "--path", "中文 #1.rs"],
@@ -211,6 +213,10 @@ fn request_fingerprints_use_sha256_without_retaining_input() {
 fn newer_cli_preflights_old_manager_without_sending_a_native_mutation() {
     use std::{sync::Arc, time::Duration};
     for (arguments, info) in [
+        (
+            vec!["file", "pin"],
+            serde_json::json!({"capabilities":{"native_controls":true,"files":true}}),
+        ),
         (
             vec!["settings", "set", "--git-diff-layout", "inline"],
             serde_json::json!({"capabilities":{"native_controls":true,"settings":true,"preview_settings":true}}),

@@ -763,6 +763,13 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                 }
             ) {
                 "git_blocks"
+            } else if matches!(
+                parsed.command,
+                Command::Native {
+                    action: Action::DocumentPin { .. }
+                }
+            ) {
+                "preview_tabs"
             } else {
                 "native_controls"
             };

@@ -1237,3 +1237,47 @@ fn cursor_position_queries_receive_exactly_one_report_per_query() {
 fn private_cursor_queries_preserve_the_private_response_prefix() {
     cursor_position_reports(true);
 }
+
+#[test]
+fn emoji_selector_occupies_the_second_cell_during_partial_title_repaint() {
+    use egui_term::TerminalCellFlags as Flags;
+    let ctx = egui::Context::default();
+    let mut backend = terminal(
+        &ctx,
+        concat!(
+            "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$e=[char]27;",
+            "[Console]::Write($e+'[2J'+$e+'[H'+'1234567a'+$e+'[2;1H'+'BASE');",
+            "[void][Console]::ReadLine();",
+            // Repaint only the title, then position the next field explicitly as in a TUI.
+            "[Console]::Write($e+'[H'+$e+'[44m大管家❤️'+$e+'[0m'+$e+'[1;9H'+'|'+",
+            "$e+'[3;1H'+'大管家❤️|'+$e+'[4;1H'+'大管家❤|'+$e+'[5;1H'+'大管家💗|'+",
+            "$e+'[6;1H'+'大管家❤︎|'+$e+'[7;1H'+'大管家⚠️|'+$e+'[8;1H'+'大管家⭐️|'+",
+            "$e+'[9;1H'+'FINAL'); Start-Sleep -Seconds 12"
+        ),
+    );
+    frame(&ctx, &mut backend, vec![], false);
+    assert!(wait_text(&mut backend, "BASE").contains("1234567a"));
+    backend.process_command(egui_term::BackendCommand::Write(b"\r".to_vec()));
+    wait_text(&mut backend, "FINAL");
+    let at = |row, col| {
+        &backend
+            .last_content()
+            .cells
+            .iter()
+            .find(|c| c.point.line.0 == row && c.point.column.0 == col)
+            .unwrap()
+            .cell
+    };
+    assert_eq!(at(0, 6).zerowidth(), Some(['\u{fe0f}'].as_slice()));
+    for row in [0, 2, 4, 6, 7] {
+        let (base, trailing) = (at(row, 6), at(row, 7));
+        assert_eq!(trailing.c, ' ', "stale text on row {row}");
+        assert_eq!(trailing.bg, base.bg, "stale background on row {row}");
+        assert!(base.flags.contains(Flags::WIDE_CHAR), "row {row}");
+        assert!(trailing.flags.contains(Flags::WIDE_CHAR_SPACER));
+        assert_eq!(at(row, 8).c, '|', "row {row}");
+    }
+    for row in [3, 5] {
+        assert_eq!(at(row, 7).c, '|', "text heart on row {row}");
+    }
+}

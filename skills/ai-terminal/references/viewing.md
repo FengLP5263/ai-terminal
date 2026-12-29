@@ -4,6 +4,8 @@
 
 要求 native_controls 能力。这些命令对应界面当前选中的会话／项目；先 `workspace show` 核对 active，必要时显式 `session activate <UUID>`。`current` 的调用者含义保持不变，不会暗中决定文件命令的项目。
 
+每个会话的文件和 Git 差异共用一个只读预览标签。先用 `ai-terminal-cli instance capabilities` 确认 `capabilities.preview_tabs=true`。用 `file show` 或 `git diff` 核对路径和 `preview_tab`。要保留当前标签，执行 `ai-terminal-cli file pin` 或 `ai-terminal-cli git pin`，相当于双击标签。文件加载完成后用 `file show` 查看 `editing`。可编辑文件进入源码编辑。对于 Markdown、HTML 和已保留的文本 SVG，可用 `file source` 与 `file preview` 切换显示。位图、PDF 和差异保持只读。当前标签类型不匹配时返回 `not_found`。旧管理器沿用原来的打开行为，无需执行 pin。
+
 标签显示宽度会随标题和 Git 短提交号调整。自动化按完整相对路径和完整提交号定位文件。用 `file close` 或 `git close-diff` 关闭当前文件或差异。
 
 ```powershell

@@ -51,6 +51,8 @@ ai-terminal-cli panel open files
 ai-terminal-cli file open --path README.md
 ```
 
+Files and Git diffs share one read-only preview tab per session. Check `capabilities.preview_tabs=true` with `ai-terminal-cli instance capabilities` first. Verify the path and `preview_tab` with `file show` or `git diff`. Use `ai-terminal-cli file pin` or `ai-terminal-cli git pin` to keep the selected tab, just like a double-click. Check `editing` in `file show` after loading. Editable files open in the source editor. Use `file source` and `file preview` to switch views for Markdown, HTML and pinned text SVGs. Raster images, PDFs and diffs stay read-only. A mismatched tab returns `not_found`. On older managers, skip pinning and use their existing open behavior.
+
 Run `ai-terminal-cli instance capabilities` first. When `capabilities.git_diff_layout` is true, use `--git-diff-layout side_by_side|inline` to set the diff layout for all sessions. The default is side by side. When `capabilities.preview_settings` is true, use `--pasted-image-preview` and `--html-network-access` to control pasted image previews and network access for interactive HTML previews. Skip unsupported options on older managers.
 
 ```powershell

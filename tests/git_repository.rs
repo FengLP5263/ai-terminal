@@ -1031,7 +1031,17 @@ fn file_and_git_tabs_keep_distinct_revisions_and_restore_a_session() {
     files.set_root(Some(&snapshot.root));
     let mut view = FileView::default();
 
+    // A pending file and a diff share one temporary slot in both directions.
     view.open_document(&ctx, &mut files, Some(&mut git), Path::new(path));
+    view.open_diff(&ctx, &mut files, &mut git, PatchSource::WorkingTree, path);
+    assert!(view.preview_tab());
+    view.open_document(&ctx, &mut files, Some(&mut git), Path::new(path));
+    assert!(git.patch.is_none());
+    assert!(view.close_document(&ctx, &mut files, Some(&mut git), false));
+    assert!(!view.has_documents());
+
+    view.open_document(&ctx, &mut files, Some(&mut git), Path::new(path));
+    assert!(view.pin_document(&ctx, &files));
     view.open_diff(
         &ctx,
         &mut files,
@@ -1039,6 +1049,7 @@ fn file_and_git_tabs_keep_distinct_revisions_and_restore_a_session() {
         PatchSource::Commit(first.clone()),
         path,
     );
+    assert!(view.pin_document(&ctx, &files));
     view.open_diff(
         &ctx,
         &mut files,
@@ -1046,10 +1057,13 @@ fn file_and_git_tabs_keep_distinct_revisions_and_restore_a_session() {
         PatchSource::Commit(second.clone()),
         path,
     );
+    assert!(view.pin_document(&ctx, &files));
     view.open_diff(&ctx, &mut files, &mut git, PatchSource::WorkingTree, path);
     assert!(files.file.is_none());
     assert_eq!(git.patch.as_ref().unwrap().source, PatchSource::WorkingTree);
 
+    assert!(view.preview_tab());
+    assert!(view.pin_document(&ctx, &files));
     // Reopening an existing revision selects it instead of adding another tab.
     view.open_diff(
         &ctx,

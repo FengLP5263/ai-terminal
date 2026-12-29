@@ -113,7 +113,7 @@ impl Fixture {
                 )
                 .file;
                 self.client.poll();
-                self.view.poll_editors(&mut self.client);
+                self.view.poll_editors(&self.ctx, &mut self.client);
                 self.document_right = ui.available_rect_before_wrap().right();
                 if !self.view.workspace(
                     ui,
@@ -141,6 +141,14 @@ impl Fixture {
         output
     }
     fn editor(&mut self, path: &Path, width: f32) -> egui::Response {
+        if self.view.preview_tab() {
+            assert_eq!(self.client.file.as_ref().unwrap().path, path);
+            assert!(self.view.pin_document(&self.ctx, &self.client));
+        }
+        self.wait_for_editor(path, width)
+    }
+
+    fn wait_for_editor(&mut self, path: &Path, width: f32) -> egui::Response {
         let id = egui::Id::new(("project-text-draft", self.root.path(), path));
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
@@ -527,6 +535,7 @@ fn direct_edit_marks_dirty_and_supports_cancel_save_or_discard_on_close() {
     }));
     f.view
         .open_document(&f.ctx, &mut f.client, None, Path::new("package.json"));
+    assert!(f.view.pin_document(&f.ctx, &f.client));
     let output = f.frame(vec![], 1200.0);
     assert!(text_rect(&output, "Save  Ctrl+S").is_none());
     assert!(f.view.has_unsaved_edits());
@@ -1450,6 +1459,99 @@ fn file_title_context_menu_copies_the_full_path() {
 }
 
 #[test]
+fn one_preview_survives_hover_and_pins_only_on_double_click() {
+    for (language, zoom) in [(Language::ZhCn, 1.0), (Language::En, 1.17)] {
+        let mut f = Fixture::new();
+        f.session = Some("Workspace");
+        f.files_open = false;
+        i18n::apply(&f.ctx, language);
+        f.ctx.set_zoom_factor(zoom);
+        let width = 1080.;
+        let first = Path::new("package.json");
+        let second = Path::new("src/app.rs");
+        let third = Path::new("笔记.md");
+        std::fs::write(f.root.path().join(third), "# Notes").unwrap();
+        // Replace even a still-loading document. Its result must never win.
+        f.view.open_document(&f.ctx, &mut f.client, None, first);
+        f.view.open_document(&f.ctx, &mut f.client, None, second);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|file| file.data.is_some())
+        });
+        f.frame(vec![], width);
+        let out = f.frame(vec![], width);
+        let title = text_rect(&out, "app.rs").unwrap();
+        assert!(text_rect(&out, "src").unwrap().top() > title.bottom());
+        let session = f
+            .ctx
+            .read_response(egui::Id::new("project-session-tab"))
+            .unwrap()
+            .rect;
+        assert!(text_rect(&out, "package.json").is_none());
+        let pos = title.center();
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![Event::PointerMoved(pos)],
+            vec![],
+            vec![button(true)],
+            vec![button(false)],
+            vec![button(true)],
+        ] {
+            let frame = f.frame(events, width);
+            assert_eq!(text_rect(&frame, "app.rs"), Some(title));
+            assert_eq!(
+                f.ctx
+                    .read_response(egui::Id::new("project-session-tab"))
+                    .unwrap()
+                    .rect,
+                session
+            );
+            assert!(f.view.preview_tab());
+            assert!(!f.view.editing_document(&f.client));
+            assert!(
+                f.ctx
+                    .read_response(egui::Id::new(("project-text-draft", f.root.path(), second)))
+                    .is_none()
+            );
+        }
+        f.frame(vec![button(false)], width);
+        assert!(!f.view.preview_tab());
+        let pinned = f.frame(vec![Event::PointerGone], width);
+        assert_eq!(text_rect(&pinned, "src"), text_rect(&out, "src"));
+        let editor = f.wait_for_editor(second, width);
+        f.click(editor.rect.left_top() + egui::vec2(6., 6.), width);
+        f.frame(vec![Event::Text("unsaved".into())], width);
+        assert!(f.view.has_unsaved_edits());
+
+        f.view.open_document(&f.ctx, &mut f.client, None, first);
+        f.view.open_document(&f.ctx, &mut f.client, None, second);
+        assert!(!f.view.preview_tab());
+        f.view.open_document(&f.ctx, &mut f.client, None, third);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|file| file.data.is_some())
+        });
+        f.frame(vec![], width);
+        let out = f.frame(vec![], width);
+        assert!(text_rect(&out, "app.rs").is_some());
+        assert!(text_rect(&out, "笔记.md").is_some());
+        assert!(text_rect(&out, "package.json").is_none());
+        assert!(f.view.preview_tab() && !f.view.preview_mut().controls().0);
+        assert!(f.view.close_document(&f.ctx, &mut f.client, None, false));
+        assert_eq!(f.client.file.as_ref().unwrap().path, second);
+        assert!(f.view.has_unsaved_edits());
+        assert!(!f.view.close_document(&f.ctx, &mut f.client, None, false));
+        assert_eq!(
+            std::fs::read_to_string(f.root.path().join(second)).unwrap(),
+            "// 示例 ❤️\nfn main() {}\n"
+        );
+    }
+}
+
+#[test]
 fn folder_click_loads_children_and_file_click_opens_a_document_preview() {
     let mut f = Fixture::new();
     f.frame(vec![], 1200.0);
@@ -1852,7 +1954,7 @@ fn markdown_renders_code_switches_to_source_and_routes_only_safe_local_links() {
             })
             .unwrap()
     };
-    let source_icon = glyph_size(&output, "\u{ec68}");
+    let source_icon = glyph_size(&output, "\u{eac4}");
     let encoding = text_rect(&output, &format!("UTF-8 · {} B", source.len())).unwrap();
     assert!(encoding.top() >= action.bottom());
     let hover = f.frame(vec![Event::PointerMoved(action.center())], 1200.0);
@@ -1864,9 +1966,13 @@ fn markdown_renders_code_switches_to_source_and_routes_only_safe_local_links() {
     let output = f.frame(vec![], 1200.0);
     assert!(text_rect(&output, source).is_some());
     assert_eq!(f.ctx.read_response(id).unwrap().rect, action);
-    let preview_icon = glyph_size(&output, "\u{eb28}");
+    let preview_icon = glyph_size(&output, "\u{ea70}");
     assert!(
-        (preview_icon - source_icon).abs().max_elem() <= 1.0,
+        // Match the visible widths. The eye is naturally flatter than the code glyph.
+        (preview_icon.x - source_icon.x).abs() <= 1.0
+            && preview_icon.x >= 13.0
+            && preview_icon.y >= 8.0
+            && source_icon.y >= 11.0,
         "{preview_icon:?}, {source_icon:?}"
     );
     f.click(action.center(), 1200.0);
@@ -1895,6 +2001,57 @@ fn markdown_renders_code_switches_to_source_and_routes_only_safe_local_links() {
         std::fs::read_to_string(f.root.path().join("README.md")).unwrap(),
         source
     );
+}
+
+#[test]
+fn preview_icons_switch_on_release_without_moving_or_pinning_the_tab() {
+    let id = egui::Id::new("document-preview-toggle");
+    for (language, zoom) in [(Language::ZhCn, 1.33), (Language::En, 1.14)] {
+        let mut f = Fixture::new();
+        f.session = Some("Agent");
+        f.files_open = false;
+        i18n::apply(&f.ctx, language);
+        f.ctx.set_zoom_factor(zoom);
+        let path = Path::new("README.md");
+        std::fs::write(f.root.path().join(path), "# Title\n").unwrap();
+        f.view.open_document(&f.ctx, &mut f.client, None, path);
+        wait(&mut f.client, |c| {
+            c.file.as_ref().is_some_and(|s| !s.loading)
+        });
+        let width = 680.;
+        // Apply the new zoom before measuring the previous frame's response.
+        f.frame(vec![], width);
+        f.frame(vec![], width);
+        let first = f.frame(vec![], width);
+        let rect = f.ctx.read_response(id).unwrap().rect;
+        let tab = text_rect(&first, "README.md").unwrap();
+        for (source, glyph) in [(false, "\u{eac4}"), (true, "\u{ea70}")] {
+            let pos = rect.center();
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let output = f.frame(vec![Event::PointerGone], width);
+            let icon = text_rect(&output, glyph).unwrap();
+            for events in [
+                vec![Event::PointerMoved(pos)],
+                vec![button(true)],
+                vec![button(false)],
+            ] {
+                let out = f.frame(events, width);
+                assert_eq!(f.ctx.read_response(id).unwrap().rect, rect);
+                assert_eq!(text_rect(&out, glyph), Some(icon));
+                assert_eq!(text_rect(&out, "README.md"), Some(tab));
+                assert!(f.view.preview_tab());
+                assert!(!f.view.editing_document(&f.client));
+            }
+            assert_eq!(f.view.preview_mut().controls().0, !source);
+        }
+        let out = f.frame(vec![Event::PointerGone], width);
+        assert!(text_rect(&out, "\u{eac4}").is_some());
+    }
 }
 
 #[test]
@@ -1931,7 +2088,7 @@ fn tabbed_markdown_switch_stays_in_the_navigation_row_when_editing_or_reading() 
         let chevron = text_rect(&output, "\u{eab6}").unwrap();
         assert!((chevron.center().y - action.center().y).abs() <= 2.0);
         assert!(chevron.right() < action.left());
-        assert!(text_rect(&output, "\u{eb28}").is_some());
+        assert!(text_rect(&output, "\u{ea70}").is_some());
         f.click(action.center(), width);
         f.frame(vec![], width);
         assert!(!f.view.preview_mut().controls().0);
@@ -1949,6 +2106,8 @@ fn tabbed_svg_shares_the_zoom_row_and_keeps_source_action_in_place() {
     wait(&mut f.client, |c| {
         c.file.as_ref().is_some_and(|s| !s.loading)
     });
+    assert!(f.view.pin_document(&f.ctx, &f.client));
+    f.view.preview_mut().set_source(false);
     let width = 480.0;
     f.frame(vec![], width);
     let output = f.frame(vec![], width);
@@ -3617,6 +3776,7 @@ fn session_tab_keeps_drafts_and_reader_state_across_overflow_and_session_switche
         wait(&mut f.client, |c| {
             c.file.as_ref().is_some_and(|s| !s.loading)
         });
+        assert!(f.view.pin_document(&f.ctx, &f.client));
         f.frame(vec![], 330.0);
     }
     f.view.preview_mut().set_source(true);
@@ -3729,7 +3889,7 @@ fn open_file_tabs_restore_reader_state_and_close_individually() {
         c.file.as_ref().is_some_and(|f| !f.loading)
     });
     f.frame(vec![], 1000.0);
-    f.view.preview_mut().set_source(true);
+    assert!(f.view.pin_document(&f.ctx, &f.client));
 
     f.view.open_document(&f.ctx, &mut f.client, None, code);
     wait(&mut f.client, |c| {
@@ -3803,6 +3963,9 @@ fn open_file_tabs_restore_reader_state_and_close_individually() {
         wait(&mut f.client, |c| {
             c.file.as_ref().is_some_and(|file| !file.loading)
         });
+        if name != "Current document.md" {
+            assert!(f.view.pin_document(&f.ctx, &f.client));
+        }
         f.frame(vec![], 1300.0);
     }
     // egui applies its scroll target on a subsequent frame.
@@ -3812,7 +3975,7 @@ fn open_file_tabs_restore_reader_state_and_close_individually() {
         if let Some(current) = text_rect(&output, "Current document.md") {
             let point = egui::pos2(current.right() + 15.0, current.center().y);
             // Use this paint pass, as read_response may still have the wide layout.
-            let icon = text_rect(&output, "\u{ec68}").unwrap();
+            let icon = text_rect(&output, "\u{eac4}").unwrap();
             assert!(icon.right() <= f.document_right);
             assert!(icon.top() >= current.bottom());
             if point.x + 13.0 <= f.document_right {
@@ -3989,6 +4152,8 @@ fn pdf_navigation_zoom_and_bookmark_are_read_only() {
     );
     let output = f.frame(vec![], w);
     assert!(text_rect(&output, "3").is_some(), "typed page number");
+    assert!(f.view.pin_document(&f.ctx, &f.client));
+    assert!(!f.view.editing_document(&f.client));
     f.view
         .open_document(&f.ctx, &mut f.client, None, Path::new("src/app.rs"));
     f.editor(Path::new("src/app.rs"), w);

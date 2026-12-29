@@ -158,6 +158,9 @@ pub enum Action {
     FileOpen {
         path: PathBuf,
     },
+    DocumentPin {
+        diff: bool,
+    },
     FileClose,
     FileShow {
         content: bool,

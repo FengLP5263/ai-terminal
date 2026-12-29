@@ -25,7 +25,7 @@ description: "用户要求发送、回传或重发图片和文件时，通过 ai
 - 建组、改组、解散和排序：读 [分组命令](references/groups.md)。
 - 批量建队伍、引用当前主会话、预演及启动成员：读 [团队编排](references/teams.md)。
 - 语言、字体、缩放、Git 差异视图、预览开关、窗口、侧栏与浮窗：读 [原生设置](references/settings.md)。
-- 文件树、Markdown、图片、Git 差异与按块操作 和媒体播放：读 [查看命令](references/viewing.md)。
+- 查看文件、Markdown、图片、Git 差异或媒体时，先读[查看命令](references/viewing.md)。支持 `preview_tabs` 时，连续浏览复用预览标签。需要保留文件或差异时使用 `file pin` 或 `git pin`。
 - 用户要求“把文件发我”“发张图片”“再发一下”等时，读[远程对话与附件](references/terminal.md#远程对话与附件)。先运行 `ai-terminal-cli im current --json`。仅在 `result.can_send_file=true` 时用返回的 `result.turn_id` 执行 `ai-terminal-cli im send-file "路径" --turn TURN_ID --json`。仅当 `result.sent=true` 才报告已发送。无活动请求时在本机交付。若 `attachments.limits=channel`，按请求逐件发送，由平台决定是否接受。不要擅自打包或拆分原文件。不要用 Markdown 链接代替发送，不从聊天记录猜收件人。
 - 管理远程对话时先查 `instance info` 和 `im targets`，仅按用户要求用 `im bind` 绑定并回读 `im status`。
 - 明确需要终端输入／读取或停止／重启时：读 [终端交互](references/terminal.md)。

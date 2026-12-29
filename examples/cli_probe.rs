@@ -323,6 +323,11 @@ fn native_driver(output: &Path, leader: &str) -> Value {
     until(output, &["file", "show"], |v| v["loading"] == false);
     let read = ok(output, &["file", "read", "--limit", "1"]);
     assert_eq!(read["content"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(read["preview_tab"], true);
+    assert_ne!(cli(output, &["git", "pin"]).0, 0);
+    assert_eq!(read["editing"], false);
+    assert_eq!(ok(output, &["file", "pin"])["preview_tab"], false);
+    assert_eq!(ok(output, &["file", "show"])["editing"], true);
     ok(output, &["file", "source"]);
     ok(output, &["session", "activate", leader]);
     assert_eq!(ok(output, &["file", "show"])["open"], false);
@@ -390,9 +395,13 @@ fn native_driver(output: &Path, leader: &str) -> Value {
         v["loading"] == false && v["commit"].is_object()
     });
     ok(output, &["git", "open-diff", "--path", "sample.md"]);
-    until(output, &["git", "diff"], |v| {
+    let diff = until(output, &["git", "diff"], |v| {
         v["loading"] == false && v["lines"].is_object()
     });
+    assert_eq!(diff["preview_tab"], true);
+    assert_ne!(cli(output, &["file", "pin"]).0, 0);
+    assert_eq!(ok(output, &["git", "pin"])["editing"], false);
+    assert_eq!(ok(output, &["git", "diff"])["preview_tab"], false);
     assert_eq!(
         ok(output, &["instance", "capabilities"])["capabilities"]["git_blocks"],
         true

@@ -438,7 +438,25 @@ impl App {
                     .file
                     .as_ref()
                     .is_some_and(|file| file.loading);
-                Ok(json!({ "path":path,"loading":loading } ))
+                Ok(
+                    json!({ "path":path,"loading":loading,"preview_tab":self.project_view.preview_tab() } ),
+                )
+            }
+            Action::DocumentPin { diff } => {
+                let active = if *diff {
+                    self.git.as_ref().is_some_and(|git| git.patch.is_some())
+                } else {
+                    self.project_files.file.is_some()
+                };
+                if !active || !self.project_view.pin_document(ctx, &self.project_files) {
+                    return Err(ApiError::new(
+                        "not_found",
+                        "No matching document tab is selected",
+                    ));
+                }
+                Ok(
+                    json!({"preview_tab":self.project_view.preview_tab(), "editing":self.project_view.editing_document(&self.project_files)}),
+                )
             }
             Action::FileClose => {
                 if !self.close_project_document(ctx, false) {
@@ -457,7 +475,7 @@ impl App {
                 let Some(file) = &self.project_files.file else {
                     return Ok(json!({ "open":false } ));
                 };
-                let mut value = json!({ "open":true,"path":file.path,"loading":file.loading,"error":file.error.as_ref().map(read_error) } );
+                let mut value = json!({ "open":true,"path":file.path,"preview_tab":self.project_view.preview_tab(),"editing":self.project_view.editing_document(&self.project_files),"loading":file.loading,"error":file.error.as_ref().map(read_error) } );
                 if let Some(data) = &file.data {
                     let (source, zoom) = self.project_view.preview_mut().controls();
                     value["document"] = json!({ "encoding":data.encoding,"page_bytes":data.bytes,"total_bytes":data.page.total_bytes,"page_offset":data.page.cursor.offset,"first_line":data.page.cursor.line,"has_next_page":data.page.next.is_some(),"has_previous_page":self.project_files.can_previous_page(),"kind":if data.pdf.is_some() { "pdf" } else if data.media.is_some(){ "media" } else if data.image.is_some(){ "image" } else if data.html.is_some(){ "html" } else if data.markdown.is_some(){ "markdown" } else{ "text" } ,"source":source,"image_zoom_percent":zoom.map(|v|v*100.) } );
@@ -482,10 +500,10 @@ impl App {
                 Ok(json!({ "requested":direction } ))
             }
             Action::FileMode { source } => {
-                let data = self.native_document(ctx)?;
-                if data.markdown.is_none() && data.html.is_none() {
+                self.native_document(ctx)?;
+                if !self.project_view.can_switch_source(&self.project_files) {
                     return Err(invalid(
-                        "Source/preview switching requires Markdown or HTML",
+                        "Source/preview switching requires Markdown, HTML or a pinned editable SVG",
                     ));
                 }
                 self.project_view.preview_mut().set_source(*source);
@@ -848,6 +866,7 @@ impl App {
             }
             GitSection::Diff => {
                 if let Some(p) = &git.patch {
+                    value["preview_tab"] = json!(self.project_view.preview_tab());
                     value["loading"] = json!(p.loading);
                     value["error"] = json!(p.error.as_ref().map(read_error));
                     value["path"] = json!(p.path);

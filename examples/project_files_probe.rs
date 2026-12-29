@@ -279,6 +279,7 @@ impl eframe::App for Probe {
                     None,
                     std::path::Path::new("README.md"),
                 );
+                assert!(self.view.pin_document(ui.ctx(), &self.client));
             }
             if matches!(
                 self.stage,
@@ -291,6 +292,7 @@ impl eframe::App for Probe {
                         None,
                         std::path::Path::new(open),
                     );
+                    assert!(self.view.pin_document(ui.ctx(), &self.client));
                 }
             }
             if let Some(path) = path {
@@ -306,6 +308,10 @@ impl eframe::App for Probe {
                     None,
                     std::path::Path::new(path),
                 );
+                if (SOURCE_STAGE..=EXIT_STAGE).contains(&self.stage) || self.stage == HTML_STAGE + 2
+                {
+                    assert!(self.view.pin_document(ui.ctx(), &self.client));
+                }
             }
         }
         if self.frames == 1 {
@@ -352,7 +358,7 @@ impl eframe::App for Probe {
             &mut true,
         );
         assert!(actions.file.is_none());
-        self.view.poll_editors(&mut self.client);
+        self.view.poll_editors(&ctx, &mut self.client);
         if (self.stage == MARKDOWN_SOURCE_STAGE || self.stage == HTML_STAGE + 2) && self.frames > 2
         {
             self.view.preview_mut().set_source(true);

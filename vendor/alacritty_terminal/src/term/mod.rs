@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as Base64;
 use bitflags::bitflags;
 use log::{debug, trace};
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::event::{Event, EventListener};
 use crate::grid::{Dimensions, Grid, GridIterator, Scroll};
@@ -1114,7 +1114,28 @@ impl<T: EventListener> Handler for Term<T> {
                 column.0 = column.saturating_sub(1);
             }
 
+            // A text-default symbol can become two columns only when VS16 arrives.
+            // Claim the second cell in the grid, even across separate PTY reads,
+            // so a partial redraw replaces both the old text and its background.
+            let cell = &self.grid[line][column];
+            let widen = c == '\u{fe0f}'
+                && !self.grid.cursor.input_needs_wrap
+                && column + 1 == self.grid.cursor.point.column
+                && !cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
+                && cell.zerowidth().is_none_or(|marks| marks.is_empty())
+                && {
+                    let mut sequence = cell.c.to_string();
+                    sequence.push(c);
+                    sequence.width() == 2
+                };
             self.grid[line][column].push_zerowidth(c);
+            if widen {
+                // Use the ordinary single-column path for insertion, erasing
+                // adjacent wide cells and tracking the right margin.
+                self.input(' ');
+                self.grid[line][column].flags.insert(Flags::WIDE_CHAR);
+                self.grid[line][column + 1].flags.insert(Flags::WIDE_CHAR_SPACER);
+            }
             return;
         }
 

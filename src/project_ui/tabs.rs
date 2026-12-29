@@ -75,8 +75,16 @@ struct Bookmark {
     view: Option<ViewBookmark>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabMode {
+    Preview,
+    Pinned,
+    EditWhenReady,
+}
+
 struct Tab {
     target: Target,
+    mode: TabMode,
     binary: bool,
     bookmark: Option<Bookmark>,
 }
@@ -139,6 +147,7 @@ impl Readers<'_> {
 
 pub(super) enum TabAction {
     Select(Option<usize>),
+    Pin,
     Close(usize),
     Move(usize, usize),
 }
@@ -222,6 +231,7 @@ impl Tabs {
         }
         self.entries.push(Tab {
             target,
+            mode: TabMode::Pinned,
             binary: false,
             bookmark: None,
         });
@@ -307,15 +317,103 @@ impl Tabs {
         }
     }
 
+    pub fn preview_active(&self) -> bool {
+        self.active
+            .is_some_and(|i| self.entries[i].mode == TabMode::Preview)
+    }
+
+    // Store the mode on the tab so dragging, switching sessions or a pending
+    // reader cannot transfer a pin request to a different document.
+    pub fn pin(&mut self) {
+        if let Some(i) = self.active {
+            let tab = &mut self.entries[i];
+            tab.mode = if matches!(tab.target, Target::File(_)) {
+                TabMode::EditWhenReady
+            } else {
+                TabMode::Pinned
+            };
+        }
+    }
+
+    pub fn prepare_edit(
+        &mut self,
+        ctx: &egui::Context,
+        client: &FileClient,
+        preview: &mut View,
+        editors: &mut super::edit::Editors,
+    ) {
+        let Some(index) = self.active else { return };
+        let tab = &mut self.entries[index];
+        let (Some(root), Some(file)) = (&client.root, &client.file) else {
+            return;
+        };
+        if !matches!(&tab.target, Target::File(path) if path == &file.path) {
+            return;
+        }
+        // Editors are shared by root and path, including sessions restored
+        // after a root change. Never treat a draft as a disposable preview.
+        if tab.mode == TabMode::Preview
+            && editors
+                .active(root, &file.path)
+                .is_some_and(super::edit::Editor::blocks_close)
+        {
+            tab.mode = TabMode::EditWhenReady;
+        }
+        if tab.mode == TabMode::EditWhenReady && !file.loading {
+            tab.mode = TabMode::Pinned;
+            if let Some(data) = &file.data
+                && super::can_edit(file)
+            {
+                preview.prepare(ctx, &file.path, data);
+                preview.set_source(true);
+                editors.open(ctx, root, &file.path, data.stamp);
+            }
+        }
+    }
+
+    // Only the previous preview is replaceable. Reopening a pinned document
+    // selects it without displacing a different preview or losing its bookmark.
+    fn activate_document(&mut self, target: Target) {
+        let index = if let Some(i) = self.entries.iter().position(|t| t.target == target) {
+            i
+        } else {
+            let tab = Tab {
+                target,
+                mode: TabMode::Preview,
+                binary: false,
+                bookmark: None,
+            };
+            if let Some(i) = self.entries.iter().position(|t| t.mode == TabMode::Preview) {
+                self.entries[i] = tab;
+                i
+            } else {
+                self.entries.push(tab);
+                self.entries.len() - 1
+            }
+        };
+        self.drag = None;
+        self.active = Some(index);
+        self.reveal = true;
+    }
+
     pub fn open(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, path: &Path) {
         if readers.client.root.is_none() {
             return;
         }
         self.track(readers.client, readers.git.as_deref());
-        let index = self.index(Target::File(path.into()));
-        if self.active != Some(index) {
-            self.select(ctx, readers, Some(index));
+        if readers
+            .client
+            .file
+            .as_ref()
+            .is_some_and(|file| file.path == path)
+        {
+            return;
         }
+        self.remember(ctx, readers);
+        readers.close_diff();
+        self.activate_document(Target::File(path.into()));
+        self.resume(readers);
+        self.prepare_edit(ctx, readers.client, readers.preview, readers.editors);
     }
 
     pub fn open_diff(
@@ -333,8 +431,7 @@ impl Tabs {
             return;
         }
         self.remember(ctx, readers);
-        self.active = Some(self.index(Target::Diff(source, path.to_owned())));
-        self.reveal = true;
+        self.activate_document(Target::Diff(source, path.to_owned()));
     }
 
     pub fn save(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>) -> Option<DocumentTabs> {
@@ -429,6 +526,10 @@ impl Tabs {
     pub fn apply(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>, action: TabAction) {
         match action {
             TabAction::Select(index) => self.select(ctx, readers, index),
+            TabAction::Pin => {
+                self.pin();
+                self.prepare_edit(ctx, readers.client, readers.preview, readers.editors);
+            }
             TabAction::Move(from, to) => self.reorder(from, to),
             TabAction::Close(index) => {
                 if let Some(id) = self.entries[index].target.terminal_id() {
@@ -614,7 +715,9 @@ impl Tabs {
                 super::paint_close_indicator(ui, hit, unsaved, active, false);
                 continue;
             }
-            if button.clicked() && !active {
+            if button.double_clicked() && active && tab.target.terminal_id().is_none() {
+                action = Some(TabAction::Pin);
+            } else if button.clicked() && !active {
                 action = Some(TabAction::Select(Some(index)));
             }
             let path = tab.path();
@@ -626,6 +729,12 @@ impl Tabs {
                     }
                     return;
                 };
+                if tab.mode == TabMode::Preview {
+                    ui.weak(locale.text(
+                        "预览 · 双击保留标签，可编辑文件将进入编辑",
+                        "Preview · Double-click to keep the tab and edit supported files",
+                    ));
+                }
                 ui_text::multiline_label(ui, &path.to_string_lossy());
                 if let Some(root) = root {
                     ui_text::multiline_label(ui, &root.join(path).to_string_lossy());
@@ -702,13 +811,14 @@ impl Tab {
         .filter(|badge| limit - CLOSE_WIDTH - badge.size().x >= 68.0);
         let badge_width = badge.as_ref().map_or(0.0, |g| g.size().x.ceil() + 8.0);
         let padding = TITLE_OFFSET + TITLE_GAP + CLOSE_WIDTH + badge_width;
-        let title = ui_text::layout_font_rows(
+        let title = ui_text::layout_styled_rows(
             ui.ctx(),
             &self.target.label(),
             font.clone(),
             egui::Color32::PLACEHOLDER,
             limit - padding,
             1,
+            self.mode == TabMode::Preview,
         );
         TabLayout {
             width: (padding + title.size().x.ceil()).clamp(74.0, limit),

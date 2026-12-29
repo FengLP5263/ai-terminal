@@ -28,6 +28,9 @@ Native controls (require a manager with native_controls capability):
   file list [--path RELATIVE] [--offset N --limit N]
   file expand --path RELATIVE | collapse --path RELATIVE | collapse-all | refresh
   file open --path RELATIVE | close | show | read [--offset N --limit N]
+  file pin | git pin                        Keep the active preview tab. Edit supported files.
+      File and Git opens share one preview tab. Check preview_tab in file show or git diff.
+      Requires preview_tabs. file show also reports editing.
   file next | previous | first | reload | source | preview
   image fit | original | zoom --percent 5..800
   media status | play | pause | seek --seconds N | volume --percent 0..100
@@ -262,6 +265,9 @@ pub(super) fn parse(args: &mut Args) -> ApiResult<Option<(Action, usize)>> {
         ("file", "refresh") => Action::FilesRefresh,
         ("file", "open") => Action::FileOpen {
             path: args.required("path")?.into(),
+        },
+        ("file" | "git", "pin") => Action::DocumentPin {
+            diff: domain == "git",
         },
         ("file", "close") => Action::FileClose,
         ("file", "show" | "read") => Action::FileShow {

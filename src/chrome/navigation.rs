@@ -16,9 +16,9 @@ pub(crate) fn codicon(painter: &egui::Painter, center: egui::Pos2, glyph: &str, 
 pub(crate) fn preview_action(ui: &mut Ui, rect: Rect, source: &mut bool) {
     let locale = i18n::locale(ui.ctx());
     let (glyph, label) = if *source {
-        ("\u{eb28}", locale.text("预览", "Preview"))
+        ("\u{ea70}", locale.text("预览", "Preview"))
     } else {
-        ("\u{ec68}", locale.text("源码", "Source"))
+        ("\u{eac4}", locale.text("源码", "Source"))
     };
     let id = egui::Id::new("document-preview-toggle");
     let response = super::action_button(ui, rect, id, label, false, |painter, color| {

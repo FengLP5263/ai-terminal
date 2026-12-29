@@ -92,7 +92,7 @@ impl App {
                     .ok_or_else(|| ApiError::new("unavailable", "CLI is disabled"))?
                     .descriptor;
                 Ok(
-                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"im_gateway":true,"im_send_file":true,"im_routing":true,"im_current":true,"im_channels":ai_terminal::sidebar::RemoteChannel::ALL,"agent_resume":true,"native_controls":true, "settings":true,"preview_settings":true,"git_diff_layout":true,"window":true,"floating":true,"panels":true,"files":true,"git_readonly":true,"git_blocks":true,"media":true,"terminal_io":true,"session_lifecycle":true,"capture":true}}),
+                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"im_gateway":true,"im_send_file":true,"im_routing":true,"im_current":true,"im_channels":ai_terminal::sidebar::RemoteChannel::ALL,"agent_resume":true,"native_controls":true, "settings":true,"preview_settings":true,"git_diff_layout":true,"window":true,"floating":true,"panels":true,"files":true,"preview_tabs":true,"git_readonly":true,"git_blocks":true,"media":true,"terminal_io":true,"session_lifecycle":true,"capture":true}}),
                 )
             }
             Command::Receipt { id } => self
@@ -570,10 +570,58 @@ mod tests {
             .unwrap();
         assert_eq!(first["content"]["items"].as_array().unwrap().len(), 1);
         assert_eq!(first["content"]["next_offset"], 1);
+        assert_eq!(first["preview_tab"], true);
+        assert_eq!(first["editing"], false);
+        assert!(
+            app.control_native(&Action::DocumentPin { diff: true }, None, &ctx)
+                .is_err()
+        );
+        let pinned = app
+            .control_native(&Action::DocumentPin { diff: false }, None, &ctx)
+            .unwrap();
+        assert_eq!(pinned["preview_tab"], false);
+        assert_eq!(pinned["editing"], true);
         app.control_native(&Action::FileMode { source: true }, None, &ctx)
             .unwrap();
         app.control_native(&Action::FileClose, None, &ctx).unwrap();
         assert!(app.project_files.file.is_none());
+    }
+
+    #[test]
+    fn pinning_a_loading_svg_enables_source_and_preview_without_drawing() {
+        let (dir, ctx, mut app) = app();
+        std::fs::write(dir.path().join("icon.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="8"/></svg>"#).unwrap();
+        app.project_files.set_root(Some(dir.path()));
+        app.control_native(
+            &Action::FileOpen {
+                path: "icon.svg".into(),
+            },
+            None,
+            &ctx,
+        )
+        .unwrap();
+        let pinned = app
+            .control_native(&Action::DocumentPin { diff: false }, None, &ctx)
+            .unwrap();
+        assert_eq!(pinned["preview_tab"], false);
+        assert_eq!(pinned["editing"], false);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.project_files.file.as_ref().unwrap().loading {
+            app.project_files.poll();
+            app.project_view.poll_editors(&ctx, &mut app.project_files);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.project_view.editing_document(&app.project_files));
+        for source in [false, true] {
+            app.control_native(&Action::FileMode { source }, None, &ctx)
+                .unwrap();
+            assert_eq!(
+                app.project_view.editing_document(&app.project_files),
+                source
+            );
+        }
     }
 
     fn app() -> (tempfile::TempDir, egui::Context, App) {

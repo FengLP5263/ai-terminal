@@ -298,7 +298,10 @@ impl FileView {
         status
     }
 
-    pub fn poll_editors(&mut self, client: &mut FileClient) {
+    pub fn poll_editors(&mut self, ctx: &egui::Context, client: &mut FileClient) {
+        // A CLI pin can arrive before the read finishes, even while minimized.
+        self.tabs
+            .prepare_edit(ctx, client, &mut self.preview, &mut self.editors);
         self.editors.poll(client);
     }
 
@@ -1044,6 +1047,41 @@ impl FileView {
         )
     }
 
+    pub fn preview_tab(&self) -> bool {
+        self.tabs.preview_active()
+    }
+
+    /// Same operation as double-clicking the selected document tab.
+    pub fn pin_document(&mut self, ctx: &egui::Context, client: &FileClient) -> bool {
+        if !self.tabs.document_active() {
+            return false;
+        }
+        self.tabs.pin();
+        self.tabs
+            .prepare_edit(ctx, client, &mut self.preview, &mut self.editors);
+        ctx.request_repaint();
+        true
+    }
+
+    pub fn can_switch_source(&self, client: &FileClient) -> bool {
+        client
+            .file
+            .as_ref()
+            .is_some_and(|state| has_source_switch(state, self.preview_tab()))
+    }
+
+    pub fn editing_document(&self, client: &FileClient) -> bool {
+        let (Some(root), Some(file)) = (&client.root, &client.file) else {
+            return false;
+        };
+        !self.preview_tab()
+            && self
+                .editors
+                .active(root, &file.path)
+                .is_some_and(|editor| editor.unavailable().is_none())
+            && (self.preview.controls().0 || !self.can_switch_source(client))
+    }
+
     pub fn open_document(
         &mut self,
         ctx: &egui::Context,
@@ -1184,6 +1222,8 @@ impl FileView {
         if !tabs.has_tabs() {
             return false;
         }
+        tabs.prepare_edit(ui.ctx(), readers.client, readers.preview, readers.editors);
+        let preview_tab = tabs.preview_active();
         let tabbed = session.is_some() || tabs.multiple();
         let patch = readers.git.as_deref().and_then(|git| git.patch.as_ref());
         let state = readers.client.file.clone();
@@ -1192,12 +1232,7 @@ impl FileView {
         let mut switch = state.as_ref().and_then(|state| {
             let data = state.data.as_ref()?;
             readers.preview.prepare(&ctx, &state.path, data);
-            let alternate = data.html.is_some()
-                || data.markdown.is_some()
-                || (data.image.is_some()
-                    && crate::project_files::edit::is_svg(&state.path)
-                    && data.page.total_bytes <= crate::project_files::edit::MAX_EDIT_BYTES as u64);
-            alternate.then(|| readers.preview.controls().0)
+            has_source_switch(state, preview_tab).then(|| readers.preview.controls().0)
         });
         let action = if tabbed || waiting {
             tabs.show(ui, readers.client, patch, session, readers.editors)
@@ -1242,15 +1277,23 @@ impl FileView {
             if let Some(root) = &root
                 && let Some(data) = &state.data
                 && source
+                && !preview_tab
                 && can_edit(&state)
             {
                 readers.editors.open(&ctx, root, &state.path, data.stamp);
             }
-            let editing = source
+            let editing = !preview_tab
+                && source
                 && root
                     .as_ref()
                     .and_then(|root| readers.editors.active(root, &state.path))
                     .is_some_and(|editor| editor.unavailable().is_none());
+            // Keep path navigation available before an editor exists.
+            let preview_source = preview_tab
+                && tabbed
+                && source
+                && editable
+                && state.data.as_ref().is_some_and(|d| !d.content.binary);
             // Tab actions refer to the strip as drawn. Never pop an image
             // with Escape first and then apply a click to a stale tab index.
             let link = if close
@@ -1266,7 +1309,9 @@ impl FileView {
                     })) {
                 tabs.close_current(&ctx, &mut readers, false);
                 None
-            } else if editing && let Some(root) = &root {
+            } else if (editing || preview_source)
+                && let Some(root) = &root
+            {
                 if switch.is_none() && crate::project_media::html_path(&state.path) {
                     document_surface(ui);
                     chrome::document_notice(
@@ -1292,14 +1337,27 @@ impl FileView {
                     });
                 }
                 let mut picker = PathPicker::new(readers.client, readers.path_menu);
-                readers.editors.show(
-                    ui,
-                    root,
-                    &state.path,
-                    tabbed || switch.is_some(),
-                    navigation_switch.as_mut(),
-                    &mut picker,
-                );
+                if editing {
+                    readers.editors.show(
+                        ui,
+                        root,
+                        &state.path,
+                        tabbed || switch.is_some(),
+                        navigation_switch.as_mut(),
+                        &mut picker,
+                    );
+                } else if let Some(data) = &state.data {
+                    document_surface(ui);
+                    edit::preview_navigation(
+                        ui,
+                        root,
+                        &state.path,
+                        navigation_switch.as_mut(),
+                        &mut picker,
+                    );
+                    ui.style_mut().override_font_id = Some(font(ui));
+                    readers.preview.show_source(ui, data);
+                }
                 picker
                     .selected
                     .map(|path| crate::project_preview::DocumentLink { path, anchor: None })
@@ -1369,6 +1427,17 @@ impl FileView {
         }
         true
     }
+}
+
+fn has_source_switch(state: &crate::project_files::FileState, preview: bool) -> bool {
+    state.data.as_ref().is_some_and(|data| {
+        data.html.is_some()
+            || data.markdown.is_some()
+            || (!preview
+                && data.image.is_some()
+                && crate::project_files::edit::is_svg(&state.path)
+                && can_edit(state))
+    })
 }
 
 fn can_edit(state: &crate::project_files::FileState) -> bool {

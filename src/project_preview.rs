@@ -485,22 +485,7 @@ impl View {
                     ),
                 );
             }
-            if data.content.lines.is_empty() {
-                chrome::document_placeholder(
-                    ui,
-                    locale.text("文件内容为空。", "File is empty."),
-                    chrome::SECONDARY,
-                    None,
-                );
-            } else {
-                crate::git_ui::diff::body(
-                    ui,
-                    &data.content,
-                    ("project-document", self.reading_view),
-                    true,
-                    &mut self.selection,
-                );
-            }
+            self.show_source(ui, data);
         }
         // Apply requests only after rendering the immutable worker result.
         if previous {
@@ -511,6 +496,25 @@ impl View {
         }
         self.pending_link.take()
     }
+    pub(crate) fn show_source(&mut self, ui: &mut egui::Ui, data: &Document) {
+        if data.content.lines.is_empty() {
+            chrome::document_placeholder(
+                ui,
+                i18n::tr(ui.ctx(), "文件内容为空。", "File is empty."),
+                chrome::SECONDARY,
+                None,
+            );
+        } else {
+            crate::git_ui::diff::body(
+                ui,
+                &data.content,
+                ("project-document", self.reading_view),
+                true,
+                &mut self.selection,
+            );
+        }
+    }
+
     fn show_rich_document(&mut self, ui: &mut egui::Ui, path: &Path) {
         ui.style_mut().override_font_id = None;
         // The Markdown right inset can accommodate the floating scrollbar.

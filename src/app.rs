@@ -1291,7 +1291,7 @@ impl App {
             }
         }
         self.receive_events(ctx);
-        self.project_view.poll_editors(&mut self.project_files);
+        self.project_view.poll_editors(ctx, &mut self.project_files);
         self.poll_control(ctx);
         self.gateway
             .tick(&mut self.sessions, ctx, self.bridge.as_ref());
@@ -4534,6 +4534,7 @@ Send-State 'state=clear'; Wait-Step 5
                 None,
                 std::path::Path::new(path),
             );
+            assert!(app.project_view.pin_document(&ctx, &app.project_files));
         }
         for scale in [0.97, 1.33] {
             app.set_ui_scale(scale, &ctx);
@@ -4604,9 +4605,10 @@ Send-State 'state=clear'; Wait-Step 5
         .unwrap();
         app.project_view
             .open_document(&ctx, &mut app.project_files, None, path);
+        assert!(app.project_view.pin_document(&ctx, &app.project_files));
         let mut frame = |events| {
             app.project_files.poll();
-            app.project_view.poll_editors(&mut app.project_files);
+            app.project_view.poll_editors(&ctx, &mut app.project_files);
             ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
