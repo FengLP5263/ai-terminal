@@ -10,7 +10,7 @@
 
 网页缩放需要 `web_zoom`。用 `web zoom 125` 将当前网页设为 125%，范围为 25% 到 500%。`web zoom 100` 恢复原始比例。用 `web show` 核对 `zoom_percent`。
 
-`web clear-address` 需要 `web_clear_address`，清空并聚焦地址栏，保留当前网页。用 `web show` 核对 `address_empty` 和 `url`。
+`web clear-address` 需要 `web_clear_address`，清空并聚焦地址栏，保留当前网页。窗口在后台时保持空白，回到前台后聚焦地址栏。用 `web show` 核对 `address_empty` 和 `url`。
 
 每个会话的文件和 Git 差异共用一个只读预览标签。先用 `ai-terminal-cli instance capabilities` 确认 `capabilities.preview_tabs=true`。用 `file show` 或 `git diff` 核对路径和 `preview_tab`。要保留当前标签，执行 `ai-terminal-cli file pin` 或 `ai-terminal-cli git pin`，相当于双击标签。文件加载完成后用 `file show` 查看 `editing`。可编辑文件进入源码编辑。对于 Markdown、HTML 和已保留的文本 SVG，可用 `file source` 与 `file preview` 切换显示。位图、PDF 和差异保持只读。当前标签类型不匹配时返回 `not_found`。旧管理器沿用原来的打开行为，无需执行 pin。
 

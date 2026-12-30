@@ -312,6 +312,7 @@ impl Page {
                 return false;
             }
             self.editing = false;
+            self.focus = false;
             self.invalid = false;
             return true;
         }
@@ -323,6 +324,7 @@ impl Page {
         }
         self.invalid = false;
         self.editing = false;
+        self.focus = false;
         #[cfg(windows)]
         if let Some(host) = &self.host {
             host.reload();
@@ -464,7 +466,9 @@ impl Page {
                 chrome::SECONDARY,
             );
         }
-        if self.focus {
+        // A CLI request can arrive while Windows has another app in front.
+        // Wait for foreground focus before treating a blur as cancellation.
+        if self.focus && bar.input(|i| i.focused) {
             field.request_focus();
             self.focus = false;
         }
@@ -549,7 +553,11 @@ impl Page {
                 self.editing = true;
                 field.request_focus();
             }
-        } else if self.editing && !field.has_focus() && !bar.input(|i| i.pointer.any_down()) {
+        } else if self.editing
+            && !self.focus
+            && !field.has_focus()
+            && !bar.input(|i| i.pointer.any_down())
+        {
             // Clicking Go blurs the field on press. Keep its draft until release.
             self.editing = false;
             self.invalid = false;
@@ -815,6 +823,42 @@ mod tests {
                 page.nav.zoom_step(-1);
                 assert_eq!(page.nav.zoom.get(), 25);
             }
+        }
+    }
+
+    #[test]
+    fn clear_address_in_background_survives_until_the_window_regains_focus() {
+        for language in [Language::ZhCn, Language::En] {
+            let ctx = Context::default();
+            crate::appearance::setup(&ctx);
+            i18n::apply(&ctx, language);
+            ctx.set_zoom_factor(1.1);
+            let url = "https://example.com/".to_string();
+            let mut page = Page::new(&ctx, Some(url.clone()));
+            let frame = |page: &mut Page, focused, events| {
+                let _ = ctx.run_ui(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(540., 300.))),
+                        focused,
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| page.show(ui),
+                );
+            };
+            frame(&mut page, false, vec![]);
+            page.clear_address();
+            for focused in [false, false, true, true] {
+                frame(&mut page, focused, vec![]);
+                assert_eq!(page.status()["address_empty"], true);
+                assert_eq!(page.url(), url);
+            }
+            frame(&mut page, true, vec![Event::Text("localhost:3001".into())]);
+            assert_eq!(page.draft, "localhost:3001");
+            ctx.memory_mut(|m| m.surrender_focus(page.address_id()));
+            frame(&mut page, true, vec![]);
+            assert_eq!(page.status()["address_empty"], false);
+            assert_eq!(page.url(), url);
         }
     }
 

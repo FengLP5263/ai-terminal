@@ -10,7 +10,7 @@ Check `instance capabilities` first. If `web_tabs` is missing, report that the m
 
 Page zoom requires `web_zoom`. Use `web zoom 125` to set the active page to 125% (range 25–500). Reset with `web zoom 100`. Check `zoom_percent` in `web show`.
 
-`web clear-address` requires `web_clear_address`. It clears and focuses the address field while keeping the page open. Check `address_empty` and `url` with `web show`.
+`web clear-address` requires `web_clear_address`. It clears and focuses the address field while keeping the page open. In the background, the field stays empty and receives focus when the window returns to the foreground. Check `address_empty` and `url` with `web show`.
 
 Files and Git diffs share one read-only preview tab per session. Check `capabilities.preview_tabs=true` with `ai-terminal-cli instance capabilities` first. Verify the path and `preview_tab` with `file show` or `git diff`. Use `ai-terminal-cli file pin` or `ai-terminal-cli git pin` to keep the selected tab, just like a double-click. Check `editing` in `file show` after loading. Editable files open in the source editor. Use `file source` and `file preview` to switch views for Markdown, HTML and pinned text SVGs. Raster images, PDFs and diffs stay read-only. A mismatched tab returns `not_found`. On older managers, skip pinning and use their existing open behavior.
 

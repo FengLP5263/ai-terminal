@@ -77,7 +77,7 @@ ai-terminal-cli settings show
 - [设置与窗口](../skills/ai-terminal/references/settings.md)：全部可见设置、浮窗开关／透明度／边框／缩放／位置，侧栏收起、完全隐藏与恢复，窗口状态和截图。
 - 网页标签需要 `web_tabs`。在选中的会话中用 `web open [URL]` 新建，`web list` 查看标签 ID，`web select ID` 切换，`web close [ID]` 关闭。用 `web navigate URL`、`web back`、`web forward`、`web reload` 操作当前网页，再用 `web show` 查询实际地址、标题、加载状态和前进后退能力。
 - 网页缩放需要 `web_zoom`。用 `web zoom 125` 将当前网页设为 125%，范围为 25% 到 500%。`web zoom 100` 恢复原始比例。用 `web show` 核对 `zoom_percent`。
-- `web clear-address` 需要 `web_clear_address`，清空并聚焦地址栏，保留当前网页。用 `web show` 核对 `address_empty` 和 `url`。
+- `web clear-address` 需要 `web_clear_address`，清空并聚焦地址栏，保留当前网页。窗口在后台时保持空白，回到前台后聚焦地址栏。用 `web show` 核对 `address_empty` 和 `url`。
 - [文件／Git／媒体](../skills/ai-terminal/references/viewing.md)：惰性文件树、分页阅读、PDF 只读预览、HTML 交互预览、Markdown 渲染、图片缩放、音视频播放、Git 差异和按块操作。用 `git blocks` 查询块编号和版本，再用 `git stage-block`、`git unstage-block` 或 `git restore-block` 操作指定块。还原会修改工作区，需明确授权并传入 `--force`。
 - [终端交互](../skills/ai-terminal/references/terminal.md)：显式视口读取、文字／按键／本地滚动、停止／重启和未读确认。
 
