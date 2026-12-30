@@ -13,6 +13,7 @@ mod native;
 #[cfg(windows)]
 pub use native::finish_webview_cleanup;
 mod resources;
+pub(crate) mod web;
 
 #[derive(Default)]
 pub(super) struct Preview {
@@ -34,6 +35,19 @@ enum Mode {
     #[cfg(windows)]
     Live(native::Host),
     Failed,
+}
+
+fn unobstructed(ctx: &Context, area: Rect) -> bool {
+    !egui::Popup::is_any_open(ctx)
+        && !ctx.memory(|memory| {
+            memory.top_modal_layer().is_some()
+                || memory.areas().visible_layer_ids().iter().any(|layer| {
+                    matches!(layer.order, egui::Order::Middle | egui::Order::Foreground)
+                        && memory
+                            .area_rect(layer.id)
+                            .is_some_and(|window| window.intersects(area))
+                })
+        })
 }
 
 impl View {
@@ -84,16 +98,7 @@ impl View {
             self.stop_interactive();
             return false;
         };
-        let visible = !egui::Popup::is_any_open(ctx)
-            && !ctx.memory(|memory| {
-                memory.top_modal_layer().is_some()
-                    || memory.areas().visible_layer_ids().iter().any(|layer| {
-                        matches!(layer.order, egui::Order::Middle | egui::Order::Foreground)
-                            && memory
-                                .area_rect(layer.id)
-                                .is_some_and(|window| window.intersects(area))
-                    })
-            });
+        let visible = unobstructed(ctx, area);
         #[cfg(windows)]
         if let Mode::Starting {
             root,

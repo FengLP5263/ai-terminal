@@ -12,6 +12,7 @@ mod image;
 mod interactive;
 #[cfg(windows)]
 pub use interactive::finish_webview_cleanup;
+pub(crate) use interactive::web;
 mod markdown;
 mod pdf;
 use std::{
@@ -138,6 +139,17 @@ impl View {
             self.text_layout.reset_measurements();
             self.source = source;
         }
+    }
+
+    // A restored editor can draw its existing draft before the fresh disk
+    // read completes. Its bookmark already has the source wrapping choice.
+    pub(crate) fn pending_source_wrap(&self, path: &Path) -> bool {
+        self.reading_location.as_ref().is_some_and(|(current, _)| {
+            current == path
+                && self
+                    .wrap
+                    .unwrap_or_else(|| project_media::markdown_path(path))
+        })
     }
 
     pub fn word_wrap(&self, data: &Document) -> Option<bool> {

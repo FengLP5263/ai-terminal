@@ -8,6 +8,8 @@ Alacritty parser and ConPTY backend; a pinned MIT egui_term snapshot provides th
 input and rendering widget. Local performance/input patches are documented beside it.
 
 The terminal, main interface and static preview remain native. Displaying a supported local HTML page automatically creates a system WebView2 child window. Closing the preview releases it. Agent processes and memory use remain independent.
+
+Session web tabs also use system WebView2 on demand. The native UI draws tabs and the address bar. WebView2 handles rendering, scripts and navigation history.
 Measure the release binary before making performance claims.
 
 ## Hot path

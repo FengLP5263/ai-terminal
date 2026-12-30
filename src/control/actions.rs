@@ -111,9 +111,31 @@ impl SettingsPatch {
     }
 }
 
+pub const WEB_ZOOM: std::ops::RangeInclusive<u16> = 25..=500;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case")]
+pub enum WebAction {
+    Open { url: Option<String> },
+    Navigate { url: String },
+    ClearAddress,
+    Zoom { percent: u16 },
+    Show,
+    List,
+    Back,
+    Forward,
+    Reload,
+    Select { id: uuid::Uuid },
+    Close { id: Option<uuid::Uuid> },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
+    Web {
+        #[serde(flatten)]
+        command: WebAction,
+    },
     SettingsShow,
     SettingsSet {
         patch: SettingsPatch,
@@ -292,7 +314,9 @@ impl Action {
     pub fn mutates(&self) -> bool {
         !matches!(
             self,
-            Self::SettingsShow
+            Self::Web {
+                command: WebAction::List | WebAction::Show
+            } | Self::SettingsShow
                 | Self::Fonts
                 | Self::WindowShow
                 | Self::CaptureStatus

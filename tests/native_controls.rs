@@ -253,6 +253,18 @@ fn newer_cli_preflights_old_manager_without_sending_a_native_mutation() {
             serde_json::json!({"capabilities":{"native_controls":true,"files":true}}),
         ),
         (
+            vec!["web", "clear-address"],
+            serde_json::json!({"capabilities":{"native_controls":true,"web_tabs":true}}),
+        ),
+        (
+            vec!["web", "zoom", "125"],
+            serde_json::json!({"capabilities":{"native_controls":true,"web_tabs":true}}),
+        ),
+        (
+            vec!["web", "open", "localhost:3000"],
+            serde_json::json!({"capabilities":{"native_controls":true,"files":true}}),
+        ),
+        (
             vec!["file", "pin"],
             serde_json::json!({"capabilities":{"native_controls":true,"files":true}}),
         ),
@@ -343,4 +355,54 @@ fn file_wrap_and_json_commands_validate_inputs() {
     assert!(parse(&["file", "wrap", "--enabled", "sometimes"]).is_err());
     assert!(parse(&["file", "fold", "--line", "0"]).is_err());
     assert!(parse(&["file", "unfold"]).is_err());
+}
+
+#[test]
+fn web_commands_round_trip_through_the_native_wire_protocol() {
+    let id = "1864034d-d205-4c6d-a706-e09aeff82eb1";
+    for words in [
+        &["open"][..],
+        &["open", "https://example.com/"],
+        &["navigate", "localhost:3000"],
+        &["clear-address"],
+        &["zoom", "125"],
+        &["zoom", "25"],
+        &["zoom", "500"],
+        &["show"],
+        &["select", id],
+        &["close"],
+        &["close", id],
+        &["back"],
+        &["forward"],
+        &["reload"],
+        &["list"],
+    ] {
+        let action = parse(&[&["web"][..], words].concat()).unwrap();
+        assert!(matches!(action, Action::Web { .. }));
+        assert_eq!(action.mutates(), !matches!(words[0], "list" | "show"));
+        assert_eq!(action.cache_receipt(), action.mutates());
+        let request = control::Request {
+            schema_version: 1,
+            request_id: id.into(),
+            caller_session: None,
+            action: control::Command::Native { action },
+        };
+        let bytes = serde_json::to_vec(&request).unwrap();
+        let parsed: control::Request = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(serde_json::to_vec(&parsed).unwrap(), bytes);
+    }
+    for words in [
+        &["navigate"][..],
+        &["zoom"],
+        &["clear-address", "extra"],
+        &["zoom", "24"],
+        &["zoom", "501"],
+        &["zoom", "abc"],
+        &["select"],
+        &["close", "bad-id"],
+        &["list", id],
+        &["open", "a", "b"],
+    ] {
+        assert!(parse(&[&["web"][..], words].concat()).is_err());
+    }
 }

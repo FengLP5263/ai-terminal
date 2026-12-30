@@ -1,6 +1,6 @@
 ---
 name: ai-terminal
-description: "用户要求发送、回传或重发图片和文件时，通过 ai-terminal-cli 查询当前 IM 请求并显式投递。也用于管理 AI Terminal 的远程对话、会话路由、团队、设置、浮窗、文件、Git 差异与按块操作、媒体和终端交互。"
+description: "用户要求发送、回传或重发图片和文件时，通过 ai-terminal-cli 查询当前 IM 请求并显式投递。也用于管理 AI Terminal 的远程对话、会话路由、团队、设置、浮窗、网页标签、文件、Git 差异与按块操作、媒体和终端交互。"
 ---
 
 # AI Terminal 会话与团队
@@ -8,6 +8,8 @@ description: "用户要求发送、回传或重发图片和文件时，通过 ai
 简体中文 | [English](SKILL.en.md)
 
 通过管理器执行操作，让界面与保存的数据同步。需要支持管理 CLI 的 Windows 版本；0.13.0 及以前没有此接口。命令默认输出 UTF-8 JSON，可显式加 `--json`。
+
+用户要求在 AI Terminal 打开网页时，先检查 `web_tabs` 并确认当前选中的会话。用 `ai-terminal-cli web open "URL"` 新建标签，再用 `ai-terminal-cli web show` 核对页面状态。详见[查看命令](references/viewing.md)。 缩放网页时先检查 `web_zoom`，再用 `ai-terminal-cli web zoom 125` 设置比例并核对 `zoom_percent`。 `web clear-address` 需要 `web_clear_address`，清空并聚焦地址栏，保留当前网页。用 `web show` 核对 `address_empty` 和 `url`。
 
 本技能的独立版本、最低 CLI 版本和来源见 [version.json](version.json)。先核对实例能力；技能更新不会给正在运行的旧管理器增加接口。
 查看长行或 JSON 时，先检查 `word_wrap` 和 `json_preview` 能力。用 `file show` 确认当前视图，`file formatted` 读格式化结果，`file folds` 查折叠行号，`file read` 读原文。详见[查看命令](references/viewing.md)。

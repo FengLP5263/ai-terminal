@@ -86,11 +86,12 @@ Click an underlined project path in the terminal to open the file. Drag to selec
 | --- | --- |
 | Source and configuration | Edit text with syntax highlighting and indentation guides. Press `Ctrl+S` to save. A dot on the tab marks unsaved changes. |
 | Markdown | Switch between source and preview, jump to or fold sections and view tables, local images, code blocks and offline math. |
+| Web tabs | Select the globe in the session toolbar and enter an address, or Ctrl+click an HTTP(S) link in the terminal. Each tab has Back, Forward and Reload controls. |
 | HTML | Trusted pages open directly in interactive preview with online resources. Switch to source or open in your default browser. |
 | PDFs and images | Scroll continuously through PDFs, jump to pages and zoom. Fit images to the window, inspect actual size and see transparent areas. |
 | Audio and video | Play media and resume from your previous position when you return. Format support depends on Windows codecs. |
 
-The main window uses Rust, egui and ConPTY. HTML previews use the system WebView2 Runtime on demand. The installer ships no browser engine. **Open only trusted HTML files. Scripts run automatically and can send data to external servers.**
+The main window uses Rust, egui and ConPTY. Web tabs and local HTML previews use the system WebView2 Runtime on demand. The installer ships no browser engine. **Open only trusted HTML files. Scripts run automatically and can send data to external servers.**
 
 [Files and editing](docs/files.en.md) · [Markdown example](assets/readme/markdown-preview.en.png) · [Image example](assets/readme/image-preview.en.png) · [Git panel](docs/git.en.md) · [Commit history example](assets/readme/git-history.en.png)
 

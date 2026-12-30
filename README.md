@@ -86,11 +86,12 @@ codex
 | --- | --- |
 | 源码与配置 | 编辑文本、查看高亮和缩进，按 `Ctrl+S` 保存。标签圆点表示有未保存的修改。 |
 | Markdown | 在源码和预览之间切换，按章节跳转或折叠，查看表格、项目插图、代码块及离线数学公式。 |
+| 网页 | 点击会话顶栏的地球图标输入网址，或按住 Ctrl 单击终端中的 HTTP(S) 链接。在网页标签中前进、后退或刷新。 |
 | HTML | 可信页面打开后可直接操作并加载在线资源。可随时切换到源码，也可在默认浏览器中打开。 |
 | PDF 与图片 | 连续阅读 PDF、跳页和缩放。图片支持适应窗口、原尺寸和透明背景查看。 |
 | 音频与视频 | 直接播放，切回标签后可从上次位置继续。格式支持取决于 Windows 解码器。 |
 
-主界面使用 Rust、egui 和 ConPTY。预览本地 HTML 时按需调用系统 WebView2，安装包不捆绑浏览器内核。**页面会自动执行脚本并可向外部发送数据，请只打开可信的 HTML。**
+主界面使用 Rust、egui 和 ConPTY。网页标签和本地 HTML 预览按需调用系统 WebView2，安装包不捆绑浏览器内核。**页面会自动执行脚本并可向外部发送数据，请只打开可信的 HTML。**
 
 [文件与编辑说明](docs/files.md) · [Markdown 示例](assets/readme/markdown-preview.png) · [图片示例](assets/readme/image-preview.png) · [Git 面板说明](docs/git.md) · [提交历史示例](assets/readme/git-history.png)
 

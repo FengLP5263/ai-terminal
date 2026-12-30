@@ -6,6 +6,8 @@
 
 [查看参考](../skills/ai-terminal/references/viewing.md)说明如何用现有文件命令打开 PDF 或 HTML 文件、确认预览类型。页面内容和交互留在原生窗口。
 
+Skill 0.29.0 增加网页标签操作。检查 `web_tabs` 后，用 `web open` 打开指定网址，使用 `web show` 查看跳转后的地址和状态。
+
 ## 安装
 
 将整个 ai-terminal 文件夹放到所用 Agent 的技能目录中，保留 references 和 agents 子目录。支持项目级 .agents/skills 的 Agent 可放在 `<项目>/.agents/skills/ai-terminal/`；其他 Agent 使用其自身规定的技能目录。不要只复制入口文件，也不要放进 AI Terminal 的用户数据目录。无需修改用户 hook、认证或模型配置。

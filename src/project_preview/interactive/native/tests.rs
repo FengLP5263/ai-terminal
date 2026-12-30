@@ -7,6 +7,17 @@ use std::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 struct Parent(windows_sys::Win32::Foundation::HWND);
+impl raw_window_handle::HasWindowHandle for Parent {
+    fn window_handle(
+        &self,
+    ) -> std::result::Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError>
+    {
+        let raw =
+            raw_window_handle::Win32WindowHandle::new(NonZeroIsize::new(self.0 as isize).unwrap());
+        // SAFETY: the private parent outlives this borrowed handle.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw.into()) })
+    }
+}
 impl Drop for Parent {
     fn drop(&mut self) {
         // SAFETY: this private hidden window belongs to this test thread.
@@ -16,6 +27,7 @@ impl Drop for Parent {
     }
 }
 
+#[track_caller]
 fn wait_for<T>(host: &Host, mut poll: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + TIMEOUT;
     loop {
@@ -222,6 +234,87 @@ fn webview_loads_external_scripts_and_api_by_default() {
                     .any(|req| req.starts_with(&format!("GET {path} ")))
             );
         }
+    }
+    // A web tab uses the same STA machinery but no project resource mapping.
+    {
+        let nav = Navigation::new(&ctx, Some(format!("{base}/api")));
+        let host = Host::website(&ctx, hwnd, nav.clone()).unwrap();
+        wait_for(&host, || host.ready().then_some(()));
+        expect(
+            &host,
+            "document.body && document.body.innerText.includes('api-ok')",
+        );
+        let initial = evaluate(&host, "window.devicePixelRatio")
+            .parse::<f64>()
+            .unwrap();
+        let app_scale = ctx.zoom_factor();
+        assert!(nav.set_zoom(150));
+        expect(
+            &host,
+            &format!("Math.abs(window.devicePixelRatio / {initial} - 1.5) < 0.02"),
+        );
+        assert_eq!(ctx.zoom_factor(), app_scale);
+        // SAFETY: inspect only the controller created on this private STA.
+        unsafe {
+            let controller = &host.0.browser.get().unwrap().controller;
+            let mut enabled = BOOL::default();
+            controller
+                .CoreWebView2()
+                .unwrap()
+                .Settings()
+                .unwrap()
+                .IsZoomControlEnabled(&mut enabled)
+                .unwrap();
+            assert!(enabled.as_bool());
+            let mut factor = 0.;
+            controller.ZoomFactor(&mut factor).unwrap();
+            assert!((factor - 1.5).abs() < 0.01);
+        }
+        nav.zoom_step(0);
+        expect(
+            &host,
+            &format!("Math.abs(window.devicePixelRatio / {initial} - 1) < 0.02"),
+        );
+        evaluate(
+            &host,
+            "document.title='Web tab'; history.pushState({}, '', '/second')",
+        );
+        wait_for(&host, || {
+            (nav.title.borrow().as_str() == "Web tab"
+                && *nav.url.borrow() == format!("{base}/second")
+                && host.can_go_back())
+            .then_some(())
+        });
+        host.back();
+        wait_for(&host, || {
+            (*nav.url.borrow() == format!("{base}/api") && host.can_go_forward()).then_some(())
+        });
+        crate::window_frame::apply_dark(&parent);
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus};
+        // SAFETY: only the private test STA and its own WebView2 are involved.
+        unsafe {
+            host.0
+                .browser
+                .get()
+                .unwrap()
+                .controller
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+                .unwrap();
+            wait_for(&host, || (IsChild(parent.0, GetFocus()) != 0).then_some(()));
+            assert_eq!(GetActiveWindow(), parent.0);
+            let web_focus = GetFocus();
+            SendMessageW(parent.0, WM_MOUSEMOVE, 0, (18 << 16) | 200);
+            assert_eq!(GetFocus(), web_focus, "hover must leave the page focused");
+            SendMessageW(parent.0, WM_LBUTTONDOWN, 1, (18 << 16) | 200);
+            SendMessageW(parent.0, WM_LBUTTONUP, 0, (18 << 16) | 200);
+            assert_eq!(
+                GetFocus(),
+                parent.0,
+                "clicking the native address bar must return keyboard focus to the parent"
+            );
+        }
+        host.hide();
+        assert!(!host.0.visible.get());
     }
     drop(stop);
     server.join().unwrap();

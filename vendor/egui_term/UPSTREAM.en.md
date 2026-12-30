@@ -1,5 +1,7 @@
 # egui_term upstream and local patches
 
+With `capture_path_link` enabled, Ctrl+clicking an HTTP(S) link returns the target to the host for a web tab in the current session. Other schemes keep their existing behavior.
+
 For a WeChat turn, input_revision detects intervening input without recording bytes. recent_rows reads up to 512 rows and 131,072 cells before Kimi submission and after completion, preserving the viewport and selection. The application checks the echoed prompt and final answer layout.
 
 Unreleased support for Codex thread identifiers in native terminal titles. Preserve a full UUID or its truncated prefix alongside the optional conversation name and project after native identification. Resolve the identifier against the shared service in the host.

@@ -255,6 +255,23 @@ impl App {
     ) -> ApiResult<Value> {
         use egui::ViewportCommand as V;
         match action {
+            Action::Web { command } => {
+                if self.active.is_none() {
+                    return Err(ApiError::new("no_session", "Select a session first"));
+                }
+                let result = self.project_view.web_action(
+                    ctx,
+                    &mut self.project_files,
+                    self.git.as_mut(),
+                    command,
+                )?;
+                if action.mutates() {
+                    self.terminal_focus_pending = !self.project_view.document_active();
+                    self.sync_visibility();
+                    ctx.request_repaint();
+                }
+                Ok(result)
+            }
             Action::SettingsShow => Ok(self.native_settings()),
             Action::SettingsSet { patch } => {
                 let mut p = patch.apply(self.preferences)?;

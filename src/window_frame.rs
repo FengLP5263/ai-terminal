@@ -57,11 +57,14 @@ pub fn apply_dark(window: &impl HasWindowHandle) -> bool {
             return false;
         };
         let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-        set_dark_attribute(hwnd)
-            && unsafe {
-                windows_sys::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(theme_changed), 1, 0)
-                    != 0
-            }
+        // Keyboard focus handoff must also work when DWM rejects the theme.
+        let dark = set_dark_attribute(hwnd);
+        // SAFETY: the main window belongs to this UI thread and the callback
+        // removes itself on WM_NCDESTROY.
+        let installed = unsafe {
+            windows_sys::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(frame_message), 1, 0)
+        };
+        dark && installed != 0
     }
     #[cfg(not(windows))]
     {
@@ -103,7 +106,7 @@ fn set_dark_attribute(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
 }
 
 #[cfg(windows)]
-unsafe extern "system" fn theme_changed(
+unsafe extern "system" fn frame_message(
     hwnd: windows_sys::Win32::Foundation::HWND,
     message: u32,
     wparam: usize,
@@ -115,7 +118,20 @@ unsafe extern "system" fn theme_changed(
     // The OS owns the callback lifetime; no App pointer or allocation is retained.
     if message == WM_NCDESTROY {
         unsafe {
-            RemoveWindowSubclass(hwnd, Some(theme_changed), id);
+            RemoveWindowSubclass(hwnd, Some(frame_message), id);
+        }
+    } else if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetActiveWindow, GetFocus, SetFocus,
+        };
+        // WebView2 can keep the keyboard even after a click in the parent.
+        // Restore it before winit forwards the press to egui. Clicks inside
+        // the page go to its child HWND and never pass through this branch.
+        // SAFETY: only reclaim focus from this active window's own child.
+        unsafe {
+            if GetActiveWindow() == hwnd && IsChild(hwnd, GetFocus()) != 0 {
+                SetFocus(hwnd);
+            }
         }
     }
     let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };

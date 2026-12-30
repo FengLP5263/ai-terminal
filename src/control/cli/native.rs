@@ -5,6 +5,11 @@ use std::{io::Read, path::PathBuf};
 pub const HELP: &str = r#"
 Native controls (require a manager with native_controls capability):
   instance capabilities                    Discover supported native domains
+  web open [URL] | navigate URL           Open a new tab or navigate the current one (web_tabs)
+  web list | show | select ID | close [ID]  Web tabs in the current session
+  web clear-address                        Clear and focus the address field without navigating
+  web zoom PERCENT                         Set page zoom 25..500, reset with 100 (web_zoom)
+  web back | forward | reload              Navigate the selected web tab
   settings show | fonts | reset
   settings set [--language system|zh_cn|en] [--font FONT_ID] [--scale 50..250]
       [--sidebar-collapsed true|false] [--sidebar-hidden true|false] [--sidebar-width 190..420]
@@ -194,6 +199,53 @@ pub(super) fn parse(args: &mut Args) -> ApiResult<Option<(Action, usize)>> {
         .to_owned();
     let mut count = 2;
     let action = match (domain.as_str(), verb.as_str()) {
+        ("web", op) => {
+            let arg = args.words.get(2);
+            let id = |s: &String| {
+                s.parse::<uuid::Uuid>()
+                    .map_err(|_| invalid("Expected a web tab ID"))
+            };
+            let command = match op {
+                "open" => {
+                    count += usize::from(arg.is_some());
+                    WebAction::Open { url: arg.cloned() }
+                }
+                "navigate" => {
+                    count = 3;
+                    WebAction::Navigate {
+                        url: arg.ok_or_else(|| invalid("Expected a URL"))?.clone(),
+                    }
+                }
+                "select" => {
+                    count = 3;
+                    WebAction::Select {
+                        id: id(arg.ok_or_else(|| invalid("Expected a web tab ID"))?)?,
+                    }
+                }
+                "close" => {
+                    count += usize::from(arg.is_some());
+                    WebAction::Close {
+                        id: arg.map(id).transpose()?,
+                    }
+                }
+                "zoom" => {
+                    count = 3;
+                    let percent = arg
+                        .and_then(|s| s.parse().ok())
+                        .filter(|p| WEB_ZOOM.contains(p))
+                        .ok_or_else(|| invalid("Expected a web zoom percentage from 25 to 500"))?;
+                    WebAction::Zoom { percent }
+                }
+                "clear-address" => WebAction::ClearAddress,
+                "list" => WebAction::List,
+                "show" => WebAction::Show,
+                "back" => WebAction::Back,
+                "forward" => WebAction::Forward,
+                "reload" => WebAction::Reload,
+                _ => return Err(invalid("Unknown web command")),
+            };
+            Action::Web { command }
+        }
         ("settings", "show") | ("floating", "status") => Action::SettingsShow,
         ("settings", "fonts") => Action::Fonts,
         ("settings", "reset") => Action::SettingsReset,

@@ -20,6 +20,14 @@ Drag a file, Git diff or terminal tab. It follows the pointer while neighboring 
 
 Type `exit` in a manual terminal or confirm its close button to end that terminal and its child processes. Closing a session ends all its terminals. Tab order and running commands last only for the current app run.
 
+## Open a web page
+
+Select the globe in the session toolbar, type an address and press Enter or click the right arrow. Try `example.com` or `localhost:3000`. A bare domain defaults to HTTPS. Localhost, IPv4 addresses and `[::1]` default to HTTP. Ctrl+click an HTTP(S) link in the main terminal or an additional shell to open a new web tab in this session.
+
+New tabs show a hint only in the address bar. Click × inside the address bar to clear it and enter a new URL. The current page stays open. Leaving the field without submitting restores its URL. Use Ctrl+wheel over the page or Ctrl+plus and Ctrl+minus in the page or address bar. A percentage appears beside the address when zoom differs from 100%. Click it or press Ctrl+0 to reset. Window and other tab scales stay unchanged.
+
+The address bar follows redirects. Click it and press Ctrl+A to replace the full address, then press Enter. Use Back and Forward on the left and Reload on the right side of the address bar. Switching tabs or sessions preserves the page and its history. Closing a tab releases its temporary WebView2 environment. Pages do not reopen after an app restart. Web tabs have no access to the local HTML preview's project file handler. Downloads and permission requests such as camera access are disabled.
+
 ## Projects and updates
 
 The browser uses an available Git repository root, falling back to the current session's working directory. Ordinary folders need no Git installation. Switching sessions resets the file tree and search even when both sessions share a directory. Moving within a repository in the same session retains its project root.

@@ -6,6 +6,8 @@ The user-facing [skills/ai-terminal](../skills/ai-terminal/SKILL.en.md) is separ
 
 The [viewing reference](../skills/ai-terminal/references/viewing.en.md) covers opening a PDF or HTML file and checking the preview type with existing file commands. Page content and interaction stay in the native window.
 
+Skill 0.29.0 adds web tabs. Check `web_tabs`, open the requested URL with `web open` and verify the resulting address and state with `web show`.
+
 ## Install
 
 Copy the entire ai-terminal folder into your Agent's skill directory, retaining references and agents. Agents supporting project-local .agents/skills can use `<project>/.agents/skills/ai-terminal/`; other Agents use their documented directory. Do not copy only the entry file or put it in AI Terminal's data directory. No user hooks, authentication or model configuration changes are needed.

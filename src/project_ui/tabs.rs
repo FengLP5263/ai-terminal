@@ -35,6 +35,7 @@ fn tab_icon(rect: egui::Rect) -> egui::Rect {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 enum Target {
+    Web(Box<crate::project_preview::web::Page>),
     File(PathBuf),
     Diff(PatchSource, String),
     Terminal {
@@ -55,6 +56,7 @@ impl Target {
 
     fn label(&self) -> std::borrow::Cow<'_, str> {
         let path = match self {
+            Self::Web(page) => return page.label().into(),
             Self::File(path) => path.as_path(),
             Self::Diff(_, path) => Path::new(path),
             Self::Terminal {
@@ -158,12 +160,130 @@ impl Tabs {
         *self = Self::default();
     }
 
+    pub fn active_web(&mut self) -> Option<&mut crate::project_preview::web::Page> {
+        match &mut self.entries[self.active?].target {
+            Target::Web(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    fn hide_web(&mut self) {
+        if let Some(page) = self.active_web() {
+            page.hide();
+        }
+    }
+
+    pub fn web_action(
+        &mut self,
+        ctx: &egui::Context,
+        readers: &mut Readers<'_>,
+        cmd: &crate::control::actions::WebAction,
+    ) -> crate::control::ApiResult<serde_json::Value> {
+        use crate::{
+            control::{ApiError, actions::WebAction as W},
+            project_preview::web,
+        };
+        use serde_json::json;
+        let valid = |s: &str| {
+            web::address(s).ok_or_else(|| {
+                ApiError::new(
+                    "invalid_url",
+                    "Enter a valid HTTP or HTTPS URL without credentials",
+                )
+            })
+        };
+        let missing = || ApiError::new("not_found", "No matching web tab in this session");
+        let find = |id| {
+            self.entries
+                .iter()
+                .position(|t| matches!(&t.target,Target::Web(p) if p.id==id))
+                .ok_or_else(missing)
+        };
+        match cmd {
+            W::Open { url } => {
+                let page = web::Page::new(ctx, url.as_deref().map(valid).transpose()?);
+                let id = page.id;
+                self.track(readers.client, readers.git.as_deref());
+                let index = self.index(Target::Web(Box::new(page)));
+                self.select(ctx, readers, Some(index));
+                Ok(json!({"id":id}))
+            }
+            W::List => {
+                let tabs = self
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, tab)| {
+                        let Target::Web(page) = &tab.target else {
+                            return None;
+                        };
+                        Some(json!({
+                            "id": page.id, "active": self.active == Some(i), "title": page.label()
+                        }))
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({"tabs":tabs}))
+            }
+            W::Select { id } => {
+                let i = find(*id)?;
+                self.select(ctx, readers, Some(i));
+                Ok(json!({"id":id}))
+            }
+            W::Close { id } => {
+                let i = if let Some(id) = id {
+                    find(*id)?
+                } else {
+                    self.active.ok_or_else(missing)?
+                };
+                let Target::Web(page) = &self.entries[i].target else {
+                    return Err(missing());
+                };
+                let id = page.id;
+                self.close(ctx, readers, i);
+                Ok(json!({"closed":id}))
+            }
+            _ => {
+                let page = self.active_web().ok_or_else(missing)?;
+                let ok = match cmd {
+                    W::Show => return Ok(page.status()),
+                    W::ClearAddress => {
+                        page.clear_address();
+                        return Ok(page.status());
+                    }
+                    W::Zoom { percent } => {
+                        if !page.set_zoom(*percent) {
+                            return Err(ApiError::new(
+                                "invalid_argument",
+                                "Expected a web zoom percentage from 25 to 500",
+                            ));
+                        }
+                        return Ok(page.status());
+                    }
+                    W::Navigate { url } => {
+                        page.navigate(valid(url)?);
+                        true
+                    }
+                    W::Back | W::Forward => page.go(matches!(cmd, W::Back)),
+                    W::Reload => page.reload(),
+                    _ => unreachable!(),
+                };
+                if !ok {
+                    return Err(ApiError::new("unavailable", "Navigation is not available"));
+                }
+                Ok(json!({"id":page.id}))
+            }
+        }
+    }
+
     // A prompt in the main session can change the project root. Only documents
     // depend on that root. Never detach a running tab from its owning session.
-    pub fn keep_terminals(&mut self) {
-        let selected = self.active_terminal();
-        self.entries.retain(|t| t.target.terminal_id().is_some());
-        self.active = selected.and_then(|id| self.terminal_index(id));
+    pub fn keep_independent_tabs(&mut self) {
+        let keep = |t: &Tab| matches!(t.target, Target::Web(_) | Target::Terminal { .. });
+        self.active = self
+            .active
+            .filter(|&i| keep(&self.entries[i]))
+            .map(|i| self.entries[..i].iter().filter(|t| keep(t)).count());
+        self.entries.retain(keep);
         self.reveal = true;
         self.drag = None;
     }
@@ -257,6 +377,7 @@ impl Tabs {
             None
         };
         if let Some(target) = target {
+            self.hide_web();
             let index = self.index(target);
             self.reveal |= self.active != Some(index);
             self.active = Some(index);
@@ -264,6 +385,7 @@ impl Tabs {
     }
 
     fn remember(&mut self, ctx: &egui::Context, readers: &mut Readers<'_>) {
+        self.hide_web();
         if let Some(bookmark) = readers.remember_file(ctx) {
             let index = self.index(Target::File(bookmark.file.path.clone()));
             self.entries[index].bookmark = Some(bookmark);
@@ -296,7 +418,7 @@ impl Tabs {
                         return;
                     }
                 }
-                Target::Terminal { .. } => return,
+                Target::Terminal { .. } | Target::Web(_) => return,
                 Target::File(_) => {}
             }
             self.remove(index);
@@ -455,7 +577,7 @@ impl Tabs {
     pub fn restore(&mut self, saved: DocumentTabs, readers: &mut Readers<'_>) {
         *self = saved.tabs;
         if readers.client.root.as_ref() != Some(&saved.root) {
-            self.keep_terminals();
+            self.keep_independent_tabs();
         }
         self.reveal = true;
         self.resume(readers);
@@ -519,6 +641,7 @@ impl Tabs {
         self.track(readers.client, readers.git.as_deref());
         if let Some(index) = self.active
             && self.document_active()
+            && !matches!(self.entries[index].target, Target::Web(_))
             && matches!(self.entries[index].target, Target::Diff(..)) == diff
         {
             self.close(ctx, readers, index)
@@ -723,7 +846,10 @@ impl Tabs {
                 super::paint_close_indicator(ui, hit, unsaved, active, false);
                 continue;
             }
-            if button.double_clicked() && active && tab.target.terminal_id().is_none() {
+            if button.double_clicked()
+                && active
+                && matches!(tab.target, Target::File(_) | Target::Diff(..))
+            {
                 action = Some(TabAction::Pin);
             } else if button.clicked() && !active {
                 action = Some(TabAction::Select(Some(index)));
@@ -731,6 +857,13 @@ impl Tabs {
             let path = tab.path();
             let button = button.on_hover_ui(|ui| {
                 let Some(path) = path else {
+                    if let Target::Web(page) = &tab.target {
+                        ui.label(name.as_ref());
+                        let url = page.url();
+                        if !url.is_empty() {
+                            ui_text::multiline_label(ui, &url);
+                        }
+                    }
                     if let Target::Terminal { directory, .. } = &tab.target {
                         ui.label(name.as_ref());
                         ui_text::multiline_label(ui, &directory.to_string_lossy());
@@ -783,6 +916,7 @@ impl Tabs {
                     ui.make_persistent_id(("close-document-tab", &tab.target))
                 } else {
                     egui::Id::new(match tab.target {
+                        Target::Web(_) => "project-web-close",
                         Target::Terminal { .. } => "project-terminal-close",
                         Target::File(_) => "project-document-close",
                         Target::Diff(..) => "git-diff-close",
@@ -811,14 +945,14 @@ impl Tab {
         match &self.target {
             Target::File(path) => Some(path),
             Target::Diff(_, path) => Some(Path::new(path)),
-            Target::Terminal { .. } => None,
+            Target::Web(_) | Target::Terminal { .. } => None,
         }
     }
 
     fn layout(&self, ui: &egui::Ui, font: &egui::FontId, limit: f32) -> TabLayout {
         let locale = i18n::locale(ui.ctx());
         let badge = match &self.target {
-            Target::File(_) | Target::Terminal { .. } => None,
+            Target::Web(_) | Target::File(_) | Target::Terminal { .. } => None,
             Target::Diff(PatchSource::Commit(id), _) => Some(id.chars().take(7).collect()),
             Target::Diff(PatchSource::WorkingTree, _) => {
                 Some(locale.text("更改", "Changes").to_owned())
@@ -864,7 +998,9 @@ impl Tab {
             chrome::SECONDARY
         };
         let icon = tab_icon(rect);
-        if let Target::Terminal { shell, .. } = self.target {
+        if matches!(self.target, Target::Web(_)) {
+            chrome::codicon(ui.painter(), icon.center(), "\u{eb01}", color);
+        } else if let Target::Terminal { shell, .. } = self.target {
             chrome::paint_shell(ui.painter(), icon, shell);
         } else if let Some(path) = self.path() {
             file_icons::icon(path.to_string_lossy().as_ref(), self.binary).paint(ui, icon);

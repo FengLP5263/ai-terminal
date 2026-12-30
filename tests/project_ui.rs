@@ -3441,6 +3441,78 @@ fn old_settings_keep_git_preference_and_new_file_panel_round_trips() {
 }
 
 #[test]
+fn web_button_opens_once_on_release_without_moving_the_terminal_button() {
+    use ai_terminal::git_ui::{Header, session_header};
+    for language in [Language::ZhCn, Language::En] {
+        let ctx = egui::Context::default();
+        appearance::setup(&ctx);
+        i18n::apply(&ctx, language);
+        for zoom in [1., 1.33] {
+            ctx.set_zoom_factor(zoom);
+            let frame = |events| {
+                let mut response = None;
+                let _ = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(740., 180.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let actions = session_header(
+                            ui,
+                            Header {
+                                name: "Shell",
+                                directory: Path::new("project"),
+                                scale: zoom,
+                                connection: None,
+                            },
+                            None,
+                            &mut false,
+                            &mut false,
+                            None,
+                            "fixture",
+                        );
+                        assert!(actions.new_terminal.is_none());
+                        // Sample this pass, including the first frame after a scale change.
+                        let rect = |key| {
+                            ui.ctx()
+                                .read_response(egui::Id::new((key, "fixture")))
+                                .unwrap()
+                                .rect
+                        };
+                        response = Some((
+                            (rect("new-web-tab"), rect("new-terminal-tab")),
+                            actions.new_web,
+                        ));
+                    },
+                );
+                response.unwrap()
+            };
+            frame(vec![]);
+            let (layout, clicked) = frame(vec![]);
+            assert!(!clicked);
+            assert!(layout.1.right() < layout.0.left());
+            assert_eq!(layout.0.size(), layout.1.size());
+            let pos = layout.0.center();
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            for (event, open) in [
+                (Event::PointerMoved(pos), false),
+                (button(true), false),
+                (button(false), true),
+                (Event::PointerGone, false),
+            ] {
+                assert_eq!(frame(vec![event]), (layout, open));
+            }
+        }
+    }
+}
+
+#[test]
 fn named_project_entry_uses_the_tree_root_and_opens_when_its_text_is_clicked() {
     let ctx = egui::Context::default();
     appearance::setup(&ctx);
@@ -5628,6 +5700,27 @@ fn wrap_is_tab_local_and_reflows_plain_text_without_editing() {
     let other = f.client.file.as_ref().unwrap().data.clone().unwrap();
     assert_eq!(f.view.preview_mut().word_wrap(&other), Some(false));
     f.view.open_document(&f.ctx, &mut f.client, None, path);
+    // Draw the restored editor before polling the new disk read. Its draft
+    // and per-tab wrap choice are already available at this point.
+    assert!(f.client.file.as_ref().unwrap().loading);
+    let pending = f.ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(940., 720.))),
+            ..Default::default()
+        },
+        |ui| {
+            assert!(f.view.workspace(ui, &mut f.client, None, None));
+        },
+    );
+    assert!(
+        text_rect(&pending, &format!("{line}\nlast"))
+            .unwrap()
+            .height()
+            >= wide.height()
+    );
+    wait(&mut f.client, |c| {
+        c.file.as_ref().is_some_and(|s| s.data.is_some())
+    });
     f.wait_for_editor(path, 940.);
     let restored = f.frame(vec![], 940.);
     assert!(

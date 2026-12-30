@@ -390,7 +390,7 @@ impl TerminalBackend {
         });
     }
 
-    fn process_command_with_link_opener(
+    pub(crate) fn process_command_with_link_opener(
         &mut self,
         cmd: BackendCommand,
         open_link: impl FnOnce(String),

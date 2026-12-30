@@ -4,6 +4,23 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.43.0] - 2026-12-30
+
+### Added
+
+- Select the globe in the session toolbar to open a website or local development server. Ctrl+click an HTTP(S) link in a terminal to open it in the same session.
+- Navigate back and forward, reload and zoom each page independently. Switching tabs or sessions preserves pages and history. The × in the address bar clears only the input.
+- The CLI and AI Terminal Skill 0.29.0 support `web` commands to manage tabs, navigate, zoom and check loading status.
+
+### Upgrade notes
+
+- Web tabs use the system WebView2 Runtime. Pages do not reopen after closing a tab or restarting the app. Downloads and permission requests such as camera access are currently disabled.
+
+### Fixed
+
+- Clicking the address bar after interacting with a page restores keyboard focus. Hovering leaves focus on the page.
+- Returning from a web page or another tab keeps the editor’s word wrap setting while the file reloads.
+
 ## [0.42.0] - 2026-12-30
 
 ### Added

@@ -1,5 +1,6 @@
 //! All WebView2 objects and callbacks stay on the winit STA. Never nest a message pump.
 use super::resources::{CONTENT_POLICY, HTML, MAX_PENDING, Resources};
+use super::web::{Navigation, web_url};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::VecDeque,
@@ -21,6 +22,10 @@ use windows::{
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 pub(super) struct Host(Rc<State>);
+enum Content {
+    Local(Box<Resources>),
+    Web(Rc<Navigation>),
+}
 struct State {
     ctx: egui::Context,
     started: Instant,
@@ -29,7 +34,7 @@ struct State {
     visible: Cell<bool>,
     bounds: Cell<Option<(RECT, f64)>>,
     browser: OnceCell<Browser>,
-    resources: Resources,
+    content: Content,
     pending: RefCell<VecDeque<Deferred>>,
     profile: Option<tempfile::TempDir>,
     _apartment: Apartment,
@@ -123,13 +128,25 @@ impl Host {
         source: Arc<str>,
         anchor: Option<&str>,
     ) -> Result<Self> {
+        let resources =
+            Resources::new(ctx.clone(), root, path, source, anchor).map_err(|_| E_FAIL)?;
+        Self::create(ctx, hwnd, Content::Local(Box::new(resources)))
+    }
+
+    pub(super) fn website(
+        ctx: &egui::Context,
+        hwnd: NonZeroIsize,
+        nav: Rc<Navigation>,
+    ) -> Result<Self> {
+        Self::create(ctx, hwnd, Content::Web(nav))
+    }
+
+    fn create(ctx: &egui::Context, hwnd: NonZeroIsize, content: Content) -> Result<Self> {
         // SAFETY: winit provides the HWND and pumps this same thread's STA.
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         }
         let apartment = Apartment;
-        let resources =
-            Resources::new(ctx.clone(), root, path, source, anchor).map_err(|_| E_FAIL)?;
         let profile = tempfile::Builder::new()
             .prefix("ai-terminal-webview-")
             .tempdir()
@@ -143,7 +160,7 @@ impl Host {
             visible: Cell::default(),
             bounds: Cell::default(),
             browser: OnceCell::new(),
-            resources,
+            content,
             pending: RefCell::default(),
             profile: Some(profile),
             _apartment: apartment,
@@ -178,16 +195,24 @@ impl Host {
     }
     pub fn update(&self, ctx: &egui::Context, area: egui::Rect, visible: bool) -> Result<()> {
         let state = &self.0;
-        if state.failed.get() || (!self.ready() && state.started.elapsed() >= TIMEOUT) {
+        // A slow site is not a runtime startup failure. Once the controller
+        // exists, WebView2 owns the network timeout and its error page.
+        let starting = match state.content {
+            Content::Web(_) => state.browser.get().is_none(),
+            Content::Local(_) => !self.ready(),
+        };
+        if state.failed.get() || (starting && state.started.elapsed() >= TIMEOUT) {
             return Err(E_FAIL.into());
         }
         let Some(browser) = state.browser.get() else {
             return Ok(());
         };
-        while let Ok(response) = state.resources.results.try_recv() {
-            let request = state.pending.borrow_mut().pop_front().ok_or(E_FAIL)?;
-            let content = response.as_ref().map(|r| (r.mime, r.bytes.as_ref()));
-            respond(&browser.env, &request.request, content)?;
+        if let Content::Local(resources) = &state.content {
+            while let Ok(response) = resources.results.try_recv() {
+                let request = state.pending.borrow_mut().pop_front().ok_or(E_FAIL)?;
+                let content = response.as_ref().map(|r| (r.mime, r.bytes.as_ref()));
+                respond(&browser.env, &request.request, content)?;
+            }
         }
         let ppp = ctx.pixels_per_point();
         let bounds = RECT {
@@ -196,13 +221,26 @@ impl Host {
             right: (area.right() * ppp).round() as i32,
             bottom: (area.bottom() * ppp).round() as i32,
         };
-        let zoom = f64::from(ctx.zoom_factor());
+        let zoom = match &state.content {
+            Content::Local(_) => f64::from(ctx.zoom_factor()),
+            Content::Web(_) => 1.0,
+        };
         let show = visible && self.ready();
         // SAFETY: physical bounds are relative to the parent client area. WebView2 handles OS DPI.
         unsafe {
             if state.bounds.get() != Some((bounds, zoom)) {
-                browser.controller.SetBoundsAndZoomFactor(bounds, zoom)?;
+                match &state.content {
+                    Content::Web(_) => browser.controller.SetBounds(bounds)?,
+                    Content::Local(_) => browser.controller.SetBoundsAndZoomFactor(bounds, zoom)?,
+                }
                 state.bounds.set(Some((bounds, zoom)));
+            }
+            if let Content::Web(nav) = &state.content
+                && nav.zoom_pending.replace(false)
+            {
+                browser
+                    .controller
+                    .SetZoomFactor(f64::from(nav.zoom.get()) / 100.)?;
             }
             if state.visible.get() != show {
                 browser.controller.SetIsVisible(show)?;
@@ -232,6 +270,26 @@ impl Host {
         }
         .is_ok()
             && enabled.as_bool()
+    }
+    pub(super) fn hide(&self) {
+        if self.0.visible.replace(false)
+            && let Some(browser) = self.0.browser.get()
+        {
+            // SAFETY: only called from the owning GUI thread.
+            unsafe {
+                let _ = browser.controller.SetIsVisible(false);
+            }
+        }
+    }
+    pub(super) fn navigate(&self, url: &str) -> Result<()> {
+        if let Some(browser) = self.0.browser.get() {
+            // SAFETY: URI has already been checked by the tab. If the controller
+            // is not ready, configure reads the most recent address.
+            unsafe {
+                browser.web.Navigate(&HSTRING::from(url))?;
+            }
+        }
+        Ok(())
     }
     pub fn reload(&self) {
         self.command(|web| unsafe { web.Reload() });
@@ -315,7 +373,48 @@ impl State {
                 .controller
                 .cast::<ICoreWebView2Controller4>()?
                 .SetAllowExternalDrop(false)?;
-            restrict(web)?;
+            let mut token = 0;
+            let start = match &self.content {
+                Content::Local(resources) => {
+                    restrict(web, None)?;
+                    self.configure_local(web)?;
+                    resources.start.clone()
+                }
+                Content::Web(nav) => {
+                    restrict(web, Some(nav))?;
+                    configure_zoom(&browser.controller, nav)?;
+                    self.configure_web(web, nav)?;
+                    nav.url.borrow().clone()
+                }
+            };
+            let weak = Rc::downgrade(self);
+            web.add_HistoryChanged(
+                &HistoryChangedEventHandler::create(Box::new(move |_, _| {
+                    if let Some(state) = weak.upgrade() {
+                        state.wake();
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let weak = Rc::downgrade(self);
+            web.add_ProcessFailed(
+                &ProcessFailedEventHandler::create(Box::new(move |_, _| {
+                    if let Some(state) = weak.upgrade() {
+                        state.fail();
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            self.wake();
+            web.Navigate(&HSTRING::from(start))?;
+        }
+        Ok(())
+    }
+    fn configure_local(self: &Rc<Self>, web: &ICoreWebView2) -> Result<()> {
+        // SAFETY: only a local preview installs the project resource handler.
+        unsafe {
             let mut token = 0;
             let weak = Rc::downgrade(self);
             web.add_NavigationStarting(
@@ -326,7 +425,8 @@ impl State {
                         args.Uri(&mut uri)?;
                         let url = take_pwstr(uri);
                         if let Some(state) = weak.upgrade()
-                            && let Some(path) = state.resources.route(&url)
+                            && let Content::Local(resources) = &state.content
+                            && let Some(path) = resources.route(&url)
                             && crate::project_media::html_path(&path)
                         {
                             args.SetCancel(false)?;
@@ -345,17 +445,20 @@ impl State {
                     args.Request()?.Uri(&mut uri)?;
                     let url = take_pwstr(uri);
                     let state = weak.upgrade().ok_or(E_FAIL)?;
-                    if state.resources.use_network(&url) {
+                    let Content::Local(resources) = &state.content else {
+                        return Err(E_FAIL.into());
+                    };
+                    if resources.use_network(&url) {
                         return Ok(());
                     }
                     let environment = &state.browser.get().ok_or(E_FAIL)?.env;
-                    if let Some(path) = state.resources.route(&url) {
-                        if let Some(source) = state.resources.saved(&path) {
+                    if let Some(path) = resources.route(&url) {
+                        if let Some(source) = resources.saved(&path) {
                             return respond(environment, &args, Some((HTML, source)));
                         }
                         if state.pending.borrow().len() < MAX_PENDING {
                             let deferral = args.GetDeferral()?;
-                            if state.resources.request(path) {
+                            if resources.request(path) {
                                 state.pending.borrow_mut().push_back(Deferred {
                                     request: args,
                                     deferral,
@@ -388,34 +491,142 @@ impl State {
                 })),
                 &mut token,
             )?;
+        }
+        Ok(())
+    }
+
+    fn configure_web(self: &Rc<Self>, web: &ICoreWebView2, nav: &Rc<Navigation>) -> Result<()> {
+        // SAFETY: callbacks are registered on the controller's STA. They keep
+        // no strong reference to the controller and never access project data.
+        unsafe {
+            let mut token = 0;
+            let page = nav.clone();
+            web.add_NavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                    let args = args.ok_or(E_FAIL)?;
+                    let mut uri = PWSTR::null();
+                    args.Uri(&mut uri)?;
+                    let url = take_pwstr(uri);
+                    if !web_url(&url) {
+                        return args.SetCancel(true);
+                    }
+                    let mut id = 0;
+                    args.NavigationId(&mut id)?;
+                    page.started(id);
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = nav.clone();
             let weak = Rc::downgrade(self);
-            web.add_HistoryChanged(
-                &HistoryChangedEventHandler::create(Box::new(move |_, _| {
-                    if let Some(state) = weak.upgrade() {
+            web.add_SourceChanged(
+                &SourceChangedEventHandler::create(Box::new(move |web, _| {
+                    let mut src = PWSTR::null();
+                    web.ok_or(E_FAIL)?.Source(&mut src)?;
+                    let url = take_pwstr(src);
+                    if web_url(&url) {
+                        page.url.replace(url);
+                        // Show the committed page while its subresources load.
+                        if let Some(state) = weak.upgrade() {
+                            state.loaded.set(true);
+                            state.wake();
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = nav.clone();
+            web.add_DocumentTitleChanged(
+                &DocumentTitleChangedEventHandler::create(Box::new(move |web, _| {
+                    let mut title = PWSTR::null();
+                    web.ok_or(E_FAIL)?.DocumentTitle(&mut title)?;
+                    let name = take_pwstr(title);
+                    page.title
+                        .replace(name.chars().filter(|c| !c.is_control()).take(160).collect());
+                    page.wake();
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let weak = Rc::downgrade(self);
+            let page = nav.clone();
+            web.add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                    let args = args.ok_or(E_FAIL)?;
+                    let mut id = 0;
+                    args.NavigationId(&mut id)?;
+                    let mut ok = BOOL::default();
+                    args.IsSuccess(&mut ok)?;
+                    if let Some(state) = weak.upgrade()
+                        && page.completed(id, ok.as_bool())
+                    {
+                        state.loaded.set(true);
                         state.wake();
                     }
                     Ok(())
                 })),
                 &mut token,
             )?;
-            let weak = Rc::downgrade(self);
-            web.add_ProcessFailed(
-                &ProcessFailedEventHandler::create(Box::new(move |_, _| {
-                    if let Some(state) = weak.upgrade() {
-                        state.fail();
-                    }
-                    Ok(())
-                })),
-                &mut token,
-            )?;
-            self.wake();
-            web.Navigate(&HSTRING::from(&self.resources.start))?;
         }
         Ok(())
     }
 }
 
-fn restrict(web: &ICoreWebView2) -> Result<()> {
+fn configure_zoom(controller: &ICoreWebView2Controller, nav: &Rc<Navigation>) -> Result<()> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_0, VK_ADD, VK_CONTROL, VK_MENU, VK_NUMPAD0, VK_OEM_MINUS, VK_OEM_PLUS,
+        VK_SUBTRACT,
+    };
+    // SAFETY: callbacks run on the owning STA. Retain only tab state and defer
+    // controller writes until the next frame, outside the synchronous key event.
+    unsafe {
+        let mut token = 0;
+        let page = nav.clone();
+        controller.add_ZoomFactorChanged(
+            &ZoomFactorChangedEventHandler::create(Box::new(move |sender, _| {
+                let mut factor = 1.;
+                sender.ok_or(E_FAIL)?.ZoomFactor(&mut factor)?;
+                let percent = (factor * 100.).round() as u16;
+                if !page.zoom_pending.get() && page.zoom.replace(percent) != percent {
+                    page.wake();
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let page = nav.clone();
+        controller.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                let args = args.ok_or(E_FAIL)?;
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+                args.KeyEventKind(&mut kind)?;
+                if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                    || GetKeyState(i32::from(VK_CONTROL)) >= 0
+                    || GetKeyState(i32::from(VK_MENU)) < 0
+                {
+                    return Ok(());
+                }
+                let mut key = 0;
+                args.VirtualKey(&mut key)?;
+                let step = match key as u16 {
+                    VK_ADD | VK_OEM_PLUS => 1,
+                    VK_SUBTRACT | VK_OEM_MINUS => -1,
+                    VK_0 | VK_NUMPAD0 => 0,
+                    _ => return Ok(()),
+                };
+                args.SetHandled(true)?;
+                page.zoom_step(step);
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        nav.zoom_pending.set(nav.zoom.get() != 100);
+    }
+    Ok(())
+}
+
+fn restrict(web: &ICoreWebView2, website: Option<&Rc<Navigation>>) -> Result<()> {
     // SAFETY: configuration precedes navigation. No native objects, messages or permission grants.
     unsafe {
         let settings = web.Settings()?;
@@ -426,7 +637,7 @@ fn restrict(web: &ICoreWebView2) -> Result<()> {
         settings.SetAreDefaultContextMenusEnabled(false)?;
         settings.SetAreDevToolsEnabled(false)?;
         settings.SetIsStatusBarEnabled(false)?;
-        settings.SetIsZoomControlEnabled(false)?;
+        settings.SetIsZoomControlEnabled(website.is_some())?;
         settings
             .cast::<ICoreWebView2Settings3>()?
             .SetAreBrowserAcceleratorKeysEnabled(false)?;
@@ -434,15 +645,41 @@ fn restrict(web: &ICoreWebView2) -> Result<()> {
         private.SetIsPasswordAutosaveEnabled(false)?;
         private.SetIsGeneralAutofillEnabled(false)?;
         let mut token = 0;
+        let page = website.cloned();
         web.add_NewWindowRequested(
-            &NewWindowRequestedEventHandler::create(Box::new(|_, args| {
-                args.ok_or(E_FAIL)?.SetHandled(true)
+            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let args = args.ok_or(E_FAIL)?;
+                args.SetHandled(true)?;
+                if let Some(page) = &page {
+                    let mut clicked = BOOL::default();
+                    args.IsUserInitiated(&mut clicked)?;
+                    if clicked.as_bool() {
+                        let mut uri = PWSTR::null();
+                        args.Uri(&mut uri)?;
+                        let url = take_pwstr(uri);
+                        if web_url(&url) {
+                            page.follow.replace(Some(url));
+                            page.wake();
+                        }
+                    }
+                }
+                Ok(())
             })),
             &mut token,
         )?;
+        let online = website.is_some();
         web.add_FrameNavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(|_, args| {
-                args.ok_or(E_FAIL)?.SetCancel(true)
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                let args = args.ok_or(E_FAIL)?;
+                if online {
+                    let mut uri = PWSTR::null();
+                    args.Uri(&mut uri)?;
+                    let url = take_pwstr(uri);
+                    if url == "about:blank" || url == "about:srcdoc" || web_url(&url) {
+                        return Ok(());
+                    }
+                }
+                args.SetCancel(true)
             })),
             &mut token,
         )?;

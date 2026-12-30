@@ -173,6 +173,7 @@ pub fn header_with_files(
 pub struct HeaderActions {
     pub reset_scale: bool,
     pub new_terminal: Option<crate::model::Agent>,
+    pub new_web: bool,
 }
 
 pub fn session_header(
@@ -251,6 +252,26 @@ fn header_inner(
         ))
         .clicked();
     right -= gap;
+    let mut new_web = false;
+    if let Some(id) = session_id
+        && right - rect.left() >= chrome::CONTROL * 2. + gap
+    {
+        right -= chrome::CONTROL;
+        let slot = egui::Rect::from_min_size(
+            egui::pos2(right, rect.top()),
+            egui::Vec2::splat(chrome::CONTROL),
+        );
+        new_web = chrome::action_button(
+            ui,
+            slot,
+            egui::Id::new(("new-web-tab", id)),
+            i18n::tr(ui.ctx(), "新建网页标签", "New web tab"),
+            false,
+            |p, c| chrome::codicon(p, slot.center(), "\u{eb01}", c),
+        )
+        .clicked();
+        right -= gap;
+    }
     let mut new_terminal = None;
     if let Some(id) = session_id
         && right - rect.left() >= chrome::CONTROL
@@ -370,6 +391,7 @@ fn header_inner(
     HeaderActions {
         reset_scale,
         new_terminal,
+        new_web,
     }
 }
 impl GitView {

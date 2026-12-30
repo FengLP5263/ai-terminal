@@ -4,6 +4,14 @@
 
 Requires native_controls. These commands address the GUI's selected session/project. Inspect active using `workspace show`, then explicitly `session activate <UUID>` if needed. `current` still means the caller and does not implicitly select a project for file commands.
 
+Check `instance capabilities` first. If `web_tabs` is missing, report that the manager needs an update. `web open [URL]` creates a tab and focuses a blank address bar when no URL is supplied. Use HTTP(S) addresses without credentials. `web list` returns tab IDs, titles and active flags in the selected session. `web select ID` switches tabs and `web close [ID]` closes the specified or active web tab.
+
+`web navigate URL`, `web back`, `web forward` and `web reload` act on the active web tab. After a request is accepted, use `web show` to check `id`, `url`, `title`, `can_go_back`, `can_go_forward` and `state`. States include `blank`, `loading`, `ready`, `failed` and `unavailable`. Wait for navigation when loading and check the system WebView2 Runtime when unavailable. Missing tabs return `not_found` and invalid addresses return `invalid_url`. The CLI does not read page contents.
+
+Page zoom requires `web_zoom`. Use `web zoom 125` to set the active page to 125% (range 25–500). Reset with `web zoom 100`. Check `zoom_percent` in `web show`.
+
+`web clear-address` requires `web_clear_address`. It clears and focuses the address field while keeping the page open. Check `address_empty` and `url` with `web show`.
+
 Files and Git diffs share one read-only preview tab per session. Check `capabilities.preview_tabs=true` with `ai-terminal-cli instance capabilities` first. Verify the path and `preview_tab` with `file show` or `git diff`. Use `ai-terminal-cli file pin` or `ai-terminal-cli git pin` to keep the selected tab, just like a double-click. Check `editing` in `file show` after loading. Editable files open in the source editor. Use `file source` and `file preview` to switch views for Markdown, HTML and pinned text SVGs. Raster images, PDFs and diffs stay read-only. A mismatched tab returns `not_found`. On older managers, skip pinning and use their existing open behavior.
 
 When history ends, `git more` returns `queued=false`. Use a loaded commit or working tree change for `git inspect` and `git open-diff`. A rejected request leaves the previous diff open. Check its path and revision before acting on any block.

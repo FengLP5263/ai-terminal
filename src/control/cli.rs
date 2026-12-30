@@ -756,6 +756,15 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                     }
                 }
                 "native_controls"
+            } else if let Command::Native {
+                action: Action::Web { command },
+            } = &parsed.command
+            {
+                match command {
+                    super::actions::WebAction::Zoom { .. } => "web_zoom",
+                    super::actions::WebAction::ClearAddress => "web_clear_address",
+                    _ => "web_tabs",
+                }
             } else if matches!(
                 parsed.command,
                 Command::Native {

@@ -2048,7 +2048,9 @@ impl App {
                         icons: &self.icons,
                     }),
                 );
-                if let Some(shell) = header_actions.new_terminal {
+                if header_actions.new_web {
+                    self.open_web_tab(index, None, &ctx);
+                } else if let Some(shell) = header_actions.new_terminal {
                     self.terminal_action(index, ai_terminal::project_ui::TerminalAction::New(shell), &ctx);
                 } else if let Some(action) = self.project_view.take_terminal_action() {
                     self.terminal_action(index, action, &ctx);
@@ -2643,10 +2645,11 @@ impl eframe::App for App {
             self.preferences_changed(ctx);
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
-        if input.viewport_id == egui::ViewportId::ROOT
-            && let Some(scale) = ai_terminal::zoom::input(input, self.preferences.ui_scale)
-        {
-            self.set_ui_scale(scale, ctx);
+        if input.viewport_id == egui::ViewportId::ROOT {
+            self.project_view.web_shortcuts(ctx, input);
+            if let Some(scale) = ai_terminal::zoom::input(input, self.preferences.ui_scale) {
+                self.set_ui_scale(scale, ctx);
+            }
         }
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -2820,6 +2823,7 @@ impl eframe::App for App {
         self.project_view
             .preview_mut()
             .finish_interactive(&ctx, frame);
+        self.project_view.finish_web(&ctx, frame);
         if self.closing.is_none() {
             self.persist();
             if !self.load_failed
@@ -2908,6 +2912,140 @@ mod tests {
                 ],
             );
         }
+    }
+
+    #[test]
+    fn globe_opens_one_tab_and_routes_keyboard_input_to_its_address_bar() {
+        use ai_terminal::control::actions::WebAction;
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, directory.path().to_owned(), false, false);
+        use_built_helper(&mut app);
+        app.last_directory = Some(directory.path().to_owned());
+        app.new_shell(Agent::Cmd, &ctx);
+        app.project_files.set_root(Some(directory.path()));
+        let _ = frame(&mut app, &ctx, vec![]);
+        let id = egui::Id::new(("new-web-tab", &app.sessions[0].spec.id));
+        let globe = ctx.read_response(id).unwrap().rect.center();
+        click(&mut app, &ctx, globe);
+        let _ = frame(&mut app, &ctx, vec![]);
+        let _ = frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Text("localhost:3000".into())],
+        );
+        let go = ctx
+            .read_response(egui::Id::new("web-go"))
+            .expect("address accepts typing")
+            .rect
+            .center();
+        click(&mut app, &ctx, go);
+        let mut action = |command| {
+            app.project_view
+                .web_action(&ctx, &mut app.project_files, app.git.as_mut(), &command)
+                .unwrap()
+        };
+        assert_eq!(action(WebAction::List)["tabs"].as_array().unwrap().len(), 1);
+        assert_eq!(action(WebAction::Show)["url"], "http://localhost:3000/");
+        assert_eq!(action(WebAction::ClearAddress)["address_empty"], true);
+        assert_eq!(action(WebAction::Show)["url"], "http://localhost:3000/");
+        assert_eq!(
+            action(WebAction::Zoom { percent: 125 })["zoom_percent"],
+            125
+        );
+        assert_eq!(action(WebAction::Show)["zoom_percent"], 125);
+        assert!(
+            app.project_view
+                .web_action(
+                    &ctx,
+                    &mut app.project_files,
+                    app.git.as_mut(),
+                    &WebAction::Zoom { percent: 0 }
+                )
+                .is_err()
+        );
+        let close = ctx
+            .read_response(egui::Id::new("project-web-close"))
+            .unwrap()
+            .rect
+            .center();
+        click(&mut app, &ctx, close);
+        let _ = frame(&mut app, &ctx, vec![]);
+        assert!(!app.project_view.has_documents() && app.terminal_rect.is_some());
+    }
+
+    #[test]
+    fn ctrl_click_web_link_keeps_the_live_terminal() {
+        use ai_terminal::control::actions::WebAction;
+        const TARGET: &str = "http://127.0.0.1:8765/demo";
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, directory.path().to_owned(), false, false);
+        use_built_helper(&mut app);
+        app.last_directory = Some(directory.path().to_owned());
+        app.new_shell(Agent::Cmd, &ctx);
+        app.project_files.set_root(Some(directory.path()));
+        let _ = frame(&mut app, &ctx, vec![]);
+        let backend = app.sessions[0].backend.as_mut().unwrap();
+        let pid = backend.pty_id();
+        backend.process_command(egui_term::BackendCommand::Write(
+            format!("echo {TARGET}\r").into_bytes(),
+        ));
+        let until = Instant::now() + Duration::from_secs(8);
+        while !backend.plain_text().contains(TARGET) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = frame(&mut app, &ctx, vec![]);
+        let content = app.sessions[0].backend.as_ref().unwrap().last_content();
+        let point = content
+            .cells
+            .windows(TARGET.len())
+            .rfind(|cells| cells.iter().map(|c| c.cell.c).eq(TARGET.chars()))
+            .unwrap()[0]
+            .point;
+        let size = content.terminal_size;
+        let pos = app.terminal_rect.unwrap().min
+            + egui::vec2(
+                (point.column.0 as f32 + 5.5) * size.cell_width,
+                (point.line.0 as f32 + 0.5) * size.cell_height,
+            );
+        let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::CTRL;
+        for press in [None, None, Some(true), Some(false)] {
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if let Some(pressed) = press {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers,
+                });
+            }
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000., 760.),
+                    )),
+                    modifiers,
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.terminal(ui),
+            );
+        }
+        let mut action = |command| {
+            app.project_view
+                .web_action(&ctx, &mut app.project_files, app.git.as_mut(), &command)
+                .unwrap()
+        };
+        assert_eq!(action(WebAction::Show)["url"], TARGET);
+        action(WebAction::Close { id: None });
+        let _ = frame(&mut app, &ctx, vec![]);
+        assert!(app.terminal_rect.is_some());
+        assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
     }
 
     #[test]

@@ -196,7 +196,7 @@ impl<'a> TerminalView<'a> {
         self
     }
 
-    /// Return a clicked, visibly underlined file path to the host for validation.
+    /// Return a clicked file path or HTTP(S) link to the host for validation.
     pub fn capture_path_link(mut self, link: &'a mut Option<String>) -> Self {
         self.path_link = Some(link);
         self
@@ -422,7 +422,22 @@ impl<'a> TerminalView<'a> {
                     }
                     InputAction::BackendCall(cmd) => {
                         flush_pending_input(self.backend, &mut pending_input);
-                        self.backend.process_command(cmd);
+                        if let (Some(clicked), BackendCommand::ProcessLink(LinkAction::Open, _)) =
+                            (self.path_link.as_deref_mut(), &cmd)
+                        {
+                            self.backend
+                                .process_command_with_link_opener(cmd, |target| {
+                                    if target.starts_with("https://")
+                                        || target.starts_with("http://")
+                                    {
+                                        *clicked = Some(target);
+                                    } else {
+                                        let _ = open::that_detached(target);
+                                    }
+                                });
+                        } else {
+                            self.backend.process_command(cmd);
+                        }
                     }
                     InputAction::WriteToClipboard(data) => {
                         flush_pending_input(self.backend, &mut pending_input);

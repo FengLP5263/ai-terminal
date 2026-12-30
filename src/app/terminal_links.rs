@@ -91,6 +91,27 @@ fn launch_script(_: &Path, _: &Path) -> Result<(), FileError> {
 }
 
 impl App {
+    pub(super) fn open_web_tab(&mut self, index: usize, url: Option<String>, ctx: &egui::Context) {
+        use ai_terminal::control::actions::WebAction;
+        if self
+            .project_view
+            .web_action(
+                ctx,
+                &mut self.project_files,
+                self.git.as_mut(),
+                &WebAction::Open { url },
+            )
+            .is_err()
+        {
+            self.sessions[index].terminal_error =
+                Some(tr(ctx, "网页地址无效", "Invalid web address").to_owned());
+        } else {
+            self.terminal_focus_pending = false;
+            self.sync_visibility();
+        }
+        ctx.request_repaint();
+    }
+
     pub(super) fn open_terminal_link(
         &mut self,
         index: usize,
@@ -98,6 +119,10 @@ impl App {
         target: &str,
         ctx: &egui::Context,
     ) {
+        if target.starts_with("https://") || target.starts_with("http://") {
+            self.open_web_tab(index, Some(target.to_owned()), ctx);
+            return;
+        }
         let Some(root) = self.project_files.root.as_deref() else {
             return;
         };

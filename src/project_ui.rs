@@ -1004,7 +1004,7 @@ impl FileView {
         self.reveal_pending = None;
         self.reset_search(ctx);
         self.preview.clear(ctx);
-        self.tabs.keep_terminals();
+        self.tabs.keep_independent_tabs();
         self.path_menu = Default::default();
         self.editors.release_clean(ctx);
     }
@@ -1093,6 +1093,33 @@ impl FileView {
     ) -> bool {
         let (tabs, mut readers) = self.tab_readers(client, git);
         tabs.close_current(ctx, &mut readers, diff)
+    }
+
+    pub fn web_action(
+        &mut self,
+        ctx: &egui::Context,
+        client: &mut FileClient,
+        git: Option<&mut GitClient>,
+        cmd: &crate::control::actions::WebAction,
+    ) -> crate::control::ApiResult<serde_json::Value> {
+        let (tabs, mut readers) = self.tab_readers(client, git);
+        tabs.web_action(ctx, &mut readers, cmd)
+    }
+
+    pub fn web_shortcuts(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if let Some(page) = self.tabs.active_web() {
+            page.shortcuts(ctx, input);
+        }
+    }
+
+    pub fn finish_web(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &impl raw_window_handle::HasWindowHandle,
+    ) {
+        if let Some(page) = self.tabs.active_web() {
+            page.finish(ctx, frame);
+        }
     }
 
     pub fn take_documents(
@@ -1218,6 +1245,14 @@ impl FileView {
         } else {
             None
         };
+        if let Some(page) = tabs.active_web() {
+            page.show(ui);
+            if let Some(action) = action {
+                tabs.apply(&ctx, &mut readers, action);
+                ctx.request_repaint();
+            }
+            return true;
+        }
         if !tabs.document_active() {
             if let Some(action) = action {
                 tabs.apply(&ctx, &mut readers, action);
@@ -1257,7 +1292,7 @@ impl FileView {
                 readers.preview.handle_wrap_shortcut(ui, data);
                 readers.preview.word_wrap(data).unwrap_or(false)
             } else {
-                false
+                readers.preview.pending_source_wrap(&state.path)
             };
             if let Some(root) = &root
                 && let Some(data) = &state.data

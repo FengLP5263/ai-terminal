@@ -4,6 +4,14 @@
 
 要求 native_controls 能力。这些命令对应界面当前选中的会话／项目；先 `workspace show` 核对 active，必要时显式 `session activate <UUID>`。`current` 的调用者含义保持不变，不会暗中决定文件命令的项目。
 
+先查 `instance capabilities`。缺少 `web_tabs` 时提示升级管理器。`web open [URL]` 新建网页标签，不给网址时聚焦空白地址栏。只使用不含凭据的 HTTP(S) 地址。`web list` 返回选中会话的标签 ID、标题和选中状态。`web select ID` 切换标签，`web close [ID]` 关闭指定或当前网页。
+
+`web navigate URL`、`web back`、`web forward` 和 `web reload` 操作当前网页。请求受理后用 `web show` 核对 `id`、`url`、`title`、`can_go_back`、`can_go_forward` 和 `state`。状态有 `blank`、`loading`、`ready`、`failed`、`unavailable`。`loading` 时等待导航完成，`unavailable` 时检查系统 WebView2。无匹配标签返回 `not_found`，无效网址返回 `invalid_url`。CLI 不读取网页正文。
+
+网页缩放需要 `web_zoom`。用 `web zoom 125` 将当前网页设为 125%，范围为 25% 到 500%。`web zoom 100` 恢复原始比例。用 `web show` 核对 `zoom_percent`。
+
+`web clear-address` 需要 `web_clear_address`，清空并聚焦地址栏，保留当前网页。用 `web show` 核对 `address_empty` 和 `url`。
+
 每个会话的文件和 Git 差异共用一个只读预览标签。先用 `ai-terminal-cli instance capabilities` 确认 `capabilities.preview_tabs=true`。用 `file show` 或 `git diff` 核对路径和 `preview_tab`。要保留当前标签，执行 `ai-terminal-cli file pin` 或 `ai-terminal-cli git pin`，相当于双击标签。文件加载完成后用 `file show` 查看 `editing`。可编辑文件进入源码编辑。对于 Markdown、HTML 和已保留的文本 SVG，可用 `file source` 与 `file preview` 切换显示。位图、PDF 和差异保持只读。当前标签类型不匹配时返回 `not_found`。旧管理器沿用原来的打开行为，无需执行 pin。
 
 `git more` 无更多记录时返回 `queued=false`。`git inspect` 和 `git open-diff` 必须使用已加载的提交或工作区更改。请求失败时原差异仍然打开，按块操作前须核对当前路径和版本。
