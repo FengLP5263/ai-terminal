@@ -19,6 +19,64 @@ fn text_rect(output: &egui::FullOutput, text: &str) -> Option<Rect> {
 }
 
 #[test]
+fn common_windows_fit_the_dialog_width() {
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    for language in [Language::ZhCn, Language::En] {
+        i18n::apply(&ctx, language);
+        for zoom in [1., 1.33] {
+            ctx.set_zoom_factor(zoom);
+            for viewport in [900., 484., 483., 268.] {
+                for settings in [false, true] {
+                    let mut rect = Rect::NOTHING;
+                    for _ in 0..3 {
+                        let _ = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(Rect::from_min_size(
+                                    Pos2::ZERO,
+                                    egui::vec2(viewport, 1200.),
+                                )),
+                                ..Default::default()
+                            },
+                            |_| {
+                                let id = if settings {
+                                    let mut open = true;
+                                    ai_terminal::settings::show(
+                                        &ctx,
+                                        &mut open,
+                                        &mut Default::default(),
+                                    );
+                                    "app-settings-window"
+                                } else {
+                                    dialogs::confirm(
+                                        &ctx,
+                                        "test-confirm",
+                                        "Confirm",
+                                        &"路径-and-name".repeat(16),
+                                        dialogs::ActionLabel::Normal("OK"),
+                                    );
+                                    "test-confirm"
+                                };
+                                rect = ctx.memory(|m| m.area_rect(egui::Id::new(id))).unwrap();
+                            },
+                        );
+                    }
+                    let width = if settings {
+                        (viewport - 64.).clamp(200., 480.)
+                    } else {
+                        dialogs::content_width(&ctx)
+                    };
+                    assert!(
+                        (rect.width() - (width + 34.)).abs() <= 1.,
+                        "{language:?} {zoom} {settings} {width} {rect:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn rename_requires_a_nonempty_name_and_preserves_unicode_when_saved() {
     let ctx = egui::Context::default();
     appearance::setup(&ctx);

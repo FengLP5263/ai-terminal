@@ -1255,7 +1255,7 @@ impl Gateway {
         let retrying = self.chat().reconnecting;
         ui.vertical(|ui| {
             ui.set_min_height(form_height);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(8.), egui::Sense::hover());
                 let (color, label) = if retrying {
                     (
@@ -1266,12 +1266,13 @@ impl Gateway {
                     (chrome::COMPLETED, tr(ctx, "已连接", "Connected"))
                 };
                 ui.painter().circle_filled(dot.center(), 3., color);
-                ui.label(label);
+                ui.add(egui::Label::new(label).extend());
                 if let Stage::DeliveryFailed = self.chat().stage {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        tr(ctx, "上次回复发送失败", "Last reply failed"),
-                    );
+                    let warning =
+                        egui::RichText::new(tr(ctx, "上次回复发送失败", "Last reply failed"))
+                            .color(ui.visuals().warn_fg_color);
+                    // Move the whole warning below the connection state when space is tight.
+                    ui.add(egui::Label::new(warning).extend());
                 }
             });
             if let Some((binding, target)) = self.target_picker(ui, ctx, sessions, width) {
@@ -1426,6 +1427,8 @@ impl Gateway {
             ui.add_enabled_ui(
                 !self.chat().reconnecting && (!options.is_empty() || route.is_some() || checking),
                 |ui| {
+                    // ComboBox::width is a minimum. Reserve space for refresh before truncating.
+                    ui.set_max_width(list_width);
                     let combo = egui::ComboBox::from_id_salt(("im-target", i))
                         .width(list_width)
                         .truncate()

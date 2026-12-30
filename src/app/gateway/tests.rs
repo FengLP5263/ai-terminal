@@ -1070,6 +1070,154 @@ fn picking_a_session_routes_immediately_and_clearing_it_keeps_the_bot_connected(
 }
 
 #[test]
+fn delivery_warning_fits_the_dialog_width() {
+    use ai_terminal::i18n::{self, Language};
+    let ctx = egui::Context::default();
+    ai_terminal::appearance::setup(&ctx);
+    let mut gateway = Gateway::default();
+    gateway.manage(Channel::Wechat);
+    let chat = &mut gateway.channels[Gateway::index(Channel::Wechat)];
+    chat.stage = Stage::DeliveryFailed;
+    chat.reconnecting = true;
+    chat.route_error = true;
+    for language in [Language::ZhCn, Language::En] {
+        i18n::apply(&ctx, language);
+        for zoom in [1., 1.33] {
+            ctx.set_zoom_factor(zoom);
+            for width in [360., 200.] {
+                let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    ui.set_width(width);
+                    gateway.content(ui, &ctx, &[], width);
+                    assert!(
+                        ui.min_rect().width() <= width + 1.,
+                        "{language:?} {zoom} {width} {:?}",
+                        ui.min_rect()
+                    );
+                });
+                let line = |label: &str| {
+                    out.shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.job.text == label => {
+                                assert!(!t.galley.elided && t.galley.rows.len() == 1);
+                                Some(t.pos.y)
+                            }
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                let status = line(tr(&ctx, "正在重连…", "Reconnecting…"));
+                let warning = line(tr(&ctx, "上次回复发送失败", "Last reply failed"));
+                assert_eq!(
+                    warning > status + 1.,
+                    width == 200.,
+                    "{language:?} {zoom} {width} {warning} {status}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn long_codex_target_keeps_refresh_inside_the_dialog() {
+    use ai_terminal::i18n::{self, Language};
+    use egui::{Event, Rect};
+
+    let ctx = egui::Context::default();
+    ai_terminal::appearance::setup(&ctx);
+    let mut session = running_session(&ctx, "active");
+    session.spec.agent = Agent::Codex;
+    session.spec.name = "Desktop companion".into();
+    session.status.session_id = None;
+    let binding = Binding::new(&session);
+    let sessions = std::slice::from_ref(&session);
+    for language in [Language::ZhCn, Language::En] {
+        i18n::apply(&ctx, language);
+        for (width, zoom) in [(360., 1.), (360., 1.33), (200., 1.1)] {
+            ctx.set_zoom_factor(zoom);
+            let thread = uuid::Uuid::new_v4().to_string();
+            let item = codex::Candidate {
+                id: thread.clone(),
+                name: Some("示例对话 · Desktop companion with a long conversation title".into()),
+                resumed_in: Some("desktop-companion".into()),
+            };
+            let mut g = Gateway::default();
+            g.manage(Channel::Wechat);
+            let i = Gateway::index(Channel::Wechat);
+            g.channels[i].stage = Stage::Online;
+            g.channels[i]
+                .routing
+                .bind(&session, item.target(&binding).unwrap());
+            g.threads = threads::Picker::fixture(vec![binding.clone()], vec![vec![item]]);
+            let frame = |g: &mut Gateway, events| {
+                let mut body = Rect::NOTHING;
+                let out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.set_width(width);
+                        g.content(ui, &ctx, sessions, width);
+                        body = ui.min_rect();
+                    },
+                );
+                let text = |prefix: &str| {
+                    out.shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.job.text.starts_with(prefix) => {
+                                Some(t)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {prefix}"))
+                };
+                let title = text("示例对话");
+                assert!(title.galley.elided);
+                let rect =
+                    |t: &egui::epaint::TextShape| Rect::from_min_size(t.pos, t.galley.size());
+                [
+                    body,
+                    rect(title),
+                    rect(text("\u{eb37}")),
+                    rect(text(tr(&ctx, "断开连接", "Disconnect"))),
+                ]
+            };
+            frame(&mut g, vec![]);
+            let layout = frame(&mut g, vec![]);
+            let [body, title, icon, _] = layout;
+            assert!(body.width() <= width + 1., "body {body:?} exceeds {width}");
+            let pos = icon.center();
+            assert!((pos.x + chrome::CONTROL * 0.5 - body.right()).abs() <= 1.);
+            assert!(title.right() < pos.x - chrome::CONTROL * 0.5);
+            let press = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for event in [
+                Event::PointerMoved(pos),
+                Event::PointerGone,
+                Event::PointerMoved(pos),
+                press(true),
+            ] {
+                assert_eq!(frame(&mut g, vec![event]), layout);
+                assert!(!g.threads.items(&binding).is_empty());
+            }
+            assert_eq!(frame(&mut g, vec![press(false)]), layout);
+            assert!(g.threads.items(&binding).is_empty());
+            assert_eq!(
+                g.channels[i].routing.current().unwrap().target.thread(),
+                Some(thread.as_str())
+            );
+        }
+    }
+    session.shutdown();
+}
+
+#[test]
 fn connected_channels_offer_one_disconnect_action_without_granting_a_route() {
     use ai_terminal::i18n::{self, Language};
     use egui::{Event, Rect};

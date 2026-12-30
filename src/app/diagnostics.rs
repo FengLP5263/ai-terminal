@@ -150,7 +150,8 @@ fn metric(ui: &mut egui::Ui, value: String, fraction: f64, color: egui::Color32,
     ui.horizontal(|ui| {
         // Reserve the same value column for both meters on every sample.
         ui.spacing_mut().item_spacing.x = 4.0;
-        let value_size = egui::vec2(48.0, ui.spacing().interact_size.y);
+        // Two four-digit counts and their separator fit alongside the 78-point meter.
+        let value_size = egui::vec2(84.0, ui.spacing().interact_size.y);
         let (value_rect, _) = ui.allocate_exact_size(value_size, egui::Sense::hover());
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.new_child(egui::UiBuilder::new().max_rect(value_rect).layout(layout))
@@ -160,7 +161,10 @@ fn metric(ui: &mut egui::Ui, value: String, fraction: f64, color: egui::Color32,
 }
 
 fn counts(ui: &mut egui::Ui, values: &[(usize, egui::Color32)]) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        if ui.available_width() < 120.0 {
+            ui.spacing_mut().item_spacing.x = 3.0;
+        }
         for (index, (value, color)) in values.iter().copied().enumerate() {
             if index > 0 {
                 ui.colored_label(chrome::SECONDARY, "/");
@@ -188,9 +192,12 @@ fn show_metrics(ui: &mut egui::Ui, report: &Report, width: f32) {
         "disabled" => (text("禁用", "Disabled"), chrome::SECONDARY),
         _ => (text("空闲", "Idle"), chrome::SECONDARY),
     };
+    // Give the value column room even when a translated label needs multiple lines.
+    let column_gap = 16.0;
     egui::Grid::new("diagnostics-grid")
         .num_columns(2)
-        .spacing([16.0, 6.0])
+        .max_col_width((width - column_gap) * 0.5)
+        .spacing([column_gap, 6.0])
         .show(ui, |ui| {
             ui.spacing_mut().interact_size.y = 20.0;
             ui.label(text("运行时长", "Uptime"));
@@ -418,6 +425,63 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostics_fit_the_dialog_width() {
+        use ai_terminal::i18n::{self, Language};
+        let ctx = egui::Context::default();
+        ai_terminal::appearance::setup(&ctx);
+        let report = Report {
+            schema: 1,
+            version: "1",
+            renderer: "OpenGL",
+            uptime_seconds: 123456,
+            sessions: 1024,
+            terminals: 512,
+            working: 125,
+            waiting: 108,
+            unread: 206,
+            retained_previews: 123,
+            pending_previews: 15,
+            frames: 100,
+            manager: Some(Process {
+                working_set_bytes: 1 << 31,
+                private_bytes: 1 << 32,
+                cpu_seconds: 1.,
+            }),
+            cpu_percent_one_core: Some(123.4),
+            update: "ready",
+            download_source: Some("GitHub"),
+            save_error: false,
+            floating_window: None,
+        };
+        for language in [Language::ZhCn, Language::En] {
+            i18n::apply(&ctx, language);
+            for zoom in [1., 1.33] {
+                ctx.set_zoom_factor(zoom);
+                for width in [440., 360., 359., 280., 200.] {
+                    let mut bounds = egui::Rect::NOTHING;
+                    let mut full_count = false;
+                    for _ in 0..3 {
+                        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                            dialogs::body(ui);
+                            ui.set_width(width);
+                            show_metrics(ui, &report, width);
+                            bounds = ui.min_rect();
+                        });
+                        full_count = output.shapes.iter().any(|s| matches!(&s.shape,
+                            egui::Shape::Text(t) if t.galley.job.text == "512 / 1024" && !t.galley.elided
+                        ));
+                    }
+                    assert!(full_count, "{language:?} {zoom} {width}");
+                    assert!(
+                        bounds.width() <= width + 1.,
+                        "{language:?} {zoom} {width} {bounds:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn diagnostic_bars_stay_aligned_as_values_change() {
         let ctx = egui::Context::default();
