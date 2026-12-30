@@ -2,8 +2,10 @@
 use ai_terminal::{
     appearance, dialogs,
     i18n::{self, Language},
-    model::UiSettings,
+    model::{Agent, UiSettings},
+    session_search::{Entry, Search},
     settings,
+    status::Activity,
 };
 use std::{
     path::PathBuf,
@@ -24,6 +26,11 @@ const CASES: &[(Language, [f32; 2], f32, u8, bool)] = &[
     (Language::En, [900.0, 650.0], 1.0, 2, true),
     (Language::ZhCn, [900.0, 650.0], 1.33, 3, true),
     (Language::En, [900.0, 650.0], 1.5, 3, true),
+    (Language::En, [484.0, 720.0], 1.0, 0, true),
+    (Language::En, [268.0, 650.0], 1.0, 2, true),
+    (Language::ZhCn, [720.0, 640.0], 1.0, 4, true),
+    (Language::En, [520.0, 760.0], 1.33, 5, true),
+    (Language::ZhCn, [390.0, 620.0], 1.0, 6, true),
 ];
 struct Probe {
     renderer: egui_term::TextRendererSession,
@@ -34,6 +41,7 @@ struct Probe {
     began: Instant,
     since: Instant,
     prefs: UiSettings,
+    search: Search,
     records: Vec<serde_json::Value>,
 }
 impl eframe::App for Probe {
@@ -84,6 +92,13 @@ impl eframe::App for Probe {
         input
             .events
             .retain(|e| matches!(e, egui::Event::Screenshot { .. }));
+        if self.frames == 5
+            && let Some((_, _, _, kind @ (5 | 6), _)) = CASES.get(self.stage)
+        {
+            input.events.push(egui::Event::Text(
+                if *kind == 5 { "project" } else { "无匹配" }.into(),
+            ));
+        }
         if matches!(self.stage, 4 | 5) && self.frames == 5 {
             input
                 .events
@@ -108,6 +123,9 @@ impl eframe::App for Probe {
             i18n::apply(ui.ctx(), language);
             self.prefs.language = language;
             self.prefs.floating_enabled = enabled;
+            if kind >= 4 {
+                self.search.begin();
+            }
         }
         if self.frames == 1 {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(
@@ -136,8 +154,27 @@ impl eframe::App for Probe {
                         "该会话的运行进程将结束，对话历史仍由 Agent 保留。",
                         "This session will stop. Conversation history remains with the agent.",
                     ),
-                    i18n::tr(ui.ctx(), "关闭会话", "Close session"),
+                    dialogs::ActionLabel::Danger(i18n::tr(ui.ctx(), "关闭会话", "Close session")),
                 );
+            }
+            4..=6 => {
+                let entries = [
+                    ("界面细节", Agent::Codex, Activity::Working),
+                    ("Project review", Agent::Shell, Activity::Waiting),
+                    ("文档校对", Agent::Codex, Activity::Completed),
+                ]
+                .map(|(name, agent, activity)| Entry {
+                    id: name,
+                    name,
+                    agent,
+                    activity,
+                    project: "project",
+                    group: "Workspace",
+                    live: true,
+                    unread: activity == Activity::Completed,
+                    question: false,
+                });
+                self.search.show(ui.ctx(), &entries);
             }
             _ => {
                 dialogs::confirm(
@@ -149,7 +186,7 @@ impl eframe::App for Probe {
                         "终端会话将关闭，下次可以恢复对话历史。",
                         "Terminal sessions will close. You can resume conversations next time.",
                     ),
-                    i18n::tr(ui.ctx(), "退出", "Quit"),
+                    dialogs::ActionLabel::Danger(i18n::tr(ui.ctx(), "退出", "Quit")),
                 );
             }
         }
@@ -187,6 +224,7 @@ fn main() -> eframe::Result {
                 began: Instant::now(),
                 since: Instant::now(),
                 prefs: UiSettings::default(),
+                search: Search::default(),
                 records: vec![],
             }))
         }),

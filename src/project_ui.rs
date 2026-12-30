@@ -6,7 +6,7 @@ use crate::{
     i18n,
     project_files::{Entry, EntryKind, FileClient, FileError, SearchMatch},
 };
-use egui::{Color32, FontFamily, FontId, RichText};
+use egui::{Color32, FontFamily, FontId};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -42,6 +42,8 @@ pub fn search_has_focus(ctx: &egui::Context) -> bool {
 }
 
 pub const PROJECT_FILES_ICON: &str = "\u{ea83}";
+const FOLDER_COLOR: egui::Color32 = egui::Color32::WHITE;
+const TREE_INDENT: f32 = 16.0;
 
 fn font(ui: &egui::Ui) -> FontId {
     let mut font = egui::TextStyle::Body.resolve(ui.style());
@@ -82,10 +84,16 @@ pub fn project_button(
     let painter = ui
         .painter()
         .with_clip_rect(response.rect.intersect(ui.clip_rect()));
-    let color = ui
-        .style()
-        .interact_selectable(&response, selected)
-        .text_color();
+    painter.rect_filled(
+        response.rect,
+        chrome::TOOL_RADIUS,
+        chrome::tool_fill(&response),
+    );
+    let color = if selected {
+        chrome::TEXT
+    } else {
+        chrome::tool_color(&response)
+    };
     let left = response.rect.left() + 6.0;
     painter.text(
         egui::pos2(left, response.rect.center().y),
@@ -343,10 +351,13 @@ impl FileView {
         }
         if client.root.is_none() {
             self.hide_search(ui.ctx(), client);
-            ui.weak(locale.text(
-                "当前会话没有工作目录。",
-                "This session has no working directory.",
-            ));
+            chrome::list_message(
+                ui,
+                locale.text(
+                    "当前会话没有工作目录。",
+                    "This session has no working directory.",
+                ),
+            );
             return None;
         }
         if self.search_open {
@@ -404,13 +415,28 @@ impl FileView {
             for index in range {
                 match &self.tree.rows[index] {
                     Row::Note(path, depth, note) => {
-                        let response = ui.add_sized(
-                            [ui.available_width(), height],
-                            egui::Label::new(RichText::new(note).color(chrome::SECONDARY))
-                                .truncate(),
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), height),
+                            egui::Sense::hover(),
                         );
+                        // Follow the parent folder while leaving room for a readable note.
+                        let inset = if *depth == 0 {
+                            chrome::GAP
+                        } else {
+                            *depth as f32 * TREE_INDENT + font.size + chrome::GAP
+                        }
+                        .min((rect.width() - 80.).max(0.));
+                        let text = crate::ui_text::layout_font_rows(
+                            ui.ctx(),
+                            note,
+                            font.clone(),
+                            chrome::SECONDARY,
+                            (rect.width() - inset).max(1.),
+                            1,
+                        );
+                        let origin = rect.left_center() + egui::vec2(inset, -text.size().y * 0.5);
+                        ui.painter().galley(origin, text, chrome::SECONDARY);
                         response.on_hover_text(format!("{}\n{}", path.display(), note));
-                        let _ = depth;
                     }
                     Row::Entry(entry, depth) => {
                         let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
@@ -437,29 +463,12 @@ impl FileView {
                                 ""
                             }
                         ));
-                        response.context_menu(|ui| {
+                        crate::dialogs::context_menu(&response, |ui| {
                             path_menu(ui, client, &entry.path, entry.kind == EntryKind::File)
                         });
                         let active = selected.as_deref() == Some(entry.path.as_path());
-                        if active || response.hovered() {
-                            ui.painter().rect_filled(
-                                rect,
-                                3,
-                                if active {
-                                    chrome::SELECTED
-                                } else {
-                                    chrome::HOVER
-                                },
-                            );
-                        }
-                        if active {
-                            ui.painter().vline(
-                                rect.left(),
-                                rect.y_range(),
-                                egui::Stroke::new(2.0, chrome::WORKING),
-                            );
-                        }
-                        let mut left = rect.left() + *depth as f32 * 16.0 + 4.0;
+                        chrome::marked_row(ui, rect, &response, active);
+                        let mut left = rect.left() + *depth as f32 * TREE_INDENT + 4.0;
                         let center = rect.center().y;
                         if entry.kind == EntryKind::Directory {
                             ui.painter().text(
@@ -482,7 +491,7 @@ impl FileView {
                                 } else if self.tree.expanded.contains(&entry.path) {
                                     "\u{eaf7}"
                                 } else {
-                                    "\u{ea83}"
+                                    PROJECT_FILES_ICON
                                 };
                                 ui.painter().text(
                                     egui::pos2(left, center),
@@ -492,7 +501,7 @@ impl FileView {
                                     if entry.kind == EntryKind::Link {
                                         chrome::SECONDARY
                                     } else {
-                                        chrome::WORKING
+                                        FOLDER_COLOR
                                     },
                                 );
                             }
@@ -582,43 +591,16 @@ impl FileView {
 
     fn search_field(&mut self, ui: &mut egui::Ui, client: &mut FileClient, locale: i18n::Locale) {
         ui.horizontal(|ui| {
-            let show_clear = !self.search_text.is_empty();
-            let margin = egui::Margin {
-                left: 8,
-                right: if show_clear { 28 } else { 8 },
-                top: 4,
-                bottom: 4,
-            };
-            let response = ui
-                .scope(|ui| {
-                    crate::appearance::text_input_style(ui);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.search_text)
-                            .id(egui::Id::new(SEARCH_INPUT_ID))
-                            .hint_text(locale.text("搜索文件或文件夹", "Find files or folders"))
-                            .desired_width(f32::INFINITY)
-                            .char_limit(1024)
-                            .margin(margin),
-                    )
-                })
-                .inner;
+            let response = crate::ui_text::search_edit(
+                ui,
+                &mut self.search_text,
+                egui::Id::new(SEARCH_INPUT_ID),
+                locale.text("搜索文件或文件夹", "Find files or folders"),
+                1024,
+            );
             if std::mem::take(&mut self.search_focus_pending) {
                 response.request_focus();
             }
-            let clear = show_clear
-                && ui
-                    .put(
-                        egui::Rect::from_center_size(
-                            egui::pos2(response.rect.right() - 14.0, response.rect.center().y),
-                            egui::vec2(24.0, response.rect.height() - 4.0),
-                        ),
-                        egui::Button::new(
-                            RichText::new("\u{ea76}").font(glyph_font(font(ui).size)),
-                        )
-                        .frame(false),
-                    )
-                    .on_hover_text(locale.text("清除搜索", "Clear search"))
-                    .clicked();
             let escape = response.has_focus()
                 && ui
                     .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
@@ -639,12 +621,12 @@ impl FileView {
                 self.hide_search(ui.ctx(), client);
                 return;
             }
-            if clear || escape {
+            if escape {
                 self.search_text.clear();
                 response.request_focus();
             }
             // Synchronize on change only. A new request cancels the previous query.
-            if response.changed() || clear || escape {
+            if response.changed() || escape {
                 self.reveal_pending = None;
                 client.set_search(&self.search_text);
                 self.search_scroll_reset = true;
@@ -677,7 +659,7 @@ fn search_results(
             "Partial results. Try a more specific path.",
         ));
     } else if search.result.is_some() && results.entries.is_empty() {
-        ui.weak(locale.text("未找到匹配项", "No matches found"));
+        chrome::list_message(ui, locale.text("未找到匹配项", "No matches found"));
     }
     let font = navigation_font(ui);
     let path_font = egui::FontId::proportional((font.size - 2.0).max(1.0));
@@ -705,20 +687,16 @@ fn search_results(
             let absolute = root.join(path).display().to_string();
             let response = response.on_hover_text(&absolute);
             let selected = client.file.as_ref().is_some_and(|file| file.path == *path);
-            if selected || response.hovered() {
-                ui.painter().rect_filled(
-                    rect,
-                    3,
-                    if selected {
-                        chrome::SELECTED
-                    } else {
-                        chrome::HOVER
-                    },
-                );
-            }
+            chrome::marked_row(ui, rect, &response, selected);
             let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+            let top = if parent.is_some() {
+                rect.top() + 3.0
+            } else {
+                rect.center().y - line_height * 0.5
+            };
             let icon_rect = egui::Rect::from_min_size(
-                rect.min + egui::vec2(6.0, 4.0),
+                egui::pos2(rect.left() + 6., top + (line_height - font.size) * 0.5),
                 egui::Vec2::splat(font.size),
             );
             if entry.is_directory {
@@ -727,15 +705,13 @@ fn search_results(
                     egui::Align2::CENTER_CENTER,
                     PROJECT_FILES_ICON,
                     glyph_font(font.size),
-                    chrome::WORKING,
+                    FOLDER_COLOR,
                 );
             } else {
                 file_icons::icon(&path.to_string_lossy(), false).paint(ui, icon_rect);
             }
-            let bounds = egui::Rect::from_min_max(
-                egui::pos2(icon_rect.right() + 7.0, rect.top() + 3.0),
-                rect.max,
-            );
+            let bounds =
+                egui::Rect::from_min_max(egui::pos2(icon_rect.right() + 7.0, top), rect.max);
             let mut labels = ui.new_child(egui::UiBuilder::new().id_salt(path).max_rect(bounds));
             labels.set_clip_rect(bounds.intersect(ui.clip_rect()));
             labels.spacing_mut().item_spacing.y = 0.0;
@@ -746,7 +722,7 @@ fn search_results(
                 chrome::TEXT,
                 bounds.width().max(0.0),
             );
-            if let Some(directory) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            if let Some(directory) = parent {
                 crate::ui_text::label_with_font(
                     &mut labels,
                     &directory.to_string_lossy(),
@@ -755,7 +731,9 @@ fn search_results(
                     bounds.width().max(0.0),
                 );
             }
-            response.context_menu(|ui| path_menu(ui, client, path, !entry.is_directory));
+            crate::dialogs::context_menu(&response, |ui| {
+                path_menu(ui, client, path, !entry.is_directory)
+            });
             if response.clicked() {
                 open = Some(entry.clone());
             }
@@ -823,7 +801,7 @@ pub fn panel(
         .exact_size(width)
         .frame(
             egui::Frame::new()
-                .fill(Color32::from_gray(22))
+                .fill(chrome::PANEL_BG)
                 .inner_margin(egui::Margin::symmetric(
                     ((width - 100.0) / 2.0).clamp(4.0, 12.0) as i8,
                     chrome::WORKSPACE_INSET,
@@ -844,7 +822,7 @@ pub fn panel(
             );
             {
                 let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(toolbar));
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = chrome::TOOL_GAP;
                 ui.spacing_mut().button_padding.x = 4.0;
                 ui.horizontal(|ui| {
                     // Preserve the left-hand navigation as the divider moves right.
@@ -1548,11 +1526,12 @@ fn file_header(
                     .root
                     .as_deref()
                     .map_or_else(|| state.path.clone(), |dir| dir.join(&state.path));
-                crate::ui_text::document_path(ui, &path, font)
-                    .on_hover_ui(|ui| {
-                        crate::ui_text::multiline_label(ui, &absolute.to_string_lossy());
-                    })
-                    .context_menu(|ui| path_menu(ui, client, &state.path, true));
+                let response = crate::ui_text::document_path(ui, &path, font).on_hover_ui(|ui| {
+                    crate::ui_text::multiline_label(ui, &absolute.to_string_lossy());
+                });
+                crate::dialogs::context_menu(&response, |ui| {
+                    path_menu(ui, client, &state.path, true)
+                });
             },
         );
     }
@@ -1587,17 +1566,12 @@ fn document_close(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
-    let hovered = response.hovered() || response.is_pointer_button_down_on();
+    let fill = chrome::tool_fill(&response);
+    let hovered = fill != Color32::TRANSPARENT;
     if hovered {
         // Keep the full-height hit target, but draw a compact square around ×.
         let button = egui::Rect::from_center_size(hit.center(), egui::Vec2::splat(20.0));
-        let alpha = if response.is_pointer_button_down_on() {
-            44
-        } else {
-            26
-        };
-        ui.painter()
-            .rect_filled(button, 4, Color32::from_white_alpha(alpha));
+        ui.painter().rect_filled(button, chrome::TOOL_RADIUS, fill);
     }
     paint_close_indicator(ui, hit, dirty, show_close, hovered);
     response.clicked()

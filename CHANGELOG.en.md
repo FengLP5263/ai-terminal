@@ -4,7 +4,23 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
-## [Unreleased]
+## [0.42.0] - 2026-12-30
+
+### Added
+
+- When a project folder is unavailable, retry the original path, use the default folder or choose a new location without deleting the session. The management CLI adds `session recover`. AI Terminal Skill 0.28.0 is included.
+
+### Improved
+
+- Common buttons and context menus share spacing, corner radii and hover feedback. Session, file and Git lists distinguish hovered rows from selected ones. A blue marker identifies the current file in the tree, search results, breadcrumb picker and Git panel.
+- Settings switches stay beside their labels when space permits. Dialog buttons fit their text and stack as a group on narrow screens. Save, Cancel and actions such as Close session use distinct colors.
+- Historical Git diffs keep the path bar clear and show both short commit IDs on tab hover. `ai-terminal-cli git diff` also reports the full base commit ID.
+- Folder icons in the file tree and search results now match the white PowerShell icon. Clear a file or session search and keep typing. Hovering a session shows its full details only when text is cut off.
+
+### Fixed
+
+- The Git panel no longer shows OS error 267 when a project folder is missing.
+- Dialogs use the available height again when the main window grows, so settings do not stay confined to a small scroll area.
 
 ## [0.41.0] - 2026-12-29
 

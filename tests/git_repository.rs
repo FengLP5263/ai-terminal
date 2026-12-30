@@ -787,6 +787,7 @@ fn file_diffs_read_committed_content_with_literal_paths_and_correct_numbers() {
     repo.commit("base");
     let root = repo.run(&["rev-parse", "HEAD"]);
     let patch = git::read_patch(repo.dir(), &root, file).unwrap();
+    assert!(patch.base_commit.is_none());
     assert!(patch.lines.iter().any(|l| l.kind == PatchKind::Added
         && l.new == Some(1)
         && l.old.is_none()
@@ -809,6 +810,7 @@ fn file_diffs_read_committed_content_with_literal_paths_and_correct_numbers() {
     repo.write(".gitattributes", "* diff=fixture\n");
     let patch = git::read_patch(repo.dir(), &id, file).unwrap();
     assert!(!patch.binary && !patch.partial && !patch.first_parent);
+    assert_eq!(patch.base_commit.as_deref(), Some(root.as_str()));
     assert!(patch.lines.iter().any(|l| l.kind == PatchKind::Deleted
         && l.old == Some(1)
         && l.new.is_none()
@@ -962,6 +964,7 @@ fn file_diff_worker_handles_merge_limits_reuse_and_old_repository_cancellation()
     let id = repo.run(&["rev-parse", "HEAD"]);
     let patch = git::read_patch(repo.dir(), &id, "topic.txt").unwrap();
     assert!(patch.first_parent && patch.lines.iter().any(|l| l.text == "topic"));
+    assert_eq!(patch.base_commit, Some(repo.run(&["rev-parse", "HEAD^1"])));
     assert!(
         git::read_patch(repo.dir(), &id, "main.txt")
             .unwrap()

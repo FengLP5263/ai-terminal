@@ -24,9 +24,15 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let center = response.rect.center();
-    if response.hovered() || updater.open {
-        ui.painter().rect_filled(response.rect, 6, chrome::HOVER);
+    if updater.open {
+        ui.painter()
+            .rect_filled(response.rect, chrome::TOOL_RADIUS, chrome::SELECTED);
     }
+    ui.painter().rect_filled(
+        response.rect,
+        chrome::TOOL_RADIUS,
+        chrome::tool_fill(&response),
+    );
     ui.painter().circle_filled(center, 9.0, chrome::COMPLETED);
     ui.painter().text(
         center,
@@ -108,8 +114,13 @@ pub fn button(ui: &mut egui::Ui, updater: &mut Updater, live: usize, busy: usize
             }
             ui.add_space(4.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let confirm = ui.add(egui::Button::new(RichText::new(if ready { tr(&ctx, "立即重启", "Restart now") } else { tr(&ctx, "下载更新", "Download update") }).strong())
-                    .fill(chrome::WORKING.gamma_multiply(0.27))).clicked();
+                ai_terminal::dialogs::body(ui);
+                let action = if ready {
+                    tr(&ctx, "立即重启", "Restart now")
+                } else {
+                    tr(&ctx, "下载更新", "Download update")
+                };
+                let confirm = ui.add(chrome::primary_button(action)).clicked();
                 if ui.add(egui::Button::new(tr(&ctx, "稍后", "Later")).frame(false)).clicked() {
                     ui.close();
                 }

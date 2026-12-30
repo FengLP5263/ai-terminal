@@ -5,12 +5,12 @@ const TITLE_SIZE: f32 = 16.0;
 pub const BODY_SIZE: f32 = 14.0;
 pub const SMALL_SIZE: f32 = 12.0;
 pub const FIELD_HEIGHT: f32 = chrome::CONTROL;
-pub const GAP: f32 = 6.0;
-const ACTION_WIDTH: f32 = 88.0;
+pub const GAP: f32 = chrome::GAP;
+const MIN_ACTION_WIDTH: f32 = 88.0;
 const HEADER_HEIGHT: f32 = 40.0;
-const BODY_MARGIN: egui::Margin = egui::Margin::symmetric(16, 8);
+const BODY_MARGIN: egui::Margin = egui::Margin::symmetric(16, 12);
 const WINDOW_FILL: egui::Color32 = egui::Color32::from_gray(24);
-const HEADER_FILL: egui::Color32 = egui::Color32::from_gray(43);
+const HEADER_FILL: egui::Color32 = egui::Color32::from_gray(35);
 const WINDOW_BORDER: egui::Color32 = egui::Color32::from_gray(52);
 
 pub fn content_width(ctx: &egui::Context) -> f32 {
@@ -24,9 +24,38 @@ pub fn popup_frame(style: &egui::Style) -> egui::Frame {
         .stroke(egui::Stroke::new(1.0, WINDOW_BORDER))
 }
 
+/// Context menus can originate inside a compact file tree, a monospace
+/// document toolbar or a session card. Give each command the same metrics.
+pub(crate) fn command_menu(ui: &mut egui::Ui) {
+    let style = ui.style_mut();
+    style.override_font_id = Some(egui::FontId::proportional(13.0));
+    style.spacing.button_padding = egui::vec2(8.0, 3.0);
+    style.spacing.interact_size.y = 28.0;
+    style.spacing.item_spacing = egui::vec2(chrome::GAP, 2.0);
+    for state in [
+        &mut style.visuals.widgets.hovered,
+        &mut style.visuals.widgets.open,
+        &mut style.visuals.widgets.active,
+    ] {
+        state.corner_radius = egui::CornerRadius::same(chrome::TOOL_RADIUS);
+    }
+}
+
+pub(crate) fn context_menu(response: &egui::Response, contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Popup::context_menu(response)
+        .frame(popup_frame(&response.ctx.global_style()))
+        .show(|ui| {
+            command_menu(ui);
+            contents(ui);
+        });
+}
+
 pub(crate) fn preview_canvas_size(ctx: &egui::Context) -> egui::Vec2 {
+    // Keep the image canvas at its original inset even with roomier form margins.
+    const OUTER_MARGIN: egui::Margin = egui::Margin::symmetric(32, 28);
     (ctx.content_rect().size()
-        - egui::Vec2::splat(66.0)
+        - OUTER_MARGIN.sum()
+        - egui::Vec2::splat(2.0) // window stroke
         - BODY_MARGIN.sum()
         - egui::vec2(0.0, HEADER_HEIGHT))
     .max(egui::Vec2::splat(1.0))
@@ -95,8 +124,11 @@ impl Window<'_> {
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                closed = header(ui, id, title, inner_width);
+                // egui remembers the last constrained size after a viewport shrinks.
+                // Give the scroll area the current available height and let it shrink to fit.
                 let max_body = (ctx.content_rect().height() - HEADER_HEIGHT - 34.0).max(40.0);
+                ui.set_max_height(HEADER_HEIGHT + max_body);
+                closed = header(ui, id, title, inner_width);
                 chrome::scroll(
                     ui,
                     egui::ScrollArea::vertical()
@@ -173,36 +205,65 @@ pub fn body(ui: &mut egui::Ui) {
     style.spacing.interact_size.y = FIELD_HEIGHT;
     style.visuals.override_text_color = Some(crate::chrome::TEXT);
     style.visuals.weak_text_color = Some(egui::Color32::from_gray(178));
-    for (widget, fill) in [
-        (&mut style.visuals.widgets.inactive, 40),
-        (&mut style.visuals.widgets.hovered, 48),
-        (&mut style.visuals.widgets.active, 56),
-    ] {
-        widget.corner_radius = egui::CornerRadius::same(chrome::PANEL_RADIUS);
-        widget.bg_fill = egui::Color32::from_gray(fill);
-        widget.weak_bg_fill = egui::Color32::from_gray(fill);
-        widget.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_gray(68));
+    chrome::button_theme(&mut style.visuals, true);
+}
+
+#[derive(Clone, Copy)]
+pub enum ActionLabel<'a> {
+    Normal(&'a str),
+    Primary(&'a str),
+    Danger(&'a str),
+}
+
+impl ActionLabel<'_> {
+    fn width(self, ui: &egui::Ui) -> f32 {
+        let (Self::Normal(text) | Self::Primary(text) | Self::Danger(text)) = self;
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let label = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), font, chrome::TEXT);
+        let padding = ui.spacing().button_padding.x.max(12.0);
+        (label.size().x.ceil() + 2.0 * padding).max(MIN_ACTION_WIDTH)
+    }
+
+    fn show(self, ui: &mut egui::Ui, width: f32) -> egui::Response {
+        let size = [width, FIELD_HEIGHT];
+        match self {
+            Self::Normal(text) => ui.add_sized(size, egui::Button::new(text)),
+            Self::Primary(text) => ui.add_sized(size, chrome::primary_button(text)),
+            Self::Danger(text) => ui.add_sized(
+                size,
+                egui::Button::new(egui::RichText::new(text).color(chrome::FAILED)),
+            ),
+        }
     }
 }
 
-pub fn actions<T: Copy, const N: usize>(ui: &mut egui::Ui, choices: [(&str, T); N]) -> Option<T> {
+/// First action is trailing in a row, or topmost when the whole group stacks.
+pub fn actions<T: Copy, const N: usize>(
+    ui: &mut egui::Ui,
+    choices: [(ActionLabel<'_>, T); N],
+) -> Option<T> {
     let width = ui.available_width();
-    let columns = ((width + GAP) / (ACTION_WIDTH + GAP)).floor().max(1.0) as usize;
+    let widths = choices.map(|(label, _)| label.width(ui));
+    let needed =
+        widths.iter().sum::<f32>() + ui.spacing().item_spacing.x * N.saturating_sub(1) as f32;
+    let stack = needed > width;
     let mut selected = None;
-    for row in choices.chunks(columns) {
+    let mut draw = |ui: &mut egui::Ui| {
+        for ((label, choice), size) in choices.into_iter().zip(widths) {
+            if label.show(ui, if stack { width } else { size }).clicked() {
+                selected = Some(choice);
+            }
+        }
+    };
+    if stack {
+        draw(ui);
+    } else {
         ui.allocate_ui_with_layout(
             egui::vec2(width, FIELD_HEIGHT),
             egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                for &(label, choice) in row {
-                    if ui
-                        .add_sized([ACTION_WIDTH, FIELD_HEIGHT], egui::Button::new(label))
-                        .clicked()
-                    {
-                        selected = Some(choice);
-                    }
-                }
-            },
+            draw,
         );
     }
     selected
@@ -214,7 +275,7 @@ pub fn confirm(
     id: &str,
     title: &str,
     message: &str,
-    action: &str,
+    action: ActionLabel<'_>,
 ) -> Option<bool> {
     let width = content_width(ctx);
     let mut open = true;
@@ -224,7 +285,10 @@ pub fn confirm(
         ui.add_space(GAP);
         result = actions(
             ui,
-            [(action, true), (i18n::tr(ctx, "取消", "Cancel"), false)],
+            [
+                (action, true),
+                (ActionLabel::Normal(i18n::tr(ctx, "取消", "Cancel")), false),
+            ],
         );
     });
     if !open {
@@ -260,20 +324,16 @@ pub fn name_input(
         let input =
             ui_text::edit_sized(ui, text, egui::Id::new(format!("{id}-input")), width).response;
         done = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.add_space(4.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, FIELD_HEIGHT),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                done |= ui
-                    .add_enabled(
-                        !text.trim().is_empty(),
-                        egui::Button::new(i18n::tr(ctx, "保存", "Save"))
-                            .min_size(egui::vec2(ACTION_WIDTH, FIELD_HEIGHT)),
-                    )
-                    .clicked();
-            },
-        );
+        ui.add_space(GAP);
+        done |= ui
+            .add_enabled_ui(!text.trim().is_empty(), |ui| {
+                actions(
+                    ui,
+                    [(ActionLabel::Primary(i18n::tr(ctx, "保存", "Save")), ())],
+                )
+            })
+            .inner
+            .is_some();
     });
     done && !text.trim().is_empty()
 }

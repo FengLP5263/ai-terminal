@@ -24,6 +24,8 @@ ai-terminal-cli session run $r.result.results[0].id --agent codex --json
 
 普通创建不启动进程；session start 启动 Shell，session run 在没有运行终端的会话中启动指定 Agent。管理器重启后不会自动再次启动 Agent。登录、信任和模型任务沿用 CLI 自己的交互；管理器不自动提交提示词或确认授权。
 
+会话因目录失效而启动失败时，先检查 `instance capabilities` 中的 `session_directory_recovery`。用 `session show ID` 查看原路径 `directory` 和建议的默认目录 `recovery_directory`。原路径已恢复时用 `session start ID` 重试。需要更换时，运行 `session recover ID --default` 或 `session recover ID --directory PATH`。管理器会保存新路径并启动原会话的 Shell，结果中的 `running` 和 `directory` 可用于核对。会话正在运行或原目录可用时拒绝更换。旧管理器需要升级后才能更换失效目录。
+
 使用 `ai-terminal-cli session run ID --agent agy` 启动 Antigravity CLI，使用 `ai-terminal-cli session resume ID --agent agy --conversation-id CHAT_ID` 恢复指定对话。`antigravity` 是 `agy` 的别名。可用 `agy conversations list` 核对对话 ID。
 
 继续原任务需要恢复 Agent 自己的历史对话，不能把“Agent 已启动”等同于“原对话已恢复”。未发布增量提供 `session resume <会话UUID> --agent codex --conversation-id <Codex对话UUID>`；先查询 agent_resume 能力，0.14.0 正式版不支持该命令。已有 Shell 的安全恢复步骤、不同 ID 和验收要求见[会话参考](../skills/ai-terminal/references/sessions.md#启动与恢复历史对话)。
@@ -76,6 +78,8 @@ ai-terminal-cli settings show
 - [终端交互](../skills/ai-terminal/references/terminal.md)：显式视口读取、文字／按键／本地滚动、停止／重启和未读确认。
 
 这些接口使用现有原生实现；设置先校验再保存，立即生效。文件／Git／媒体异步排队，用 loading／error 和实际结果核实。CLI 不接管系统文件选择器、安装卸载、其他应用或用户的剪贴板，也不提供界面本就没有的 Git 写操作。命令完整列表见 `--help`。
+
+历史差异加载完成后，若管理器支持 `git_diff_base`，`git diff` 返回的 `base_commit` 和 `source.Commit` 分别是比较基准和所选提交的完整 ID。合并提交以第一父提交为基准，根提交的 `base_commit` 为 `null`。本地更改不返回该字段。旧版管理器可用 `git inspect --commit <完整SHA>` 后查询 `git commit`，核对 `commit.id`，取 `commit.parents[0]` 作为基准。
 
 未发布增量将右侧文件／Git 面板状态按会话 UUID 保存：切换时恢复各自的文件页签、Git 页签或收起状态；新会话默认收起。CLI 的 panel open／close 只影响当前选中的会话。
 

@@ -13,6 +13,8 @@ See [version.json](version.json) for this Skill's independent version, minimum C
 For long lines and JSON, check `word_wrap` and `json_preview` first. Use `file show` for the current view, `file formatted` for formatted JSON, `file folds` for fold headers and `file read` for source. See [viewing commands](references/viewing.en.md).
 HTML previews can run scripts and access the network immediately. Only open trusted HTML. Check `capabilities.html_interactive_default` and `file show` for the current preview state. With `html_preview_stop`, use `file stop-preview` to stop the page while keeping its tab. Restart with `file preview`.
 
+For a missing working directory, check `session_directory_recovery` and `session show ID`. Retry with `session start ID` or use [session recovery](references/sessions.en.md) for a user-selected replacement.
+
 ## Select the executable and instance
 
 Inside a managed session run `ai-terminal-cli instance info --json`. If PATH is unavailable, PowerShell can use `& $env:AI_TERMINAL_CLI instance info --json`. Outside the manager use the full executable path and, when necessary, --data-dir to select the manager's data directory, not the project directory. Check the returned version, instance, data directory and caller_session first.
@@ -27,7 +29,7 @@ The preview CLI defaults to its own preview data directory when no instance is i
 - Create, assign, rename, dissolve or order groups: [Group commands](references/groups.en.md).
 - Build a team around the caller, preview plans and launch members: [Team orchestration](references/teams.en.md).
 - Language, font, zoom, Git diff layout, preview settings, windows, sidebar and floating bar: [Native settings](references/settings.en.md).
-- Read [Viewing commands](references/viewing.en.md) for files, Markdown, images, Git diffs, block operations and media. When `preview_tabs` is available, browsing reuses a single preview. Use `file pin` or `git pin` to keep a tab open.
+- Read [Viewing commands](references/viewing.en.md) for files, Markdown, images, Git diffs, block operations and media. When `preview_tabs` is available, browsing reuses a single preview. Use `file pin` or `git pin` to keep a tab open. With `git_diff_base`, verify the two historical revisions using `base_commit` and `source.Commit` from `git diff`.
 - For requests like “send me the file”, “send an image” or “send it again”, read [Remote chat and attachments](references/terminal.en.md#remote-chat-and-attachments). Run `ai-terminal-cli im current --json`. Only with `result.can_send_file=true`, pass the returned `result.turn_id` to `ai-terminal-cli im send-file "path" --turn TURN_ID --json`. Report success only on `result.sent=true`. Keep delivery local without an active request. With `attachments.limits=channel`, submit requested files individually and check platform acceptance. Never archive or split originals on your own. Markdown links cannot deliver files. Never guess recipients from history.
 - To manage remote chat check `instance info` and `im targets`. Only use `im bind` on request and verify with `im status`.
 - Explicit terminal input/reads or stop/restart: [Terminal interaction](references/terminal.en.md).

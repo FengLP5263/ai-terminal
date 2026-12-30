@@ -14,6 +14,7 @@
 | session color ID | --color none/red/green/amber/blue/pink/purple；yellow 是 amber 的命令行别名 |
 | session group ID | --group UUID；none 表示移出组 |
 | session move ID | 恰好指定 --before UUID 或 --after UUID；移动整个会话，不重建进程 |
+| session recover ID | --default 与 --directory PATH 二选一。仅在原目录不可用时保存新目录并启动 Shell |
 | session start ID [--activate] | 后台启动其 Shell，已运行时保留现有程序 |
 | session activate ID | 切换并恢复主窗口；未运行时启动 Shell，已运行时保留；清除该会话未读 |
 | session run ID | --agent NAME，可选 --activate；仅未启动／已退出的会话可运行 Agent |
@@ -38,6 +39,10 @@ run 支持 codex、claude、qoder（国际版，公开 qodercli 入口）、qode
 关闭的会话从导航中移除，Agent 自己的历史保留；最后一个组成员关闭时删除空组。进程清理在后台进行，回执中的 process_cleanup=scheduled 不等于所有子进程已经退出。不要把关闭当前调用者作为流程的前置步骤，否则它会在读取回执前结束。
 
 session list 的分页索引对应当前全局顺序。连续翻页时核对 revision；变化后重新查询，避免并发排序造成遗漏。超过 1 MiB 的完整工作区应改用分页会话列表。
+
+## 恢复失效目录
+
+先检查 `session_directory_recovery`，缺少该能力时需更新管理器才能改路径。启动失败后，`session show ID` 返回建议目录 `recovery_directory`。磁盘恢复后用 `session start ID` 重试。用户选择返回默认目录时执行 `session recover ID --default`，指定新位置时执行 `session recover ID --directory PATH`。核对返回的 `id`、`directory` 和 `running`。只有用户另行要求时才启动 Agent。
 
 ## 更换会话头像
 

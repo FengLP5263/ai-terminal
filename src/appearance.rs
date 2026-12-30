@@ -114,11 +114,12 @@ pub fn setup(ctx: &egui::Context) {
     visuals.override_text_color = Some(Color32::from_gray(220));
     visuals.selection.bg_fill = Color32::from_gray(64);
     visuals.widgets.noninteractive.bg_stroke.color = Color32::from_gray(44);
+    crate::chrome::button_theme(&mut visuals, false);
     ctx.set_visuals(visuals);
     ctx.set_theme(egui::Theme::Dark);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
-    style.spacing.item_spacing = egui::vec2(8.0, 7.0);
+    style.spacing.item_spacing = egui::vec2(crate::chrome::GAP, 7.0);
     style.spacing.button_padding = egui::vec2(12.0, 7.0);
     style.animation_time = 0.0;
     style

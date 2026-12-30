@@ -1,5 +1,7 @@
 //! Compact desktop workbench tokens and shared vector controls.
 use egui::{Color32, Rect, Response, Sense, Stroke, Vec2};
+mod buttons;
+pub use buttons::*;
 mod navigation;
 mod scroll;
 pub(crate) use navigation::{
@@ -23,6 +25,7 @@ pub const AVATAR_ICON: f32 = 20.0;
 pub const ROW: f32 = 64.0;
 pub const RAIL_ROW: f32 = 44.0;
 pub const PANEL_RADIUS: u8 = 5;
+pub(crate) const PANEL_BG: Color32 = Color32::from_gray(22);
 pub const DOCUMENT_BG: Color32 = Color32::from_rgb(29, 29, 26);
 pub const CODE_LINE: Color32 = Color32::from_rgb(41, 41, 38);
 pub(crate) const CODE_GUTTER: Color32 = Color32::from_rgb(123, 123, 117);
@@ -285,7 +288,7 @@ pub(crate) fn document_bar(ui: &mut egui::Ui, salt: &'static str, height: f32) -
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     bar.set_clip_rect(ui.clip_rect().intersect(row));
-    bar.spacing_mut().item_spacing.x = 4.0;
+    bar.spacing_mut().item_spacing.x = TOOL_GAP;
     bar.spacing_mut().button_padding = Vec2::new(8.0, 0.0);
     bar.style_mut().override_font_id = Some(egui::FontId::proportional(13.0));
     let pixel = 1.0 / ui.pixels_per_point();
@@ -388,40 +391,18 @@ fn painted_action(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
-    let fill = if response.is_pointer_button_down_on() {
-        Color32::from_gray(48)
-    } else if response.has_focus() {
-        Color32::from_gray(54)
-    } else if response.hovered() {
-        Color32::from_gray(if rect.height() <= TOOL_SIZE { 43 } else { 35 })
-    } else {
-        if rail {
-            Color32::from_gray(29)
-        } else {
-            Color32::TRANSPARENT
-        }
-    };
+    let fill = tool_fill(&response);
     if rail {
-        let tile = if response.hovered() || response.is_pointer_button_down_on() {
-            fill
-        } else {
-            Color32::from_gray(24)
-        };
-        ui.painter().rect_filled(rect, 6, tile);
+        ui.painter().rect_filled(rect, 6, Color32::from_gray(24));
         let disc = pixel_aligned_square(rect.center(), AVATAR, ui.pixels_per_point());
         ui.painter()
-            .circle_filled(disc.center(), disc.width() / 2.0, fill);
-    } else {
-        ui.painter().rect_filled(rect, 4, fill);
+            .circle_filled(disc.center(), disc.width() * 0.5, Color32::from_gray(29));
     }
-    paint_icon(
-        ui.painter(),
-        if ui.is_enabled() {
-            Color32::from_gray(210)
-        } else {
-            Color32::from_gray(110)
-        },
-    );
+    if fill != Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, if rail { 6 } else { TOOL_RADIUS }, fill);
+    }
+    paint_icon(ui.painter(), tool_color(&response));
     response
 }
 
@@ -503,9 +484,20 @@ pub fn session_fill(
     hovered: bool,
 ) -> Color32 {
     if let Some(color) = color {
-        tint(color, if selected || hovered { 0.52 } else { 0.15 })
-    } else if selected || hovered {
+        tint(
+            color,
+            if selected {
+                0.34
+            } else if hovered {
+                0.23
+            } else {
+                0.15
+            },
+        )
+    } else if selected {
         SELECTED
+    } else if hovered {
+        HOVER
     } else {
         crate::appearance::SIDEBAR_BG
     }

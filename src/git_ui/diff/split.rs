@@ -546,8 +546,14 @@ impl Split {
                 crate::dialogs::actions(
                     ui,
                     [
-                        (locale.text("取消", "Cancel"), false),
-                        (locale.text("还原", "Restore"), true),
+                        (
+                            crate::dialogs::ActionLabel::Normal(locale.text("取消", "Cancel")),
+                            false,
+                        ),
+                        (
+                            crate::dialogs::ActionLabel::Danger(locale.text("还原", "Restore")),
+                            true,
+                        ),
                     ],
                 )
             })

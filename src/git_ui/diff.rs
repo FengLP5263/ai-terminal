@@ -4,7 +4,7 @@ use crate::{
     git::{GitClient, PatchKind, PatchResult},
     model::GitDiffLayout,
 };
-use egui::{Color32, FontId, Id, RichText, text::CCursor};
+use egui::{Color32, FontId, Id, text::CCursor};
 use std::sync::{Arc, Weak};
 
 pub(crate) mod document;
@@ -74,7 +74,11 @@ fn header(ui: &mut egui::Ui, result: &PatchResult, read_only: bool) -> bool {
         }
         let (mut short, description) = match &result.source {
             crate::git::PatchSource::Commit(id) => {
-                (id.chars().take(7).collect::<String>(), id.clone())
+                let base = result.data.as_ref().and_then(|p| p.base_commit.as_deref());
+                (
+                    id.chars().take(7).collect::<String>(),
+                    revision_label(id, base),
+                )
             }
             crate::git::PatchSource::WorkingTree => (
                 locale.text("本地更改", "Local changes").into(),
@@ -114,8 +118,18 @@ fn header(ui: &mut egui::Ui, result: &PatchResult, read_only: bool) -> bool {
     close
 }
 
-fn first_parent_label(locale: i18n::Locale) -> &'static str {
-    locale.text("相对第一父提交", "Against first parent")
+pub(crate) fn revision_label(id: &str, base: Option<&str>) -> String {
+    let Some(base) = base else {
+        return id.to_owned();
+    };
+    // Keep both ends distinct even when the usual seven-digit prefixes collide.
+    let common = base
+        .bytes()
+        .zip(id.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let length = 7.max(common + 1);
+    format!("{base:.length$} → {id:.length$}")
 }
 
 pub(crate) fn show_metadata(ui: &mut egui::Ui, result: &PatchResult) {
@@ -123,9 +137,6 @@ pub(crate) fn show_metadata(ui: &mut egui::Ui, result: &PatchResult) {
     if let Some(patch) = &result.data {
         if !patch.binary {
             ui.weak(locale.text("UTF-8 · 按提交原文显示", "UTF-8 · Original committed text"));
-        }
-        if patch.first_parent {
-            ui.weak(first_parent_label(locale));
         }
         for line in patch
             .lines
@@ -176,7 +187,6 @@ fn review(
     picker: Option<&mut crate::project_ui::PathPicker<'_>>,
     git: Option<&mut GitClient>,
 ) {
-    let breadcrumbs = picker.is_some();
     ui.painter()
         .rect_filled(ui.available_rect_before_wrap(), 0, chrome::DOCUMENT_BG);
     let locale = i18n::locale(ui.ctx());
@@ -189,43 +199,25 @@ fn review(
         .data
         .as_ref()
         .is_some_and(|patch| !patch.binary && !patch.presentation.rows.is_empty());
-    let first_parent = result.data.as_ref().is_some_and(|patch| patch.first_parent);
-    if breadcrumbs || first_parent {
+    if let Some(picker) = picker {
         chrome::document_navigation(ui, "git-diff-navigation", chrome::NAV_HEIGHT, |bar| {
             let width = bar.available_width().max(0.0);
             bar.allocate_ui_with_layout(
                 egui::vec2(width, bar.max_rect().height()),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    if let Some(picker) = picker {
-                        let path = display_text(&result.path, result.path.len());
-                        let limit = ui.available_width()
-                            * if first_parent && width >= 240.0 {
-                                0.64
-                            } else {
-                                1.0
-                            };
-                        picker.show(
-                            ui,
-                            std::path::Path::new(&result.path),
-                            &path,
-                            result.data.as_ref().is_some_and(|patch| patch.binary),
-                            limit,
-                            |ui| {
-                                crate::ui_text::multiline_label(ui, &result.path);
-                                show_metadata(ui, result);
-                            },
-                        );
-                    }
-                    if first_parent && (!breadcrumbs || width >= 240.0) {
-                        if breadcrumbs {
-                            ui.weak("·");
-                        }
-                        ui.add(
-                            egui::Label::new(RichText::new(first_parent_label(locale)).weak())
-                                .truncate(),
-                        );
-                    }
+                    let path = display_text(&result.path, result.path.len());
+                    picker.show(
+                        ui,
+                        std::path::Path::new(&result.path),
+                        &path,
+                        result.data.as_ref().is_some_and(|patch| patch.binary),
+                        width,
+                        |ui| {
+                            crate::ui_text::multiline_label(ui, &result.path);
+                            show_metadata(ui, result);
+                        },
+                    );
                 },
             );
         });

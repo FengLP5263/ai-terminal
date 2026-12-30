@@ -38,6 +38,8 @@ When a green arrow appears in the header, open it to review the release notes an
 
 ## Session workspace
 
+If a project folder moves or disappears, choose **Choose folder** in the same session to locate it or **Use default folder** to switch to the folder shown. If a drive is temporarily offline, reconnect it and choose **Retry**.
+
 ### Run tests alongside an agent
 
 Suppose Codex is fixing a sign-in form and you want to run the tests yourself. Use the **terminal +** icon just left of the zoom level to open another PowerShell, CMD or Git Bash in the session’s current directory. Your commands run in that terminal while the agent continues working.

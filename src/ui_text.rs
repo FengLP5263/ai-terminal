@@ -531,7 +531,7 @@ fn label_galley(
 }
 
 pub fn edit(ui: &mut Ui, text: &mut String, id: egui::Id) -> egui::text_edit::TextEditOutput {
-    edit_impl(ui, text, id, None)
+    edit_impl(ui, text, id, EditStyle::Plain)
 }
 
 pub fn edit_sized(
@@ -540,28 +540,81 @@ pub fn edit_sized(
     id: egui::Id,
     width: f32,
 ) -> egui::text_edit::TextEditOutput {
-    edit_impl(ui, text, id, Some(width))
+    edit_impl(ui, text, id, EditStyle::Sized(width))
+}
+
+enum EditStyle<'a> {
+    Plain,
+    Sized(f32),
+    Search { hint: &'a str, limit: usize },
+}
+
+/// Keep both icon slots fixed so typing and clearing never reflow the field.
+pub(crate) fn search_edit(
+    ui: &mut Ui,
+    text: &mut String,
+    id: egui::Id,
+    hint: &str,
+    limit: usize,
+) -> egui::Response {
+    use crate::chrome::{self, ActionIcon};
+    let mut response = edit_impl(ui, text, id, EditStyle::Search { hint, limit })
+        .response
+        .response;
+    let rect = response.rect;
+    let center = rect.left_center() + egui::vec2(16., 0.);
+    chrome::paint_action(
+        ui.painter(),
+        Rect::from_center_size(center, Vec2::splat(chrome::ACTION_ICON)),
+        ActionIcon::Search,
+        chrome::SECONDARY,
+    );
+    if !text.is_empty() {
+        let clear =
+            Rect::from_center_size(rect.right_center() - egui::vec2(16., 0.), Vec2::splat(24.));
+        if chrome::icon_at(
+            ui,
+            clear,
+            id.with("clear"),
+            ActionIcon::Close,
+            crate::i18n::tr(ui.ctx(), "清除搜索", "Clear search"),
+        )
+        .clicked()
+        {
+            text.clear();
+            response.mark_changed();
+            response.request_focus();
+        }
+    }
+    response
 }
 
 fn edit_impl(
     ui: &mut Ui,
     text: &mut String,
     id: egui::Id,
-    width: Option<f32>,
+    style: EditStyle<'_>,
 ) -> egui::text_edit::TextEditOutput {
     let size = egui::TextStyle::Body.resolve(ui.style()).size;
     let color = ui.visuals().text_color();
     let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
         layout(ui, text.as_str(), size, color, f32::INFINITY)
     };
-    let mut edit = egui::TextEdit::singleline(text)
+    let edit = egui::TextEdit::singleline(text)
         .id(id)
         .layouter(&mut layouter);
-    if let Some(width) = width {
-        edit = edit
+    let edit = match style {
+        EditStyle::Plain => edit,
+        EditStyle::Sized(width) => edit
             .desired_width(width)
-            .margin(egui::Margin::symmetric(10, 8));
-    }
+            .margin(egui::Margin::symmetric(10, 8)),
+        EditStyle::Search { hint, limit } => edit
+            .desired_width(f32::INFINITY)
+            .font(FontId::proportional(size))
+            .hint_text(egui::RichText::new(hint).font(FontId::proportional(size)))
+            .char_limit(limit)
+            .margin(egui::Margin::symmetric(30, 7)),
+    };
     let output = ui
         .scope(|ui| {
             crate::appearance::text_input_style(ui);

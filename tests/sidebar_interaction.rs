@@ -1177,7 +1177,7 @@ fn settings_replaces_title_and_aligns_with_header_controls_at_all_zoom_levels() 
 }
 
 #[test]
-fn hovered_and_selected_cards_share_one_fill_without_a_separate_outline() {
+fn hovered_and_selected_cards_use_distinct_fills_without_a_separate_outline() {
     fn card(h: &Harness) -> egui::epaint::RectShape {
         fn find(shape: &egui::Shape, rect: Rect) -> Option<egui::epaint::RectShape> {
             match shape {
@@ -1231,7 +1231,10 @@ fn hovered_and_selected_cards_share_one_fill_without_a_separate_outline() {
             h.frame(vec![Event::PointerMoved(pos)], collapsed);
             let hovered = card(&h);
             assert!(!outlined(&h), "hovered card has no separate outline");
-            assert_eq!(hovered.fill, selected.fill, "hover and selected: {color:?}");
+            assert_ne!(hovered.fill, selected.fill, "hover and selected: {color:?}");
+            assert_ne!(hovered.fill, normal.fill, "hover and idle: {color:?}");
+            assert_eq!(hovered.rect, selected.rect);
+            assert_eq!(hovered.rect, normal.rect);
             assert_ne!(
                 normal.fill, selected.fill,
                 "normal remains subdued: {color:?}"

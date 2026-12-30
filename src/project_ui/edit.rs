@@ -550,14 +550,22 @@ impl Editor {
                 if let Some(Err(error)) = &self.result {
                     ui.colored_label(chrome::FAILED, edit_error(error, locale));
                 }
-                ui.add_space(dialogs::GAP);
                 ui.add_enabled_ui(!busy, |ui| {
                     dialogs::actions(
                         ui,
                         [
-                            (locale.text("保存", "Save"), CloseChoice::Save),
-                            (locale.text("不保存", "Don't save"), CloseChoice::Discard),
-                            (locale.text("取消", "Cancel"), CloseChoice::Cancel),
+                            (
+                                dialogs::ActionLabel::Primary(locale.text("保存", "Save")),
+                                CloseChoice::Save,
+                            ),
+                            (
+                                dialogs::ActionLabel::Danger(locale.text("不保存", "Don't save")),
+                                CloseChoice::Discard,
+                            ),
+                            (
+                                dialogs::ActionLabel::Normal(locale.text("取消", "Cancel")),
+                                CloseChoice::Cancel,
+                            ),
                         ],
                     )
                 })

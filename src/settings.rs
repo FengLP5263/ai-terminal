@@ -7,9 +7,11 @@ use crate::{
 };
 use egui::{Align, Color32, Layout, Response, RichText, Stroke, StrokeKind};
 
+const SWITCH_WIDTH: f32 = 36.0;
+
 fn switch(ui: &mut egui::Ui, key: &str, value: &mut bool) -> Response {
     // Keep the entire field height clickable without stretching the track.
-    let (_, hit) = ui.allocate_space(egui::vec2(36.0, dialogs::FIELD_HEIGHT));
+    let (_, hit) = ui.allocate_space(egui::vec2(SWITCH_WIDTH, dialogs::FIELD_HEIGHT));
     let id = egui::Id::new(("settings-switch", key));
     let mut response = ui.interact(hit, id, egui::Sense::click());
     if response.clicked() {
@@ -28,7 +30,7 @@ fn switch(ui: &mut egui::Ui, key: &str, value: &mut bool) -> Response {
     };
     let outline = if response.is_pointer_button_down_on() {
         Color32::from_gray(175)
-    } else if response.hovered() {
+    } else if response.hovered() || response.has_focus() {
         thumb
     } else if *value {
         fill
@@ -130,13 +132,21 @@ fn percentage_slider(
 }
 
 fn section(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    ui.label(RichText::new(title).strong());
+    ui.label(RichText::new(title).size(13.0).weak());
     contents(ui);
 }
-fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui, f32) -> Response) {
+fn divider(ui: &mut egui::Ui) {
+    ui.add(egui::Separator::default().spacing(dialogs::GAP));
+}
+
+fn row(
+    ui: &mut egui::Ui,
+    label: &str,
+    field_width: Option<f32>,
+    control: impl FnOnce(&mut egui::Ui, f32) -> Response,
+) {
     let width = ui.available_width();
-    if width >= 420.0 {
-        let controls = (width * 0.60).floor();
+    if let Some(controls) = field_width {
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(width, dialogs::FIELD_HEIGHT),
             egui::Sense::hover(),
@@ -195,10 +205,25 @@ pub fn show_with_diagnostics(
         width,
     )
     .show(ctx, |ui| {
+        let pasted = locale.text("粘贴图片预览", "Pasted image previews");
+        let floating = locale.text("置顶状态浮窗", "Always-on-top status bar");
+        let transparency = locale.text("背景透明度", "Background transparency");
+        let measure = |label: &str| {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            ui.painter().layout_no_wrap(label.to_owned(), font, chrome::TEXT).size().x.ceil()
+        };
+        // Reserve a common label column. On narrow screens only switches need
+        // to fit beside their labels, aligned to the right edge of the fields.
+        let switch_labels = measure(pasted).max(measure(floating)) + dialogs::GAP;
+        let labels = switch_labels.max(measure(transparency) + dialogs::GAP);
+        let controls = (width * 0.60).floor().min(width - labels);
+        let fields = (width >= 420.0 && controls >= 200.0).then_some(controls);
+        let switches = fields.or((width >= switch_labels + SWITCH_WIDTH).then_some(SWITCH_WIDTH));
         section(ui, locale.text("外观", "Appearance"), |ui| {
             row(
                 ui,
                 locale.text("界面语言", "Interface language"),
+                fields,
                 |ui, width| {
                     let combo = egui::ComboBox::from_id_salt("language-preference")
                         .width(width)
@@ -217,6 +242,7 @@ pub fn show_with_diagnostics(
             row(
                 ui,
                 locale.text("终端字体", "Terminal font"),
+                fields,
                 |ui, width| {
                     let combo = egui::ComboBox::from_id_salt("terminal-font-preference")
                         .width(width)
@@ -254,9 +280,9 @@ pub fn show_with_diagnostics(
                 );
             }
         });
-        ui.add(egui::Separator::default().spacing(12.0));
+        divider(ui);
         section(ui, locale.text("终端", "Terminal"), |ui| {
-            row(ui, locale.text("粘贴图片预览", "Pasted image previews"), |ui, _| {
+            row(ui, pasted, switches, |ui, _| {
                 switch(ui, "pasted-image-preview", &mut preferences.pasted_image_preview)
                     .on_hover_text(locale.text(
                         "粘贴时显示图片缩略图，附件仍由 CLI 管理；删除附件请使用 CLI 的输入编辑功能。",
@@ -264,9 +290,9 @@ pub fn show_with_diagnostics(
                     ))
             });
         });
-        ui.add(egui::Separator::default().spacing(12.0));
+        divider(ui);
         section(ui, "Git", |ui| {
-            row(ui, locale.text("差异视图", "Diff view"), |ui, width| {
+            row(ui, locale.text("差异视图", "Diff view"), fields, |ui, width| {
                 let label = |layout| match layout {
                     GitDiffLayout::SideBySide => locale.text("并排", "Side by side"),
                     GitDiffLayout::Inline => locale.text("行内", "Inline"),
@@ -281,20 +307,20 @@ pub fn show_with_diagnostics(
                 })
             });
         });
-        ui.add(egui::Separator::default().spacing(12.0));
+        divider(ui);
         section(ui, locale.text("浮窗", "Floating bar"), |ui| {
             row(
                 ui,
-                locale.text("置顶状态浮窗", "Always-on-top status bar"),
+                floating, switches,
                 |ui, _| switch(ui, "floating-enabled", &mut preferences.floating_enabled),
             );
-            row(ui, locale.text("浮窗边框", "Floating border"), |ui, _| {
+            row(ui, locale.text("浮窗边框", "Floating border"), switches, |ui, _| {
                 if !preferences.floating_enabled {
                     ui.disable();
                 }
                 switch(ui, "floating-border", &mut preferences.floating_border)
             });
-            row(ui, locale.text("浮窗缩放", "Floating bar scale"), |ui, width| {
+            row(ui, locale.text("浮窗缩放", "Floating bar scale"), fields, |ui, width| {
                 let mut scale = (preferences.floating_scale * 100.0).round();
                 let response = percentage_slider(
                     ui, width, preferences.floating_enabled, &mut scale,
@@ -305,7 +331,7 @@ pub fn show_with_diagnostics(
                 }
                 response
             });
-            row(ui, locale.text("背景透明度", "Background transparency"), |ui, width| {
+            row(ui, transparency, fields, |ui, width| {
                 let mut transparency = ((1.0 - preferences.floating_opacity) * 100.0).round();
                 let response = percentage_slider(
                     ui, width, preferences.floating_enabled, &mut transparency, 0.0..=100.0,
@@ -321,8 +347,9 @@ pub fn show_with_diagnostics(
 
         });
         if let Some(diagnostics) = diagnostics {
-            ui.add(egui::Separator::default().spacing(12.0));
-            if ui.button(locale.text("运行诊断", "Runtime diagnostics")).clicked() {
+            divider(ui);
+            let label = dialogs::ActionLabel::Normal(locale.text("运行诊断", "Runtime diagnostics"));
+            if dialogs::actions(ui, [(label, ())]).is_some() {
                 *diagnostics = true;
             }
         }

@@ -388,7 +388,7 @@ fn settings_switches_language_through_the_dropdown_and_toggles_the_island() {
 #[test]
 fn settings_rows_align_and_fit_wide_and_narrow_views_without_changing_global_style() {
     for locale in [Language::ZhCn, Language::En] {
-        for width in [360.0, 1000.0] {
+        for width in [360.0, 484.0, 1000.0] {
             let ctx = egui::Context::default();
             appearance::setup(&ctx);
             i18n::apply(&ctx, locale);
@@ -443,7 +443,15 @@ fn settings_rows_align_and_fit_wide_and_narrow_views_without_changing_global_sty
             let font = text_rect(&output, "JetBrains Mono").unwrap();
             assert!((selected.left() - font.left()).abs() < 1.0);
             assert!(font.right() <= width);
-            if width > 800.0 {
+            let switch = switch_response(&ctx, "floating-enabled").rect;
+            assert!((switch.center().y - rects[4].center().y).abs() < 1.);
+            assert!(switch.left() >= rects[4].right() + ai_terminal::dialogs::GAP - 1.);
+            if width >= 484.0 {
+                assert!(
+                    rects
+                        .iter()
+                        .all(|r| r.right() + ai_terminal::dialogs::GAP <= switch.left() + 1.)
+                );
                 assert!(font.left() > rects[1].right() + 12.0);
             } else {
                 assert!(font.top() > rects[1].bottom());
@@ -457,6 +465,36 @@ fn settings_rows_align_and_fit_wide_and_narrow_views_without_changing_global_sty
         }
     }
 }
+#[test]
+fn settings_recovers_the_available_height_after_a_small_viewport() {
+    let ctx = egui::Context::default();
+    appearance::setup(&ctx);
+    i18n::apply(&ctx, Language::En);
+    let mut prefs = UiSettings::default();
+    let mut full_height = None;
+    for height in [720., 400., 720.] {
+        for _ in 0..4 {
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(484., height))),
+                    ..Default::default()
+                },
+                |_| {
+                    settings::show_with_diagnostics(&ctx, &mut true, &mut prefs, Some(&mut false));
+                },
+            );
+        }
+        let rect = ctx
+            .memory(|m| m.area_rect(egui::Id::new("app-settings-window")))
+            .unwrap();
+        assert!(rect.height() <= height, "{height} {rect:?}");
+        if height == 720. {
+            assert!(rect.height() > 400.);
+            assert_eq!(rect.height(), *full_height.get_or_insert(rect.height()));
+        }
+    }
+}
+
 #[test]
 fn island_clicks_identify_sessions_and_keep_failure_question_and_completion_distinct() {
     let ctx = egui::Context::default();
@@ -1091,6 +1129,7 @@ fn settings_switches_keep_their_targets_and_only_toggle_on_release() {
     for (language, zoom, width) in [
         (Language::ZhCn, 1., 900.),
         (Language::En, 1.33, 900.),
+        (Language::En, 1.33, 484.),
         (Language::ZhCn, 1.33, 390.),
         (Language::En, 1., 390.),
     ] {

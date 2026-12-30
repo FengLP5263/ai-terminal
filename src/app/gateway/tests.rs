@@ -76,7 +76,7 @@ fn channel_labels_stay_put_on_hover_press_and_selection() {
                         && let Some(hit) = hits.iter().find(|rect| rect.contains(pos))
                     {
                         assert!(out.shapes.iter().any(|s| matches!(&s.shape,
-                            egui::Shape::Rect(r) if r.fill == chrome::SELECTED && r.rect.contains(pos) && hit.contains_rect(r.rect))));
+                            egui::Shape::Rect(r) if r.fill == chrome::TOOL_HOVER && r.rect.contains(pos) && hit.contains_rect(r.rect))));
                     }
                     let indicators = out
                         .shapes

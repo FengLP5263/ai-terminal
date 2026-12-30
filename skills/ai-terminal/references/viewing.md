@@ -70,6 +70,8 @@ ai-terminal-cli git refresh
 
 查看命令共享现有 Git 后台快照，不修改文件或暂存区。SHA 必须完整 40／64 位十六进制。inspect/open-diff 异步返回 queued，查询 commit/diff 的 loading 和 error；没有待查看对象时不会虚构数据。history 的 next_offset 是当前快照分页；more_history=true 时可显式 more 请求下一批历史。partial、omitted_files 等保留现有界面限额。提交正文超过 32,768 字符时 message_truncated=true；查看原始 Git 仍用 Git 自身命令。非 Git 目录用 not_repository 区分，不当作空仓库。
 
+历史差异加载完成后，若管理器支持 `git_diff_base`，`git diff` 返回的 `base_commit` 和 `source.Commit` 分别是比较基准和所选提交的完整 ID。合并提交以第一父提交为基准，根提交的 `base_commit` 为 `null`。本地更改不返回该字段。旧版管理器可用 `git inspect --commit <完整SHA>` 后查询 `git commit`，核对 `commit.id`，取 `commit.parents[0]` 作为基准。
+
 ### 按块操作
 
 先查 `instance capabilities`，仅在 `capabilities.git_blocks=true` 时使用。旧版管理器可继续查看差异。仅在用户明确要求修改时执行写入，查看差异本身不授权修改。

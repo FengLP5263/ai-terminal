@@ -83,7 +83,14 @@ impl Args {
             if let Some(key) = arg.strip_prefix("--") {
                 let value = if matches!(
                     key,
-                    "json" | "dry-run" | "force" | "activate" | "submit" | "stdin" | "as-file"
+                    "json"
+                        | "dry-run"
+                        | "force"
+                        | "activate"
+                        | "submit"
+                        | "stdin"
+                        | "as-file"
+                        | "default"
                 ) {
                     "true".into()
                 } else {
@@ -781,6 +788,13 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
                 }
             ) {
                 "html_preview_stop"
+            } else if matches!(
+                parsed.command,
+                Command::Native {
+                    action: Action::SessionRecover { .. }
+                }
+            ) {
+                "session_directory_recovery"
             } else if matches!(
                 parsed.command,
                 Command::Native {

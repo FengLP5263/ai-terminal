@@ -415,11 +415,7 @@ impl GitView {
             .default_size(340.0)
             .min_size(240.0_f32.min(maximum))
             .max_size(maximum)
-            .frame(
-                egui::Frame::new()
-                    .fill(Color32::from_gray(22))
-                    .inner_margin(12),
-            )
+            .frame(egui::Frame::new().fill(chrome::PANEL_BG).inner_margin(12))
             .show(ui, |ui| {
                 actions = self.client_contents(ui, client, true);
             });
@@ -540,11 +536,11 @@ impl GitView {
             } else if selected {
                 ui.visuals().selection.bg_fill
             } else if response.hovered() || response.has_focus() {
-                chrome::SELECTED
+                Color32::from_gray(chrome::BUTTON_HOVER)
             } else {
                 Color32::TRANSPARENT
             };
-            ui.painter().rect_filled(rect, 3, fill);
+            ui.painter().rect_filled(rect, chrome::TOOL_RADIUS, fill);
             let pad = padding.min(rect.width() / 5.0);
             let galley = crate::ui_text::layout_font_rows(
                 ui.ctx(),
@@ -665,23 +661,26 @@ impl GitView {
         }
         let Some(snapshot) = snapshot else {
             if !loading && error.is_none() {
-                ui.label(if not_repository {
-                    locale.text(
-                        "当前目录不在 Git 仓库中。",
-                        "The current directory is not in a Git repository.",
-                    )
-                } else {
-                    locale.text(
-                        "选择一个终端以查看其仓库。",
-                        "Select a terminal to inspect its repository.",
-                    )
-                });
+                chrome::list_message(
+                    ui,
+                    if not_repository {
+                        locale.text(
+                            "当前目录不在 Git 仓库中。",
+                            "The current directory is not in a Git repository.",
+                        )
+                    } else {
+                        locale.text(
+                            "工作目录不可用，暂时无法查看仓库。",
+                            "Git needs an available working directory.",
+                        )
+                    },
+                );
             }
             return actions;
         };
         ui.style_mut().override_font_id = Some(files::list_font());
-        if snapshot.unborn {
-            ui.weak(locale.text("尚无提交", "No commits yet"));
+        if snapshot.unborn && !self.history {
+            chrome::list_message(ui, locale.text("尚无提交", "No commits yet"));
         }
         if snapshot.partial {
             ui.weak(format!(
@@ -712,7 +711,10 @@ impl GitView {
         if self.history {
             chrome::scroll(ui, scroll, |ui| {
                 if snapshot.commits.is_empty() {
-                    ui.weak(locale.text("当前分支尚无提交。", "This branch has no commits yet."));
+                    chrome::list_message(
+                        ui,
+                        locale.text("当前分支尚无提交。", "This branch has no commits yet."),
+                    );
                 }
                 history::show(ui, self, snapshot, &mut actions);
                 if snapshot.more && limit < MAX_COMMITS {
@@ -729,8 +731,8 @@ impl GitView {
                 }
             });
         } else {
-            if snapshot.files.is_empty() {
-                ui.label(locale.text("工作区干净", "Working tree clean"));
+            if snapshot.files.is_empty() && !snapshot.unborn {
+                chrome::list_message(ui, locale.text("工作区干净", "Working tree clean"));
             }
             chrome::scroll_rows(
                 ui,

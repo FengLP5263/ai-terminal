@@ -168,9 +168,18 @@ impl App {
                 choice = dialogs::actions(
                     ui,
                     [
-                        (tr(ctx, "取消", "Cancel"), Action::Cancel),
-                        (tr(ctx, "查看源码", "View source"), Action::View),
-                        (tr(ctx, "运行脚本", "Run script"), Action::Run),
+                        (
+                            dialogs::ActionLabel::Normal(tr(ctx, "取消", "Cancel")),
+                            Action::Cancel,
+                        ),
+                        (
+                            dialogs::ActionLabel::Normal(tr(ctx, "查看源码", "View source")),
+                            Action::View,
+                        ),
+                        (
+                            dialogs::ActionLabel::Danger(tr(ctx, "运行脚本", "Run script")),
+                            Action::Run,
+                        ),
                     ],
                 );
             });

@@ -38,6 +38,8 @@ pub struct FilePatch {
     pub binary: bool,
     pub partial: bool,
     pub first_parent: bool,
+    /// Exact revision passed to diff-tree. Root commits and working-tree diffs have no parent here.
+    pub base_commit: Option<String>,
     #[serde(skip)]
     pub changes: Option<Arc<super::Changes>>,
     pub max_columns: usize,
@@ -139,6 +141,7 @@ fn read_with(r: &Runner, dir: &Path, id: &str, path: &str) -> Result<FilePatch, 
             });
         }
     }
+    patch.base_commit = parents.into_iter().next();
     finish(r, patch)
 }
 
@@ -151,6 +154,7 @@ pub(super) fn parse(source: PatchSource, path: &str, bytes: &[u8]) -> Result<Fil
         binary: false,
         partial: false,
         first_parent: false,
+        base_commit: None,
         changes: None,
         max_columns: 0,
         presentation: Default::default(),

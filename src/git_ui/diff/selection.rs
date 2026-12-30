@@ -98,7 +98,7 @@ impl Selection {
                 ));
             }
         }
-        response.context_menu(|ui| {
+        crate::dialogs::context_menu(response, |ui| {
             if ui
                 .add_enabled(
                     self.anchor != self.end,

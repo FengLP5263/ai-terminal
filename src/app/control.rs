@@ -32,6 +32,7 @@ impl App {
             "project_panel": if self.active.as_deref() == Some(&session.spec.id) {
                 model::ProjectPanel::from_settings(self.preferences)
             } else { session.project_panel },
+            "recovery_directory": session.directory_issue.as_ref().map(|issue| &issue.default),
             "running": session.backend.is_some(), "agent": session.display_agent().label(),
             "process_id": session.backend.as_ref().map(|b| b.pty_id()),
             "activity": match session.status.activity { Activity::Unknown => "unknown", Activity::Idle => "idle", Activity::Completed => "completed", Activity::Working => "working", Activity::Failed => "failed", Activity::Waiting => "waiting", Activity::Exited => "exited" },
@@ -49,7 +50,7 @@ impl App {
             .position(|s| s.spec.id == id)
             .ok_or_else(|| ApiError::new("not_found", "Session not found"))
     }
-    fn control_save(&self, workspace: &Workspace) -> ApiResult<()> {
+    pub(super) fn control_save(&self, workspace: &Workspace) -> ApiResult<()> {
         if self.load_failed {
             return Err(ApiError::new(
                 "read_only",
@@ -92,7 +93,7 @@ impl App {
                     .ok_or_else(|| ApiError::new("unavailable", "CLI is disabled"))?
                     .descriptor;
                 Ok(
-                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"im_gateway":true,"im_send_file":true,"im_routing":true,"im_current":true,"im_channels":ai_terminal::sidebar::RemoteChannel::ALL,"agent_resume":true,"native_controls":true, "settings":true,"preview_settings":true,"html_interactive_default":true,"html_preview_stop":true,"word_wrap":true,"json_preview":true,"git_diff_layout":true,"window":true,"floating":true,"panels":true,"files":true,"preview_tabs":true,"git_readonly":true,"git_blocks":true,"media":true,"terminal_io":true,"session_lifecycle":true,"capture":true}}),
+                    json!({"instance_id": d.instance_id, "pid": d.pid, "version": d.version, "data_directory": d.data_directory, "caller_session": caller, "revision": self.workspace_revision(), "schema_version": control::SCHEMA_VERSION, "capabilities": {"im_gateway":true,"im_send_file":true,"im_routing":true,"im_current":true,"im_channels":ai_terminal::sidebar::RemoteChannel::ALL,"agent_resume":true,"native_controls":true, "settings":true,"preview_settings":true,"html_interactive_default":true,"html_preview_stop":true,"word_wrap":true,"json_preview":true,"git_diff_layout":true,"window":true,"floating":true,"panels":true,"files":true,"preview_tabs":true,"git_readonly":true,"git_diff_base":true,"git_blocks":true,"media":true,"terminal_io":true,"session_lifecycle":true,"session_directory_recovery":true,"capture":true}}),
                 )
             }
             Command::Receipt { id } => self
@@ -528,6 +529,56 @@ mod tests {
         assert_eq!(error.code, "save_failed");
         assert_eq!(app.preferences.floating_opacity, 0.5);
     }
+    #[test]
+    fn historical_diff_base_is_only_reported_for_loaded_commits() {
+        use ai_terminal::git::{FilePatch, GitClient, GitError, PatchResult, PatchSource};
+        let (_dir, ctx, mut app) = app();
+        app.git = Some(GitClient::new(ctx.clone()));
+        let source = PatchSource::Commit("a".repeat(40));
+        let base = "b".repeat(40);
+        let query = Action::GitShow {
+            section: control::actions::GitSection::Diff,
+            offset: 0,
+            limit: 1,
+        };
+        let mut patch = PatchResult {
+            source: source.clone(),
+            path: "demo.txt".into(),
+            data: None,
+            error: None,
+            loading: true,
+        };
+        let mut show = |patch: &PatchResult| {
+            app.git.as_mut().unwrap().patch = Some(patch.clone());
+            app.control_native(&query, None, &ctx).unwrap()
+        };
+        assert!(show(&patch).get("base_commit").is_none());
+        patch.loading = false;
+        patch.error = Some(GitError::InvalidUtf8);
+        assert!(show(&patch).get("base_commit").is_none());
+        patch.error = None;
+        for parent in [Some(base), None] {
+            patch.data = Some(
+                FilePatch {
+                    source: source.clone(),
+                    path: patch.path.clone(),
+                    lines: vec![],
+                    binary: false,
+                    partial: false,
+                    first_parent: false,
+                    base_commit: parent.clone(),
+                    changes: None,
+                    max_columns: 0,
+                    presentation: Default::default(),
+                }
+                .into(),
+            );
+            let result = show(&patch);
+            assert_eq!(result["source"], json!(source));
+            assert_eq!(result.get("base_commit"), Some(&json!(parent)));
+        }
+    }
+
     #[test]
     fn native_file_reads_are_paged_and_cannot_escape_the_project() {
         let (dir, ctx, mut app) = app();

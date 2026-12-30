@@ -89,15 +89,13 @@ impl<'a> PathPicker<'a> {
                     .file
                     .as_ref()
                     .is_some_and(|file| file.path == path);
-            button.context_menu(|ui| path_menu(ui, self.client, current, live_file));
+            crate::dialogs::context_menu(&button, |ui| {
+                path_menu(ui, self.client, current, live_file)
+            });
             Popup::menu(&button)
                 .id(id)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .frame(
-                    crate::dialogs::popup_frame(ui.style())
-                        .inner_margin(egui::Margin::symmetric(1, 3))
-                        .fill(Color32::from_rgb(41, 40, 38)),
-                )
+                .frame(crate::dialogs::popup_frame(ui.style()).inner_margin(egui::Margin::same(4)))
                 .show(|ui| {
                     if self.menu.anchor != Some(id) || button.clicked() {
                         self.menu.anchor = Some(id);
@@ -167,13 +165,7 @@ impl<'a> PathPicker<'a> {
                                 &entry.name,
                             )
                         });
-                        if entry.path == current {
-                            ui.painter()
-                                .rect_filled(rect, 0.0, Color32::from_rgb(75, 75, 73));
-                        } else if enabled && (response.hovered() || response.has_focus()) {
-                            ui.painter()
-                                .rect_filled(rect, 0.0, Color32::from_rgb(56, 56, 54));
-                        }
+                        chrome::marked_row(ui, rect, &response, entry.path == current);
                         let center = rect.left_center() + vec2(18.0 + *depth as f32 * 14.0, 0.0);
                         if dir {
                             let glyph = if tree.expanded.contains(&entry.path) {

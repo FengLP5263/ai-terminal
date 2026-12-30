@@ -936,8 +936,6 @@ impl Gateway {
         self.choose(None);
     }
     fn channel_tabs(&mut self, ui: &mut egui::Ui, width: f32) {
-        const GAP: f32 = 4.0;
-        const HEIGHT: f32 = 36.0;
         let items = Channel::ALL.map(|channel| {
             let (icon, label) = channel.item(ui.ctx());
             let text = ui.painter().layout_no_wrap(
@@ -947,15 +945,18 @@ impl Gateway {
             );
             (channel, icon, text)
         });
-        let icon_slot = Channel::ICON_SIZE + GAP;
+        let icon_slot = Channel::ICON_SIZE + chrome::TOOL_GAP;
         let single_row = items.len() <= 4
             && items
                 .iter()
                 .all(|(_, _, text)| icon_slot + text.size().x + 10.0 <= width / items.len() as f32);
         let columns = if single_row { items.len() } else { 2 };
-        let cell = egui::vec2(width / columns as f32, HEIGHT);
+        let cell = egui::vec2(width / columns as f32, chrome::TAB_HEIGHT);
         let (strip, _) = ui.allocate_exact_size(
-            egui::vec2(width, HEIGHT * items.len().div_ceil(columns) as f32),
+            egui::vec2(
+                width,
+                chrome::TAB_HEIGHT * items.len().div_ceil(columns) as f32,
+            ),
             egui::Sense::hover(),
         );
 
@@ -984,13 +985,13 @@ impl Gateway {
             });
             let rect = response.rect;
             let painter = ui.painter();
-            if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
-                let fill = if response.is_pointer_button_down_on() {
-                    ui.visuals().widgets.active.bg_fill
-                } else {
-                    chrome::SELECTED
-                };
-                painter.rect_filled(rect.shrink2(egui::vec2(1.0, 3.0)), 4.0, fill);
+            let fill = chrome::tool_fill(&response);
+            if fill != egui::Color32::TRANSPARENT {
+                painter.rect_filled(
+                    rect.shrink2(egui::vec2(1.0, 3.0)),
+                    chrome::TOOL_RADIUS,
+                    fill,
+                );
             }
             let (thickness, color) = if selected {
                 (2.0, chrome::WORKING)
@@ -1008,7 +1009,7 @@ impl Gateway {
             let x = if single_row {
                 rect.center().x - (icon_slot + text.size().x) * 0.5
             } else {
-                rect.left() + 8.0
+                rect.left() + chrome::GAP
             };
             let y = rect.center().y - 1.0;
             icon.paint_at(
@@ -1022,7 +1023,7 @@ impl Gateway {
             painter.galley(
                 pos,
                 text,
-                if selected {
+                if selected || fill != egui::Color32::TRANSPARENT {
                     egui::Color32::WHITE
                 } else {
                     ui.visuals().weak_text_color()
@@ -1039,7 +1040,7 @@ impl Gateway {
     ) {
         dialogs::body(ui);
         self.channel_tabs(ui, width);
-        ui.add_space(6.);
+        ui.add_space(dialogs::GAP);
         let channel = self.selected;
         ui.scope_builder(egui::UiBuilder::new().id_salt(("im-step", channel)), |ui| {
             self.channel_body(ui, ctx, sessions, width)
@@ -1054,7 +1055,9 @@ impl Gateway {
         width: f32,
     ) {
         let channel = self.selected;
-        let form_height = if width < 320. { 190. } else { 146. };
+        // Center the two fields with room for a full footer row on either side.
+        let form_height =
+            4. * chrome::CONTROL + 3. * dialogs::GAP + if width < 320. { 44. } else { 0. };
         let body_height = form_height + chrome::CONTROL + 2. * dialogs::GAP;
         // A stable body keeps the centered window and channel tabs anchored.
         // Only the incoming step fades in; never hide the whole window.
@@ -1518,13 +1521,7 @@ fn primary(
     let response = ui.interact(rect, ui.make_persistent_id(("im-primary", label)), sense);
     let text = progress.map_or(label, |(text, _)| text);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, interactive, text));
-    let fill = if interactive && response.is_pointer_button_down_on() {
-        egui::Color32::from_rgb(20, 78, 131)
-    } else if interactive && response.hovered() {
-        egui::Color32::from_rgb(28, 105, 176)
-    } else {
-        egui::Color32::from_rgb(24, 92, 156)
-    };
+    let fill = chrome::primary_fill(&response, interactive);
     let strength = if enabled || pending.is_some() {
         1.
     } else {

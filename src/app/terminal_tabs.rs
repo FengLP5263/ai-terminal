@@ -184,7 +184,7 @@ impl App {
                 "仅结束此终端中的命令，其他标签继续运行。",
                 "Commands in this terminal will stop. Other tabs will keep running.",
             ),
-            tr(ctx, "关闭终端", "Close terminal"),
+            ai_terminal::dialogs::ActionLabel::Danger(tr(ctx, "关闭终端", "Close terminal")),
         ) {
             self.close_terminal = None;
             if confirmed {

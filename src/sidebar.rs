@@ -755,7 +755,7 @@ pub fn show_with_groups(
     );
     let response = panel.show(ui, |ui| {
         if collapsed {
-            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().item_spacing.y = chrome::TOOL_GAP;
         }
         ui.horizontal(|ui| {
             if !collapsed {
@@ -1019,7 +1019,7 @@ pub fn show_with_groups(
                             }
                         });
                     }
-                    response.context_menu(|ui| {
+                    crate::dialogs::context_menu(&response, |ui| {
                         ui.set_width(148.0);
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                         if ui
@@ -1031,6 +1031,7 @@ pub fn show_with_groups(
                         }
                         if !entry.agent.is_shell() && entry.activity != Activity::Exited {
                             ui.menu_button(RemoteChannel::menu_title(ui.ctx()), |ui| {
+                                crate::dialogs::command_menu(ui);
                                 ui.set_width(124.0);
                                 for channel in RemoteChannel::ALL {
                                     if ui.add(egui::Button::new(channel.item(ui.ctx()))).clicked() {
@@ -1061,6 +1062,7 @@ pub fn show_with_groups(
                         );
                         ui.menu_button(crate::i18n::tr(ui.ctx(), "分组", "Group"), |ui| {
                             // Submenus start narrow; commands and group names share one row each.
+                            crate::dialogs::command_menu(ui);
                             ui.set_width(200.0);
                             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                             let current = session_group(groups, entry.id);
@@ -1347,13 +1349,14 @@ pub fn shell_menu(trigger: &egui::Response) -> Option<Agent> {
     egui::Popup::menu(trigger)
         .frame(crate::dialogs::popup_frame(&trigger.ctx.global_style()))
         .show(|ui| {
+            crate::dialogs::command_menu(ui);
             ui.set_min_width(148.0);
             ui.spacing_mut().interact_size.y = chrome::CONTROL;
             let icon_id = egui::Id::new("shell-menu-icon");
             for shell in [Agent::Shell, Agent::Cmd, Agent::Bash] {
                 let icon = egui::Atom::custom(icon_id, Vec2::splat(chrome::ACTION_ICON));
                 let row = egui::Button::new((icon, shell.label()))
-                    .gap(8.0)
+                    .gap(chrome::GAP)
                     .atom_ui(ui);
                 if let Some(rect) = row.rect(icon_id) {
                     // Center the Codicons glyph on the label's visible letters.
@@ -1413,9 +1416,8 @@ fn color_swatch(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
     });
-    if response.hovered() || response.is_pointer_button_down_on() {
-        ui.painter().rect_filled(rect, 6, chrome::HOVER);
-    }
+    ui.painter()
+        .rect_filled(rect, chrome::TOOL_RADIUS, chrome::tool_fill(&response));
     if let Some(color) = color {
         let [r, g, b] = color.rgb();
         ui.painter()

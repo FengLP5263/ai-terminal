@@ -860,6 +860,11 @@ impl App {
                 ctx.request_repaint();
                 Ok(json!({ "id":self.sessions[i].spec.id,"scrolled":true } ))
             }
+            Action::SessionRecover { id, directory } => {
+                let index = self.control_index(id, caller)?;
+                self.recover_directory(index, directory.clone(), ctx)?;
+                Ok(self.control_session(index))
+            }
             Action::SessionStop { id, force, restart } => {
                 let i = self.control_index(id, caller)?;
                 if self.sessions[i].backend.is_some() && !*force {
@@ -980,6 +985,9 @@ impl App {
                     value["path"] = json!(p.path);
                     value["source"] = json!(p.source);
                     if let Some(d) = &p.data {
+                        if matches!(p.source, ai_terminal::git::PatchSource::Commit(_)) {
+                            value["base_commit"] = json!(d.base_commit);
+                        }
                         value["lines"] = page(&d.lines, offset, limit)?;
                         value["binary"] = json!(d.binary);
                         value["partial"] = json!(d.partial);

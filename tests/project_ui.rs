@@ -24,6 +24,21 @@ fn text_rect(output: &egui::FullOutput, value: &str) -> Option<Rect> {
     }
     output.shapes.iter().find_map(|s| find(&s.shape, value))
 }
+fn assert_white_folder(output: &egui::FullOutput, label: Rect, glyph: &str) {
+    let folder_y = label.center().y;
+    let folder_icon = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text)
+            if text.galley.job.text == glyph
+                && (text.galley.rect.translate(text.pos.to_vec2()).center().y - folder_y).abs()
+                    < 2.0 =>
+        {
+            Some(text.galley.job.sections[0].format.color)
+        }
+        _ => None,
+    });
+    assert_eq!(folder_icon, Some(egui::Color32::WHITE));
+}
+
 fn file_icon_before(output: &egui::FullOutput, label: Rect) -> Option<&egui::epaint::TextShape> {
     output.shapes.iter().find_map(|shape| {
         let egui::Shape::Text(text) = &shape.shape else {
@@ -1778,7 +1793,9 @@ fn selecting_a_folder_match_reveals_its_contents_in_the_tree() {
         c.search_state().is_some_and(|s| s.result.is_some())
     });
     let output = f.frame(vec![], 1200.0);
-    f.click(text_rect(&output, "target").unwrap().center(), 1200.0);
+    let target = text_rect(&output, "target").unwrap();
+    assert_white_folder(&output, target, "\u{ea83}");
+    f.click(target.center(), 1200.0);
 
     assert!(f.client.search_state().is_none());
     wait(&mut f.client, |c| {
@@ -3246,18 +3263,7 @@ fn ignored_rows_mute_names_and_keep_icons_and_preview_access() {
     }
     assert_eq!(color(&output, "src"), ai_terminal::chrome::SECONDARY);
     assert_ne!(color(&output, "src"), color(&output, "package.json"));
-    let folder_y = text_rect(&output, "src").unwrap().center().y;
-    let folder_icon = output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Text(text)
-            if text.galley.job.text == "\u{ea83}"
-                && (text.galley.rect.translate(text.pos.to_vec2()).center().y - folder_y).abs()
-                    < 2.0 =>
-        {
-            Some(text.galley.job.sections[0].format.color)
-        }
-        _ => None,
-    });
-    assert_eq!(folder_icon, Some(ai_terminal::chrome::WORKING));
+    assert_white_folder(&output, text_rect(&output, "src").unwrap(), "\u{ea83}");
     f.click(text_rect(&output, "src").unwrap().center(), 1200.0);
     wait(&mut f.client, |c| {
         c.directories
@@ -3265,6 +3271,7 @@ fn ignored_rows_mute_names_and_keep_icons_and_preview_access() {
             .is_some_and(|s| s.data.is_some())
     });
     let output = f.frame(vec![], 1200.0);
+    assert_white_folder(&output, text_rect(&output, "src").unwrap(), "\u{eaf7}");
     assert_eq!(color(&output, "app.rs"), ai_terminal::chrome::SECONDARY);
     let icon_signature = |name| {
         let label = text_rect(&output, name).unwrap();
@@ -3312,7 +3319,8 @@ fn file_toolbar_buttons_share_the_search_hover_surface() {
             .iter()
             .find_map(|shape| match &shape.shape {
                 egui::Shape::Rect(rect)
-                    if rect.rect == hovered.rect && rect.fill == egui::Color32::from_gray(35) =>
+                    if rect.rect == hovered.rect
+                        && rect.fill == ai_terminal::chrome::TOOL_HOVER =>
                 {
                     Some(rect)
                 }
@@ -3744,6 +3752,95 @@ fn historical_html_breadcrumb_never_offers_to_launch_the_disk_version() {
     let menu = frame(vec![]);
     assert!(text_rect(&menu, "Copy relative path").is_some());
     assert!(text_rect(&menu, "Open in default browser").is_none());
+}
+
+#[test]
+fn historical_diff_tabs_show_their_own_revisions_only_on_hover() {
+    use ai_terminal::git::{FilePatch, GitClient, PatchResult, PatchSource};
+    let patch = |base: &str, target: &str| {
+        let source = PatchSource::Commit(target.into());
+        let path = "docs/architecture/data-and-assets.en.md";
+        PatchResult {
+            source: source.clone(),
+            path: path.into(),
+            data: Some(std::sync::Arc::new(FilePatch {
+                source,
+                path: path.into(),
+                lines: vec![],
+                binary: false,
+                partial: false,
+                first_parent: true,
+                base_commit: Some(base.into()),
+                changes: None,
+                max_columns: 0,
+                presentation: Default::default(),
+            })),
+            error: None,
+            loading: false,
+        }
+    };
+    for (language, zoom, old_hint) in [
+        (Language::ZhCn, 1.0, "相对第一父提交"),
+        (Language::En, 1.33, "Against first parent"),
+    ] {
+        let mut f = Fixture::new();
+        i18n::apply(&f.ctx, language);
+        f.ctx.set_zoom_factor(zoom);
+        let mut git = GitClient::new(f.ctx.clone());
+        git.patch = Some(patch(&"a".repeat(40), &"b".repeat(40)));
+        let mut tick = 0;
+        let mut frame = |f: &mut Fixture, git: &mut GitClient, events| {
+            tick += 1;
+            f.ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(920., 520.))),
+                    time: Some(tick as f64 * 0.2),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    f.view.workspace(
+                        ui,
+                        &mut f.client,
+                        Some(git),
+                        Some(project_ui::SessionTab {
+                            id: "fixture",
+                            name: "Agent",
+                            agent: Agent::Cmd,
+                            avatar: SessionAvatar::Sunny,
+                            icons: &f.icons,
+                        }),
+                    );
+                },
+            )
+        };
+        frame(&mut f, &mut git, vec![]);
+        assert!(f.view.pin_document(&f.ctx, &f.client));
+        git.patch = Some(patch(
+            &format!("ccccccc{}", "d".repeat(33)),
+            &"c".repeat(40),
+        ));
+        frame(&mut f, &mut git, vec![]);
+        for (badge, pair) in [
+            ("bbbbbbb", "aaaaaaa → bbbbbbb"),
+            ("ccccccc", "cccccccd → cccccccc"),
+        ] {
+            let idle = frame(&mut f, &mut git, vec![Event::PointerGone]);
+            let pos = text_rect(&idle, badge).unwrap();
+            let path = text_rect(&idle, "architecture").unwrap();
+            assert!(text_rect(&idle, old_hint).is_none());
+            assert!(text_rect(&idle, pair).is_none());
+            frame(&mut f, &mut git, vec![Event::PointerMoved(pos.center())]);
+            let mut out = frame(&mut f, &mut git, vec![]);
+            for _ in 0..6 {
+                out = frame(&mut f, &mut git, vec![]);
+            }
+            assert!(text_rect(&out, pair).is_some(), "missing {pair}");
+            assert_eq!(text_rect(&out, badge), Some(pos));
+            assert_eq!(text_rect(&out, "architecture"), Some(path));
+            assert!(text_rect(&frame(&mut f, &mut git, vec![Event::PointerGone]), pair).is_none());
+        }
+    }
 }
 
 #[test]
@@ -4366,6 +4463,60 @@ fn row_menu(f: &mut Fixture, name: &str) -> egui::FullOutput {
     let row = text_rect(&f.frame(vec![], 1200.), name).unwrap().center();
     press_mouse(f, row, PointerButton::Secondary);
     f.frame(vec![], 1200.)
+}
+
+#[test]
+fn path_commands_keep_their_positions_and_only_copy_on_release() {
+    for language in [Language::ZhCn, Language::En] {
+        for zoom in [1.0, 1.33] {
+            let mut f = Fixture::new();
+            f.ctx.set_zoom_factor(zoom);
+            i18n::apply(&f.ctx, language);
+            let labels = [
+                language
+                    .resolve()
+                    .text("复制相对路径", "Copy relative path"),
+                language.resolve().text("复制完整路径", "Copy full path"),
+            ];
+            let rects = |out: &egui::FullOutput| labels.map(|label| text_rect(out, label).unwrap());
+            let menu = row_menu(&mut f, "src");
+            let baseline = rects(&menu);
+            assert_eq!(baseline[0].left(), baseline[1].left());
+            assert!((baseline[1].center().y - baseline[0].center().y - 30.0).abs() < 1.0);
+            let pos = baseline[0].center();
+            let press = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let copied = |out: &egui::FullOutput| {
+                out.platform_output
+                    .commands
+                    .iter()
+                    .filter(|command| matches!(command, egui::OutputCommand::CopyText(_)))
+                    .count()
+            };
+            for events in [
+                vec![Event::PointerMoved(pos)],
+                vec![],
+                vec![Event::PointerMoved(baseline[1].center())],
+                vec![],
+                vec![Event::PointerMoved(pos)],
+                vec![press(true)],
+            ] {
+                let out = f.frame(events, 1200.);
+                assert_eq!(rects(&out), baseline);
+                assert_eq!(copied(&out), 0);
+            }
+            let released = f.frame(vec![press(false)], 1200.);
+            assert_eq!(copied(&released), 1);
+            let after = f.frame(vec![Event::PointerGone], 1200.);
+            assert!(text_rect(&after, labels[0]).is_none());
+            assert_eq!(copied(&after), 0);
+            assert!(f.client.file.is_none());
+        }
+    }
 }
 
 #[test]

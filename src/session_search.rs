@@ -52,6 +52,64 @@ impl Entry<'_> {
     }
 }
 
+fn result_row(
+    ui: &mut egui::Ui,
+    item: &Entry<'_>,
+    selected: bool,
+    locale: i18n::Locale,
+) -> egui::Response {
+    let mut details = format!(
+        "{} · {} · {}",
+        item.project,
+        item.agent.label(),
+        i18n::activity(locale, item.activity)
+    );
+    if !item.group.is_empty() {
+        details.push_str(" · ");
+        details.push_str(item.group);
+    }
+    let width = ui.available_width();
+    let text_width = width - 2. * chrome::GAP;
+    let title = ui_text::layout(ui, item.name, dialogs::BODY_SIZE, chrome::TEXT, text_width);
+    let subtitle = ui_text::layout(
+        ui,
+        &details,
+        dialogs::SMALL_SIZE,
+        chrome::SECONDARY,
+        text_width,
+    );
+    // The form's normal button spacing is too tall between the two lines.
+    let lines_height = title.size().y + chrome::TAB_GAP + subtitle.size().y;
+    let size = egui::vec2(width, lines_height + 2. * chrome::TOOL_GAP);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            selected,
+            item.name,
+        )
+    });
+    chrome::marked_row(ui, rect, &response, selected);
+    let clipped = title.elided || subtitle.elided;
+    let mut pos = rect.left_top() + egui::vec2(chrome::GAP, chrome::TOOL_GAP);
+    for (line, size, color) in [
+        (title, dialogs::BODY_SIZE, chrome::TEXT),
+        (subtitle, dialogs::SMALL_SIZE, chrome::SECONDARY),
+    ] {
+        ui.painter().galley(pos, line.clone(), color);
+        ui_text::paint_emoji(ui.painter(), pos, &line, size, color);
+        pos.y += line.size().y + chrome::TAB_GAP;
+    }
+    if clipped {
+        response.on_hover_ui(|ui| {
+            ui_text::multiline_label(ui, &format!("{}\n{details}", item.name));
+        })
+    } else {
+        response
+    }
+}
+
 #[derive(Default)]
 pub struct Search {
     pub open: bool,
@@ -110,19 +168,18 @@ impl Search {
                     i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
                 )
             });
-            let input = ui_text::edit_sized(
+            let input = ui_text::search_edit(
                 ui,
                 &mut self.query,
                 egui::Id::new("quick-session-query"),
-                width,
-            )
-            .response
-            .response
-            .on_hover_text(locale.text(
-                "搜索名称、项目、分组或 Agent",
-                "Search by name, project, group or agent",
-            ));
-            if std::mem::take(&mut self.focus) {
+                locale.text(
+                    "搜索名称、项目、分组或 Agent",
+                    "Search by name, project, group or agent",
+                ),
+                usize::MAX,
+            );
+            let opened = std::mem::take(&mut self.focus);
+            if opened {
                 input.request_focus();
             }
             let prior_filter = self.filter;
@@ -140,6 +197,7 @@ impl Search {
                         chrome::tab_button(self.filter == filter, egui::Button::new(label));
                     if ui.add(button).clicked() {
                         self.filter = filter;
+                        input.request_focus();
                     }
                 }
             });
@@ -148,7 +206,7 @@ impl Search {
                 .iter()
                 .filter(|entry| entry.matches(&query, self.filter))
                 .collect::<Vec<_>>();
-            let reset_results = input.changed() || prior_filter != self.filter;
+            let reset_results = opened || input.changed() || prior_filter != self.filter;
             if reset_results {
                 self.selected = 0;
                 self.selected_id = None;
@@ -184,49 +242,13 @@ impl Search {
             chrome::scroll(ui, scroll, |ui| {
                 ui.set_min_height(result_height);
                 if results.is_empty() {
-                    ui.label(locale.text("没有匹配的会话", "No matching sessions"));
+                    chrome::list_message(ui, locale.text("没有匹配的会话", "No matching sessions"));
                 }
+                ui.spacing_mut().item_spacing.y = chrome::TOOL_GAP;
                 for (index, item) in results.iter().enumerate() {
-                    let state = i18n::activity(locale, item.activity);
                     let response = ui
                         .push_id(item.id, |ui| {
-                            let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), 45.0),
-                                egui::Sense::click(),
-                            );
-                            if index == self.selected || response.hovered() {
-                                ui.painter().rect_filled(rect, 5, chrome::SELECTED);
-                            }
-                            let mut row = ui.new_child(
-                                egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(8.0, 3.0))),
-                            );
-                            row.set_clip_rect(rect.intersect(ui.clip_rect()));
-                            ui_text::label_with_width(
-                                &mut row,
-                                item.name,
-                                14.0,
-                                chrome::TEXT,
-                                rect.width() - 16.0,
-                            );
-                            let details = format!(
-                                "{} · {} · {}{}",
-                                item.project,
-                                item.agent.label(),
-                                state,
-                                if item.group.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(" · {}", item.group)
-                                }
-                            );
-                            ui_text::label_with_width(
-                                &mut row,
-                                &details,
-                                12.0,
-                                chrome::SECONDARY,
-                                rect.width() - 16.0,
-                            );
-                            response.on_hover_text(format!("{}\n{}", item.name, details))
+                            result_row(ui, item, index == self.selected, locale)
                         })
                         .inner;
                     if (up || down) && index == self.selected {
@@ -303,7 +325,9 @@ mod tests {
                         .unwrap_or(egui::Rect::NOTHING)
                 });
                 let hovered = output.shapes.iter().any(|shape| match &shape.shape {
-                    egui::Shape::Rect(rect) if rect.fill == egui::Color32::from_gray(48) => {
+                    egui::Shape::Rect(rect)
+                        if rect.fill == egui::Color32::from_gray(crate::chrome::BUTTON_HOVER) =>
+                    {
                         positions
                             .iter()
                             .any(|label| rect.rect.contains(label.center()))
@@ -403,6 +427,88 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn clear_search_keeps_layout_and_returns_focus_only_on_click() {
+        use egui::Event::{PointerButton, PointerGone, PointerMoved, Text};
+        for (language, zoom, all) in [
+            (i18n::Language::ZhCn, 1., "全部"),
+            (i18n::Language::En, 1.33, "All"),
+        ] {
+            let ctx = egui::Context::default();
+            crate::appearance::setup(&ctx);
+            i18n::apply(&ctx, language);
+            ctx.set_zoom_factor(zoom);
+            let _renderer = egui_term::TextRendererSession::new(&ctx);
+            let mut search = Search::default();
+            search.begin();
+            let id = egui::Id::new("quick-session-query");
+            let mut frame = |event| {
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(720., 640.),
+                        )),
+                        events: vec![event],
+                        ..Default::default()
+                    },
+                    |_| assert!(search.show(&ctx, &[]).is_none()),
+                );
+                (output, search.query.clone())
+            };
+            // Reading the input response again on a clear click reprocesses
+            // that click as a click outside the text editor and drops focus.
+            let layout = |output: &egui::FullOutput| {
+                let filter = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.text() == all => {
+                            Some(t.visual_bounding_rect())
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                (ctx.read_response(id).unwrap().rect, filter)
+            };
+            let clear_rect = || ctx.read_response(id.with("clear")).map(|r| r.rect);
+            for _ in 0..5 {
+                frame(PointerGone);
+            }
+            let baseline = layout(&frame(PointerGone).0);
+            assert!(clear_rect().is_none());
+            frame(Text("project".into()));
+            let clear = clear_rect().unwrap();
+            let inside = clear.center();
+            let outside = baseline.0.right_center() + egui::vec2(8., 0.);
+            let button = |pos, pressed| PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for event in [
+                PointerMoved(inside),
+                button(inside, true),
+                PointerMoved(outside),
+                button(outside, false),
+                PointerGone,
+                PointerMoved(inside),
+                button(inside, true),
+            ] {
+                let (output, query) = frame(event);
+                assert_eq!(layout(&output), baseline);
+                assert_eq!(clear_rect(), Some(clear));
+                assert_eq!(query, "project");
+            }
+            assert_eq!(frame(button(inside, false)).1, "");
+            assert!(ctx.memory(|m| m.has_focus(id)));
+            assert_eq!(layout(&frame(PointerGone).0), baseline);
+            assert!(!ctx.interactive_rects_last_pass().contains(&clear));
+            assert_eq!(frame(Text("文档".into())).1, "文档");
         }
     }
 

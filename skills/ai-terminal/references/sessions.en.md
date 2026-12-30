@@ -14,6 +14,7 @@ All commands accept --json. Outside the manager, prepend --data-dir <data-direct
 | session color ID | --color none/red/green/amber/blue/pink/purple; yellow is a CLI alias for amber |
 | session group ID | --group UUID; none removes membership |
 | session move ID | Exactly one of --before UUID or --after UUID; moves the live session without restarting it |
+| session recover ID | Choose exactly one of --default and --directory PATH. Saves the replacement and launches the shell when the original folder is unavailable |
 | session start ID [--activate] | Start its Shell in the background; preserve an already-running program |
 | session activate ID | Select and restore the main window; start an unstarted Shell, preserve a running program, clear unread |
 | session run ID | --agent NAME, optional --activate; only an unstarted/exited session can launch an Agent |
@@ -38,6 +39,10 @@ Creation defaults to PowerShell and requires an existing directory. It creates n
 Closing removes navigation metadata; Agent-owned conversation history remains. Empty groups disappear when their last member closes. Process cleanup is asynchronous: process_cleanup=scheduled does not mean every child has exited. Do not close the caller early in a workflow; it can terminate before reading its own receipt.
 
 Pagination follows the current global order. Check revision between pages and restart if it changes. Use paginated session lists when the full workspace would exceed 1 MiB.
+
+## Recover a missing folder
+
+Check `session_directory_recovery` first. If absent, update the manager before changing the path. After a failed launch, `session show ID` reports the suggested `recovery_directory`. If the drive reconnects, retry with `session start ID`. Use `session recover ID --default` for the displayed default or `session recover ID --directory PATH` for a user-selected folder. Verify `id`, `directory` and `running`. A separate Agent launch requires an explicit request.
 
 ## Changing a session avatar
 

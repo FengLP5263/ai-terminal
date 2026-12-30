@@ -319,6 +319,7 @@ pub(crate) fn plain_content(path: &str) -> FilePatch {
         binary: false,
         partial: false,
         first_parent: false,
+        base_commit: None,
         changes: None,
         max_columns: 0,
         presentation: Default::default(),

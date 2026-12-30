@@ -9,6 +9,28 @@ fn parse(args: &[&str]) -> control::ApiResult<Action> {
     }
 }
 #[test]
+fn directory_recovery_requires_one_explicit_destination() {
+    let args = ["session", "recover", "current"];
+    assert!(matches!(
+        parse(&[&args[..], &["--default"]].concat()).unwrap(),
+        Action::SessionRecover {
+            directory: None,
+            ..
+        }
+    ));
+    assert!(
+        matches!(parse(&[&args[..], &["--directory","folder with spaces"]].concat()).unwrap(), Action::SessionRecover {directory:Some(p),..} if p.is_absolute() && p.ends_with("folder with spaces"))
+    );
+    for flags in [
+        &[][..],
+        &["--directory", ""],
+        &["--directory", "path", "--default"],
+    ] {
+        assert!(parse(&[&args[..], flags].concat()).is_err());
+    }
+}
+
+#[test]
 fn settings_ranges_are_strict_and_transparency_is_not_opacity() {
     let current = UiSettings::default();
     let patch = SettingsPatch {
@@ -214,6 +236,10 @@ fn request_fingerprints_use_sha256_without_retaining_input() {
 fn newer_cli_preflights_old_manager_without_sending_a_native_mutation() {
     use std::{sync::Arc, time::Duration};
     for (arguments, info) in [
+        (
+            vec!["session", "recover", "current", "--default"],
+            serde_json::json!({"capabilities":{"native_controls":true,"session_lifecycle":true}}),
+        ),
         (
             vec!["file", "stop-preview"],
             serde_json::json!({"capabilities":{"native_controls":true,"html_interactive_default":true}}),

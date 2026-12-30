@@ -86,6 +86,7 @@ fn standalone_diff_messages_are_centered_below_controls_even_when_wrapped() {
             binary,
             partial: false,
             first_parent: false,
+            base_commit: None,
             changes: None,
             max_columns: 0,
         }))
@@ -192,6 +193,7 @@ fn historical_diff_copies_displayed_text_in_inline_and_split_layouts() {
             binary: false,
             partial: false,
             first_parent: true,
+            base_commit: Some("2".repeat(40)),
             changes: None,
             max_columns: 32,
         })),
@@ -291,10 +293,10 @@ fn historical_diff_copies_displayed_text_in_inline_and_split_layouts() {
                 let output = frame(&result, width, vec![]);
                 assert!(text_rect(&output, inline).is_none());
                 assert!(text_rect(&output, parallel).is_none());
-                let parent = text_rect(&output, parent).unwrap();
+                assert!(text_rect(&output, parent).is_none());
                 let old = text_rect(&output, old_first).unwrap();
                 let new = text_rect(&output, new).unwrap();
-                assert!(parent.bottom() < old.top() && parent.right() <= width);
+                assert!(text_rect(&output, "2222222 → 1111111").is_none());
                 if layout == GitDiffLayout::SideBySide {
                     assert!(new.left() - old.left() > 320.);
                 } else {
@@ -346,6 +348,7 @@ fn working_tree_diff() -> ai_terminal::git::PatchResult {
             binary: false,
             partial: false,
             first_parent: false,
+            base_commit: None,
             changes: None,
             max_columns: 20,
             presentation,
@@ -751,6 +754,7 @@ fn syntax_coloring_and_indentation_do_not_show_raw_git_headers_or_use_diff_text_
         binary: false,
         partial: false,
         first_parent: false,
+        base_commit: None,
         changes: None,
         max_columns: 20,
         presentation: Presentation {
@@ -1007,6 +1011,20 @@ fn missing_git_non_repository_and_unborn_states_are_explicit_and_settings_are_co
         view.contents(ui, Some(&snapshot), None, false, false, 50);
     });
     assert!(text_rect(&out, "No commits yet").is_some());
+    snapshot.files.clear();
+    snapshot.total_files = 0;
+    for history in [false, true] {
+        view.set_history(history);
+        let out = ctx.run_ui(Default::default(), |ui| {
+            view.contents(ui, Some(&snapshot), None, false, false, 50);
+        });
+        assert_eq!(text_rect(&out, "No commits yet").is_some(), !history);
+        assert_eq!(
+            text_rect(&out, "This branch has no commits yet.").is_some(),
+            history
+        );
+        assert!(text_rect(&out, "Working tree clean").is_none());
+    }
     let old: Workspace = serde_json::from_str(r#"{"sessions":[],"active":null,"ui":{}}"#).unwrap();
     assert!(!old.ui.git_panel_open);
 }
@@ -1124,6 +1142,39 @@ fn hovering_a_commit_subject_only_enlarges_its_own_node() {
         nodes(&frame(Event::PointerMoved(Pos2::new(120.0, 260.0)))),
         before
     );
+
+    // Expand the lower row so the upper row should not move. Hovering the
+    // upper row must not make it look like a second expanded commit.
+    let row_fill = |out: &egui::FullOutput, pos| {
+        out.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r) if r.rect.contains(pos) && r.rect.height() < 30. => Some(r.fill),
+            _ => None,
+        })
+    };
+    let pos = label.center();
+    let hover_fill = row_fill(&hover, pos).unwrap();
+    frame(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        let out = frame(Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        });
+        assert_eq!(text_rect(&out, "Second subject").unwrap(), label);
+        if pressed {
+            assert_ne!(row_fill(&out, pos).unwrap(), hover_fill);
+        }
+    }
+    let first = before[0].0;
+    let expanded = frame(Event::PointerMoved(first));
+    assert_eq!(text_rect(&expanded, "Second subject").unwrap(), label);
+    assert_eq!(row_fill(&expanded, first), Some(hover_fill));
+    assert_eq!(
+        row_fill(&expanded, pos),
+        Some(ai_terminal::chrome::SELECTED)
+    );
+    assert_ne!(hover_fill, ai_terminal::chrome::SELECTED);
 }
 
 #[test]
@@ -1133,7 +1184,8 @@ fn history_hover_copy_and_expansion_use_real_widgets_without_changing_selection(
     let ctx = egui::Context::default();
     appearance::setup(&ctx);
     i18n::apply(&ctx, Language::En);
-    let snapshot = fixture();
+    let mut snapshot = fixture();
+    snapshot.commits[0].parents = vec!["a".repeat(40), "b".repeat(40)];
     let commit = snapshot.commits[0].clone();
     let mut client = GitClient::new(ctx.clone());
     client.snapshot = Some(Arc::new(snapshot));
@@ -1143,7 +1195,7 @@ fn history_hover_copy_and_expansion_use_real_widgets_without_changing_selection(
         data: Some(Arc::new(CommitDetails {
             id: commit.id.clone(),
             message: "feat: local Git panel\n\nComplete message body".into(),
-            parents: vec![],
+            parents: commit.parents.clone(),
             files: vec![CommitFile {
                 path: "past/changed.txt".into(),
                 status: 'M',
@@ -1249,6 +1301,7 @@ fn history_hover_copy_and_expansion_use_real_widgets_without_changing_selection(
     frame(pointer(row.center(), false));
     let out = frame(vec![Event::PointerGone]);
     assert!(text_rect(&out, "past/changed.txt").is_some());
+    assert!(text_rect(&out, "Against first parent").is_none());
     assert!(text_rect(&out, "+13").is_some());
     assert!(text_rect(&out, "−3").is_some());
     frame(pointer(row.center(), true));

@@ -70,6 +70,8 @@ ai-terminal-cli git refresh
 
 Viewing commands share background Git snapshots and leave the file and index unchanged. SHAs require all 40/64 hex characters. inspect/open-diff return queued; inspect commit/diff loading/error next. Missing inspection objects do not fabricate data. History next_offset paginates the current snapshot; explicitly more when more_history=true. Existing partial/omitted_files limits remain. Commit messages beyond 32,768 characters set message_truncated=true; use Git itself for raw access. Distinguish not_repository from an empty repository.
 
+When the manager supports `git_diff_base`, a loaded historical `git diff` reports the full IDs of the comparison base and selected commit in `base_commit` and `source.Commit`. A merge uses its first parent. The base is `null` for a root commit and the field is absent for working tree changes. With an older manager, run `git inspect --commit <FULL_SHA>`, query `git commit`, verify `commit.id` and use `commit.parents[0]` as the base if present.
+
 ### Block operations
 
 Check `instance capabilities` for `capabilities.git_blocks=true`. Older managers can still display diffs. Require an explicit request for a change. Viewing a diff alone grants no permission to write.

@@ -27,6 +27,8 @@ mod avatar;
 mod control;
 #[path = "app/diagnostics.rs"]
 mod diagnostics;
+#[path = "app/directory_recovery.rs"]
+mod directory_recovery;
 #[path = "app/gateway.rs"]
 mod gateway;
 #[allow(
@@ -74,8 +76,8 @@ fn empty_terminal(ui: &mut egui::Ui) -> Option<Agent> {
     };
     let title = layout_text(title, 20.0, ui.visuals().strong_text_color());
     let description = layout_text(description, 14.0, MUTED);
-    let button_height = chrome::CONTROL + 4.0;
-    let height = title.size().y + 8.0 + description.size().y + 16.0 + button_height;
+    let button_height = chrome::CONTROL;
+    let height = title.size().y + description.size().y + 3.0 * chrome::GAP + button_height;
     let top = (area.center().y - height / 2.0).max(area.top());
     let content = egui::Rect::from_min_size(
         egui::pos2(area.center().x - width / 2.0, top),
@@ -87,16 +89,15 @@ fn empty_terminal(ui: &mut egui::Ui) -> Option<Agent> {
             .max_rect(content)
             .layout(egui::Layout::top_down(egui::Align::Center)),
         |ui| {
+            ai_terminal::dialogs::body(ui);
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.label(title);
-            ui.add_space(8.0);
+            ui.add_space(chrome::GAP);
             ui.label(description);
-            ui.add_space(16.0);
+            ui.add_space(2.0 * chrome::GAP);
             let trigger = ui.add_sized(
                 [132.0f32.min(width), button_height],
-                egui::Button::new(RichText::new(button_label).size(14.0).strong())
-                    .corner_radius(chrome::PANEL_RADIUS)
-                    .fill(chrome::WORKING.gamma_multiply(0.27)),
+                chrome::primary_button(button_label),
             );
             ai_terminal::sidebar::shell_menu(&trigger)
         },
@@ -120,6 +121,7 @@ struct Session {
     generation: String,
     error: Option<String>,
     fallback_shell: Option<Agent>,
+    directory_issue: Option<directory_recovery::Issue>,
     last_event: Option<Instant>,
     seen: VecDeque<String>,
     detected_agent: Option<Agent>,
@@ -154,6 +156,7 @@ impl Session {
             generation: String::new(),
             error: None,
             fallback_shell: None,
+            directory_issue: None,
             last_event: None,
             seen: VecDeque::new(),
             detected_agent: None,
@@ -893,6 +896,7 @@ impl App {
             return;
         }
         session.fallback_shell = None;
+        session.directory_issue = None;
         session.terminal_id = uuid::Uuid::new_v4().as_u128() as u64;
         let result =
             (|| -> Result<(TerminalBackend, crate::platform::ProcessJob, String), String> {
@@ -1002,7 +1006,10 @@ impl App {
                 session.status.activity = Activity::Failed;
                 session.status.unread = !(ctx.input(|i| i.viewport().focused.unwrap_or(false))
                     && self.active.as_deref() == Some(&session.spec.id));
-                if session.spec.agent == Agent::Bash
+                if !session.spec.directory.is_dir() {
+                    session.directory_issue = Some(directory_recovery::Issue::new());
+                    error = tr(ctx, "项目目录不可用", "Project folder unavailable").to_owned();
+                } else if session.spec.agent == Agent::Bash
                     && self.helper.as_ref().is_ok_and(|helper| helper.is_file())
                 {
                     let search = ai_terminal::discovery::CliSearch::current();
@@ -1070,7 +1077,8 @@ impl App {
         let Some(index) = self.sessions.iter().position(|s| s.spec.id == id) else {
             return;
         };
-        if self.active.as_deref() != Some(&id) {
+        let switching = self.active.as_deref() != Some(&id);
+        if switching {
             let bookmark =
                 self.project_view
                     .take_documents(ctx, &mut self.project_files, self.git.as_mut());
@@ -1083,8 +1091,20 @@ impl App {
                 previous.document_tabs = bookmark;
             }
             self.clear_project_preview(ctx);
-            let session = &mut self.sessions[index];
-            session.project_panel.apply(&mut self.preferences);
+            self.sessions[index]
+                .project_panel
+                .apply(&mut self.preferences);
+        }
+        self.terminal_focus_pending = true;
+        self.active = Some(id.clone());
+        self.sessions[index].status.acknowledge();
+        self.start_session(index, ctx);
+        let session = &mut self.sessions[index];
+        let available = session.directory_issue.is_none();
+        if available {
+            self.last_directory = Some(session.spec.directory.clone());
+        }
+        if switching {
             let directory = &session.spec.directory;
             let bookmark = session.document_tabs.take();
             let root = bookmark
@@ -1093,13 +1113,13 @@ impl App {
                     !preview.root.as_os_str().is_empty() && directory.starts_with(&preview.root)
                 })
                 .map_or(directory, |preview| &preview.root);
-            self.project_files.set_root(Some(root));
+            self.project_files.set_root(available.then_some(root));
             if let Some(git) = &mut self.git
-                && git.set_directory(Some(directory))
+                && git.set_directory(available.then_some(directory))
             {
                 self.git_view.reset();
             }
-            self.project_session = Some(id.clone());
+            self.project_session = Some(id);
             if let Some(bookmark) = bookmark {
                 self.project_view.restore_documents(
                     bookmark,
@@ -1108,12 +1128,6 @@ impl App {
                 );
             }
         }
-        self.terminal_focus_pending = true;
-        self.active = Some(id);
-        let session = &mut self.sessions[index];
-        session.status.acknowledge();
-        self.last_directory = Some(session.spec.directory.clone());
-        self.start_session(index, ctx);
         self.sync_visibility();
         // Selection is persisted on exit; switching terminals never writes to disk.
     }
@@ -1292,10 +1306,16 @@ impl App {
             return;
         }
         self.receive_floating_actions(ctx);
-        let active_directory = self
+        let active_index = self
             .sessions
             .iter()
-            .find(|s| Some(&s.spec.id) == self.active.as_ref())
+            .position(|s| Some(&s.spec.id) == self.active.as_ref());
+        if let Some(index) = active_index {
+            self.poll_directory_picker(index, ctx);
+        }
+        let active_directory = active_index
+            .map(|index| &self.sessions[index])
+            .filter(|s| s.directory_issue.is_none())
             .map(|s| s.spec.directory.as_path());
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
         let was_document_active = self.project_view.document_active();
@@ -2051,6 +2071,10 @@ impl App {
                     self.manual_view(ui, index, id, focus && self.close_terminal.is_none(), divider);
                     return;
                 }
+                if self.sessions[index].directory_issue.is_some() {
+                    self.directory_recovery_ui(ui, index);
+                    return;
+                }
                 let session = &mut self.sessions[index];
                 if let Some(error) = &session.error {
                     ui.colored_label(YELLOW, error);
@@ -2316,7 +2340,7 @@ impl App {
                     "使用此头像的会话将恢复为 Agent 图标。",
                     "Sessions using this avatar will return to their agent icon.",
                 ),
-                tr(ctx, "删除", "Delete"),
+                ai_terminal::dialogs::ActionLabel::Danger(tr(ctx, "删除", "Delete")),
             );
             if let Some(confirmed) = choice {
                 self.delete_avatar = None;
@@ -2336,7 +2360,7 @@ impl App {
                     "主会话及其所有终端标签中的进程将结束，对话历史仍由 Agent 保留。",
                     "The main session and all its terminal tabs will stop. The agent keeps the conversation history.",
                 ),
-                tr(ctx, "关闭会话", "Close session"),
+                ai_terminal::dialogs::ActionLabel::Danger(tr(ctx, "关闭会话", "Close session")),
             );
             if choice == Some(true) {
                 if let Some(index) = self.sessions.iter().position(|s| s.spec.id == id) {
@@ -2371,7 +2395,7 @@ impl App {
                         "重启将结束预览中的终端进程。新版会尝试重连 IM，需重新选择转发会话。",
                         "Restarting stops the preview terminals. The new build will try to reconnect IM. Select forwarding targets again.",
                     ),
-                    tr(ctx, "重启更新", "Restart"),
+                    ai_terminal::dialogs::ActionLabel::Primary(tr(ctx, "重启更新", "Restart")),
                 )
             } else {
                 ai_terminal::dialogs::confirm(
@@ -2383,7 +2407,7 @@ impl App {
                         "所有会话和终端标签中的进程将结束。下次可以恢复对话历史。",
                         "All sessions and their terminal tabs will stop. You can resume conversations next time.",
                     ),
-                    tr(ctx, "退出", "Quit"),
+                    ai_terminal::dialogs::ActionLabel::Danger(tr(ctx, "退出", "Quit")),
                 )
             };
             if choice == Some(true) {
@@ -5109,6 +5133,139 @@ Send-State 'state=clear'; Wait-Step 5
         app.helper = Ok(helper);
     }
 
+    pub(super) fn missing_project(root: &std::path::Path, ctx: &egui::Context) -> App {
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, root.join("data"), false, false);
+        use_built_helper(&mut app);
+        app.startup_pending = false;
+        app.sessions.push(Session::new(SessionSpec {
+            id: "moved".into(),
+            name: "网站项目".into(),
+            directory: root.join("missing"),
+            agent: Agent::Cmd,
+            agent_session_id: Some("saved-conversation".into()),
+            color: Some(model::SessionColor::Blue),
+        }));
+        app.activate("moved".into(), ctx);
+        assert!(app.sessions[0].backend.is_none());
+        assert!(app.project_files.root.is_none());
+        assert!(app.sessions[0].directory_issue.is_some());
+        app
+    }
+
+    #[test]
+    fn directory_recovery_preserves_identity_and_never_replaces_a_live_terminal() {
+        for (language, scale, retry) in [
+            (i18n::Language::ZhCn, 1.25, false),
+            (i18n::Language::En, 1.5, true),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let mut app = missing_project(root.path(), &ctx);
+            i18n::apply(&ctx, language);
+            ctx.set_pixels_per_point(scale);
+            let original = root.path().join("missing");
+            let target = if retry {
+                original.clone()
+            } else {
+                root.path().join("home")
+            };
+            std::fs::create_dir(&target).unwrap();
+            app.sessions[0].directory_issue.as_mut().unwrap().default = root.path().join("home");
+            let labels = if retry {
+                ["Use default folder", "Choose folder…", "Retry"]
+            } else {
+                ["返回默认目录", "选择目录…", "重试"]
+            };
+            let bounds = |out: egui::FullOutput| {
+                labels.map(|label| {
+                    out.shapes
+                        .iter()
+                        .find_map(|entry| match &entry.shape {
+                            egui::Shape::Text(text) if text.galley.text() == label => {
+                                Some(text.visual_bounding_rect())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {label}"))
+                })
+            };
+            let _ = frame(&mut app, &ctx, vec![]);
+            let expected = bounds(frame(&mut app, &ctx, vec![]));
+            let pos = expected[if retry { 2 } else { 0 }].center();
+            let pointer = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            for event in [
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerGone,
+                egui::Event::PointerMoved(pos),
+                pointer(true),
+            ] {
+                assert_eq!(bounds(frame(&mut app, &ctx, vec![event])), expected);
+                assert_eq!(app.sessions[0].spec.directory, original);
+            }
+            let _ = frame(&mut app, &ctx, vec![pointer(false)]);
+            let session = &app.sessions[0];
+            assert!(session.directory_issue.is_none(), "{:?}", session.error);
+            let pid = session.backend.as_ref().unwrap().pty_id();
+            assert_eq!(session.spec.directory, target);
+            assert_eq!(app.last_directory.as_ref(), Some(&target));
+            assert_eq!(
+                app.recover_directory(0, None, &ctx).unwrap_err().code,
+                "session_running"
+            );
+            assert_eq!(app.sessions[0].backend.as_ref().unwrap().pty_id(), pid);
+            if !retry {
+                let saved = model::load(&root.path().join("data/sessions.json")).unwrap();
+                let [spec] = saved.sessions.as_slice() else {
+                    panic!("expected one session")
+                };
+                assert_eq!(spec.id, "moved");
+                assert_eq!(spec.name, "网站项目");
+                assert_eq!(spec.directory, target);
+                assert_eq!(spec.agent_session_id.as_deref(), Some("saved-conversation"));
+                assert_eq!(spec.color, Some(model::SessionColor::Blue));
+                assert!(!original.exists());
+            }
+        }
+    }
+
+    #[test]
+    fn directory_recovery_rechecks_folders_and_saves_before_switching() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = missing_project(root.path(), &ctx);
+        let original = root.path().join("missing");
+        let file = root.path().join("regular-file");
+        std::fs::write(&file, b"").unwrap();
+        assert_eq!(
+            app.recover_directory(0, Some(file.clone()), &ctx)
+                .unwrap_err()
+                .code,
+            "invalid_directory"
+        );
+        let data = std::mem::replace(&mut app.directory, file);
+        assert_eq!(
+            app.recover_directory(0, Some(root.path().into()), &ctx)
+                .unwrap_err()
+                .code,
+            "save_failed"
+        );
+        app.directory = data;
+        assert_eq!(app.sessions[0].spec.directory, original);
+        assert!(app.sessions[0].backend.is_none());
+        std::fs::create_dir(&original).unwrap();
+        assert_eq!(
+            app.recover_directory(0, None, &ctx).unwrap_err().code,
+            "directory_available"
+        );
+        assert_eq!(app.sessions[0].spec.directory, original);
+    }
+
     #[test]
     fn bash_fallback_preserves_session_identity_and_saves_the_actual_shell() {
         for name in ["Git Bash", "我的会话 👩🏽‍💻"] {
@@ -5272,8 +5429,8 @@ Send-State 'state=clear'; Wait-Step 5
                     .iter()
                     .find_map(|shape| match &shape.shape {
                         egui::Shape::Rect(rect)
-                            if rect.fill == chrome::WORKING.gamma_multiply(0.27)
-                                && rect.rect.height() == chrome::CONTROL + 4.0 =>
+                            if rect.fill == chrome::PRIMARY
+                                && rect.rect.height() == chrome::CONTROL =>
                         {
                             Some(rect.rect)
                         }

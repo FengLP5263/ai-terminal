@@ -1,7 +1,7 @@
 //! Shared compact file rows for working-tree changes and expanded commits.
 use super::{chrome, display_text, header_font, i18n};
 use crate::file_icons::icon;
-use egui::{Color32, RichText, Sense};
+use egui::{RichText, Sense};
 
 pub(super) struct FileRow<'a> {
     pub path: &'a str,
@@ -19,20 +19,12 @@ pub(super) fn show(ui: &mut egui::Ui, file: FileRow<'_>, id: egui::Id) -> egui::
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
     let response = ui.interact(rect, id, Sense::click());
-    if file.selected {
-        let selected = rect.expand2(egui::vec2(4.0, 0.0));
-        ui.painter().rect_filled(selected, 2.0, chrome::SELECTED);
-        ui.painter().rect_filled(
-            egui::Rect::from_min_size(
-                selected.left_top() + egui::vec2(0.0, 2.0),
-                egui::vec2(2.0, (rect.height() - 4.0).max(0.0)),
-            ),
-            1.0,
-            chrome::WORKING,
-        );
-    } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, 2.0, Color32::from_gray(40));
-    }
+    chrome::marked_row(
+        ui,
+        rect.expand2(egui::vec2(chrome::TOOL_GAP, 0.0)),
+        &response,
+        file.selected,
+    );
     let symbol = icon(file.path, file.binary);
     symbol.paint(
         ui,

@@ -229,6 +229,10 @@ pub enum Action {
         lines: Option<i32>,
         offset: Option<usize>,
     },
+    SessionRecover {
+        id: String,
+        directory: Option<PathBuf>,
+    },
     SessionStop {
         id: String,
         force: bool,

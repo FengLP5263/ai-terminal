@@ -32,11 +32,7 @@ pub(super) fn show(
         );
         let expanded = view.selected.as_deref() == Some(commit.id.as_str());
         let hovered = response.hovered();
-        let highlighted = expanded || hovered || response.has_focus();
-        let background = Color32::from_gray(if highlighted { 46 } else { 22 });
-        if highlighted {
-            ui.painter().rect_filled(rect, 3.0, background);
-        }
+        let background = chrome::list_row(ui, rect, &response, expanded);
         if ui.is_rect_visible(rect) {
             let color = if expanded {
                 Color32::WHITE
@@ -144,7 +140,12 @@ pub(super) fn show(
             ui.min_rect().bottom(),
             expanded,
             hovered,
-            background,
+            // The hollow graph node needs the actual panel color to mask the line.
+            if background == Color32::TRANSPARENT {
+                chrome::PANEL_BG
+            } else {
+                background
+            },
         );
     }
 }
@@ -205,12 +206,6 @@ fn tooltip(
     if let Some(data) = data {
         totals(ui, data);
     }
-    if commit.parents.len() > 1 {
-        ui.weak(locale.text(
-            "合并提交 · 更改相对第一父提交",
-            "Merge commit · Changes against first parent",
-        ));
-    }
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new("\u{eafc}")
@@ -260,9 +255,6 @@ fn files(
 ) {
     let locale = i18n::locale(ui.ctx());
     totals(ui, data);
-    if data.parents.len() > 1 {
-        ui.weak(locale.text("相对第一父提交", "Against first parent"));
-    }
     if data.files.is_empty() {
         ui.weak(locale.text("此提交没有文件更改", "No file changes in this commit"));
     }

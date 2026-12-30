@@ -41,6 +41,8 @@ Native controls (require a manager with native_controls capability):
   image fit | original | zoom --percent 5..800
   media status | play | pause | seek --seconds N | volume --percent 0..100
   git status | files | history | commit | diff [--offset N --limit N]
+      Loaded historical diffs report base_commit (null for root) and source.Commit
+      when git_diff_base is available. On older versions, check git commit after inspect.
   git refresh | more | inspect --commit FULL_SHA
   git open-diff --path RELATIVE [--commit FULL_SHA] | close-diff
   git blocks [--offset N --limit N]         Read block IDs, revision and last operation
@@ -53,6 +55,7 @@ Native controls (require a manager with native_controls capability):
   terminal key ID --key enter|escape|tab|backspace|up|down|left|right|home|end|
       page_up|page_down|ctrl_c|ctrl_d|ctrl_l|ctrl_z
   terminal scroll ID --lines N|--offset N    Local history; never sends mouse/key input
+  session recover ID (--default | --directory PATH)    Reopen a session with a missing directory
   session stop ID [--force] | restart ID [--force] | acknowledge ID
 
 Pasted image previews require preview_settings. With html_interactive_default, opening a
@@ -398,6 +401,20 @@ pub(super) fn parse(args: &mut Args) -> ApiResult<Option<(Action, usize)>> {
                     .take("offset")
                     .map(|v| v.parse::<usize>().map_err(|_| invalid("Invalid offset")))
                     .transpose()?,
+            }
+        }
+        ("session", "recover") => {
+            count = 3;
+            let directory = match (args.yes("default"), args.take("directory")) {
+                (true, None) => None,
+                (false, Some(path)) if !path.trim().is_empty() => {
+                    Some(std::path::absolute(path).map_err(|e| invalid(e.to_string()))?)
+                }
+                _ => return Err(invalid("Choose either --default or --directory PATH")),
+            };
+            Action::SessionRecover {
+                id: args.id()?,
+                directory,
             }
         }
         ("session", "stop" | "restart") => {

@@ -24,6 +24,8 @@ ai-terminal-cli session run $r.result.results[0].id --agent codex --json
 
 Creation does not start a process. session start launches a Shell; session run launches a selected Agent only when no terminal is running. A restart does not automatically run Agents again. Login, trust and model tasks retain the CLI's own interaction; the manager does not submit prompts or approve permissions.
 
+If a session fails to start because its folder is unavailable, check `instance capabilities` for `session_directory_recovery`. Run `session show ID` to compare `directory` with the proposed `recovery_directory`. Retry with `session start ID` if the original folder is back. Otherwise run `session recover ID --default` or `session recover ID --directory PATH` after choosing the new location. This saves the folder and starts the session shell. Check `running` and `directory` in the result. A running session or an available original folder prevents replacement. Older managers require an update to change a missing folder.
+
 For Antigravity CLI use `ai-terminal-cli session run ID --agent agy` or `ai-terminal-cli session resume ID --agent agy --conversation-id CHAT_ID`. The alias `antigravity` selects the same CLI. Check the ID with `agy conversations list`.
 
 Continuing existing work requires the Agent's historical conversation; starting its process does not restore that conversation. Unreleased changes add `session resume <manager-UUID> --agent codex --conversation-id <Codex-UUID>`. Check agent_resume capability first; the 0.14.0 release does not support it. See the [session reference](../skills/ai-terminal/references/sessions.en.md#starting-versus-resuming-a-conversation) for distinct IDs, safe restoration from an existing Shell and verification.
@@ -76,6 +78,8 @@ Run `ai-terminal-cli settings show` to check `settings.git_diff_layout` and `set
 - [Terminal interaction](../skills/ai-terminal/references/terminal.en.md): explicit viewport reads, text/keys/local scrolling, stop/restart and unread acknowledgement.
 
 Commands reuse native implementations. Settings validate/save before immediate application. Files/Git/media queue asynchronous work; inspect loading/error and actual results. The CLI does not operate system file pickers, installation/uninstallation, other applications or the user's clipboard, and adds no Git writes absent from the GUI. See `--help` for the complete command list.
+
+When the manager supports `git_diff_base`, a loaded historical `git diff` reports the full IDs of the comparison base and selected commit in `base_commit` and `source.Commit`. A merge uses its first parent. The base is `null` for a root commit and the field is absent for working tree changes. With an older manager, run `git inspect --commit <FULL_SHA>`, query `git commit`, verify `commit.id` and use `commit.parents[0]` as the base if present.
 
 Unreleased changes persist the right-side Files/Git panel by manager session UUID. Switching restores that session's Files tab, Git tab or closed state; new sessions start closed. CLI panel open/close affects the selected session only.
 

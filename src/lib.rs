@@ -6,6 +6,8 @@ pub mod control;
 pub mod custom_avatar;
 pub mod dialogs;
 pub mod discovery;
+#[cfg(windows)]
+pub mod file_picker;
 pub mod font_choice;
 pub mod git;
 pub mod git_ui;

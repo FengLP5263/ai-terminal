@@ -86,6 +86,7 @@ struct Tab {
     target: Target,
     mode: TabMode,
     binary: bool,
+    base_commit: Option<String>,
     bookmark: Option<Bookmark>,
 }
 
@@ -233,6 +234,7 @@ impl Tabs {
             target,
             mode: TabMode::Pinned,
             binary: false,
+            base_commit: None,
             bookmark: None,
         });
         self.entries.len() - 1
@@ -381,6 +383,7 @@ impl Tabs {
                 target,
                 mode: TabMode::Preview,
                 binary: false,
+                base_commit: None,
                 bookmark: None,
             };
             if let Some(i) = self.entries.iter().position(|t| t.mode == TabMode::Preview) {
@@ -568,6 +571,10 @@ impl Tabs {
             && let Some(data) = &patch.data
         {
             tab.binary = data.binary;
+            // Inactive tabs no longer own a patch. Keep the revision, not the file contents.
+            if tab.base_commit != data.base_commit {
+                tab.base_commit.clone_from(&data.base_commit);
+            }
         }
         let band = ui.available_rect_before_wrap();
         let mut action = None;
@@ -730,30 +737,42 @@ impl Tabs {
                     }
                     return;
                 };
-                if tab.mode == TabMode::Preview {
-                    ui.weak(locale.text(
-                        "预览 · 双击保留标签，可编辑文件将进入编辑",
-                        "Preview · Double-click to keep the tab and edit supported files",
+                if let Target::Diff(PatchSource::Commit(id), _) = &tab.target {
+                    ui.monospace(crate::git_ui::diff::revision_label(
+                        id,
+                        tab.base_commit.as_deref(),
                     ));
+                    if tab.mode == TabMode::Preview {
+                        ui.weak(locale.text(
+                            "预览 · 双击保留标签",
+                            "Preview · Double-click to keep the tab",
+                        ));
+                    }
+                } else {
+                    if tab.mode == TabMode::Preview {
+                        ui.weak(locale.text(
+                            "预览 · 双击保留标签，可编辑文件将进入编辑",
+                            "Preview · Double-click to keep the tab and edit supported files",
+                        ));
+                    }
+                    if root.is_some() {
+                        ui_text::multiline_label(ui, &path.to_string_lossy());
+                    }
                 }
-                ui_text::multiline_label(ui, &path.to_string_lossy());
-                if let Some(root) = root {
-                    ui_text::multiline_label(ui, &root.join(path).to_string_lossy());
-                }
-                if let Target::Diff(source, _) = &tab.target {
-                    match source {
-                        PatchSource::Commit(id) => ui.weak(id),
-                        PatchSource::WorkingTree => {
-                            ui.weak(locale.text("本地更改", "Local changes"))
-                        }
-                    };
+                let full_path = root.map(|root| root.join(path));
+                ui_text::multiline_label(
+                    ui,
+                    &full_path.as_deref().unwrap_or(path).to_string_lossy(),
+                );
+                if let Target::Diff(PatchSource::WorkingTree, _) = &tab.target {
+                    ui.weak(locale.text("本地更改", "Local changes"));
                 }
                 if let Some(patch) = patch.filter(|_| active) {
                     crate::git_ui::diff::show_metadata(ui, patch);
                 }
             });
             if let Some(path) = path {
-                button.context_menu(|ui| {
+                crate::dialogs::context_menu(&button, |ui| {
                     super::path_menu(ui, client, path, matches!(tab.target, Target::File(_)));
                 });
             }
