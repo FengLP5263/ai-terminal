@@ -47,6 +47,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_term",
+ "gif",
  "image",
  "png 0.18.1",
  "prost",

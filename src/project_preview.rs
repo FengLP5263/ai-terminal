@@ -99,6 +99,7 @@ pub struct View {
     interactive: interactive::Preview,
     pdf_position: pdf::Position,
     texture: Option<TextureHandle>,
+    animation: Option<crate::project_media::animation::Player>,
     checker: Option<TextureHandle>,
     images: Arc<PreparedImages>,
     registered: bool,
@@ -328,6 +329,7 @@ impl View {
         self.images.0.lock().unwrap().clear();
         self.player = None;
         self.document = None;
+        self.animation = None;
         self.texture = None;
         self.pdf = Default::default();
         self.note = None;

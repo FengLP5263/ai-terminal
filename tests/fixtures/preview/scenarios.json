@@ -1,5 +1,16 @@
 [
   {
+    "id": "animated-images",
+    "title": "独立图片预览播放动图",
+    "method": "打开 GIF 后核对自动播放、循环、缩放与切换标签，核实 file show 的 animation 帧序号和播放轮次。单元测试覆盖白色首帧、静态图片、有限循环、损坏数据和取消等待。",
+    "paths": [
+      "project/images/连续动画.gif"
+    ],
+    "checks": [
+      "src/project_media/animation.rs"
+    ]
+  },
+  {
     "id": "web-tabs",
     "title": "会话内网页标签与终端链接",
     "method": "Windows 系统 WebView2 与本机回环站点，验证空白页、深灰圆角地址栏、焦点细框、清空地址保留网页、web clear-address、Ctrl 滚轮和快捷键独立缩放、比例重置、web_zoom 命令、Ctrl 单击、页面交互、110% 缩放下网页输入后悬停保持焦点、单击地址栏后全选替换与回车导航、导航历史、会话隔离、弹窗遮挡、切回文本编辑器时后台重读期间保留换行、关闭后保留终端和 web_tabs 命令",

@@ -508,6 +508,9 @@ impl App {
                     preview.prepare(ctx, &file.path, data);
                     let (source, zoom) = preview.controls();
                     value["document"] = json!({ "encoding":data.encoding,"page_bytes":data.bytes,"total_bytes":data.page.total_bytes,"page_offset":data.page.cursor.offset,"first_line":data.page.cursor.line,"has_next_page":data.page.next.is_some(),"has_previous_page":self.project_files.can_previous_page(),"kind":if data.pdf.is_some() { "pdf" } else if data.media.is_some(){ "media" } else if data.image.is_some(){ "image" } else if data.json.is_some(){ "json" } else if data.html.is_some(){ "html" } else if data.markdown.is_some(){ "markdown" } else{ "text" } ,"source":source,"image_zoom_percent":zoom.map(|v|v*100.) } );
+                    if data.image.is_some() {
+                        value["document"]["animation"] = json!(preview.image_animation());
+                    }
                     value["document"]["word_wrap"] = json!(preview.word_wrap(data));
                     if data.html.is_some() {
                         value["document"]["html_preview"] =

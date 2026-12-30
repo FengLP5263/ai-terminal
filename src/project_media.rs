@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) mod animation;
 pub mod html;
 mod markdown;
 mod math;
@@ -48,7 +49,7 @@ pub struct PreviewImage {
     pub pixels: Arc<egui::ColorImage>,
     pub original: [u32; 2],
     pub format: String,
-    pub first_frame: bool,
+    pub(crate) animation: Option<Arc<animation::Source>>,
 }
 #[derive(Debug)]
 pub struct Markdown {
@@ -87,7 +88,18 @@ pub fn pdf_path(path: &Path) -> bool {
 pub fn image_path(path: &Path) -> bool {
     matches!(
         extension(path).as_str(),
-        "png" | "jpg" | "jpeg" | "jpe" | "webp" | "gif" | "bmp" | "ico" | "tif" | "tiff" | "svg"
+        "png"
+            | "apng"
+            | "jpg"
+            | "jpeg"
+            | "jpe"
+            | "webp"
+            | "gif"
+            | "bmp"
+            | "ico"
+            | "tif"
+            | "tiff"
+            | "svg"
     )
 }
 pub fn unsupported(path: &Path) -> bool {
@@ -122,7 +134,10 @@ pub fn read_image(
         return Err(FileError::Cancelled);
     }
     let max_edge = if inline { 2048 } else { 4096 };
-    let image = decode_image(path, &bytes, max_edge)?;
+    let mut image = decode_image(path, &bytes, max_edge)?;
+    if !inline && !cancelled() {
+        image.animation = animation::Source::new(bytes);
+    }
     if cancelled() {
         return Err(FileError::Cancelled);
     }
@@ -179,29 +194,37 @@ fn decode_raster(bytes: &[u8], max_edge: u32) -> Result<PreviewImage, FileError>
         return Err(FileError::ImageLimit);
     }
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(raster_limits());
+    let image = reader
+        .decode()
+        .map_err(|e| FileError::Image(e.to_string()))?;
+    Ok(PreviewImage {
+        pixels: preview_pixels(image, max_edge),
+        original: [width, height],
+        format: format!("{format:?}").to_uppercase(),
+        animation: None,
+    })
+}
+
+fn raster_limits() -> image::Limits {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16384);
     limits.max_image_height = Some(16384);
     limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader
-        .decode()
-        .map_err(|e| FileError::Image(e.to_string()))?;
-    let image = if width > max_edge || height > max_edge {
+    limits
+}
+
+fn preview_pixels(image: image::DynamicImage, max_edge: u32) -> Arc<egui::ColorImage> {
+    let image = if image.width() > max_edge || image.height() > max_edge {
         image.thumbnail(max_edge, max_edge)
     } else {
         image
     };
     let rgba = image.into_rgba8();
-    Ok(PreviewImage {
-        pixels: Arc::new(egui::ColorImage::from_rgba_unmultiplied(
-            [rgba.width() as usize, rgba.height() as usize],
-            rgba.as_raw(),
-        )),
-        original: [width, height],
-        format: format!("{format:?}").to_uppercase(),
-        first_frame: matches!(format, image::ImageFormat::Gif | image::ImageFormat::WebP),
-    })
+    Arc::new(egui::ColorImage::from_rgba_unmultiplied(
+        [rgba.width() as usize, rgba.height() as usize],
+        rgba.as_raw(),
+    ))
 }
 pub(crate) const REMOTE_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 
@@ -276,7 +299,7 @@ fn decode_svg(bytes: &[u8], max_edge: u32, remote: bool) -> Result<PreviewImage,
             original.height().ceil() as u32,
         ],
         format: "SVG".into(),
-        first_frame: false,
+        animation: None,
     })
 }
 

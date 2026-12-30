@@ -238,7 +238,7 @@ def create_media(project, ffmpeg):
     for name in ("照片样式.jpg", "透明图.webp", "色彩参考.bmp", "栅格参考.tiff"):
         run([*command, "-i", str(png), "-frames:v", "1", "-threads", "1", str(images / name)])
     run([*command, "-f", "lavfi", "-i", "testsrc=size=160x90:rate=4:duration=2",
-         "-threads", "1", str(images / "动画首帧.gif")])
+         "-loop", "0", "-threads", "1", str(images / "连续动画.gif")])
     media = project / "media"
     media.mkdir()
     run([*command, "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=24",

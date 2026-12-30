@@ -33,6 +33,7 @@ Native controls (require a manager with native_controls capability):
   file list [--path RELATIVE] [--offset N --limit N]
   file expand --path RELATIVE | collapse --path RELATIVE | collapse-all | refresh
   file open --path RELATIVE | close | show | read [--offset N --limit N]
+      Animated GIF, WebP and APNG play on open. Check document.animation with file show (animated_images).
   file pin | git pin                        Keep the active preview tab. Edit supported files.
       File and Git opens share one preview tab. Check preview_tab in file show or git diff.
       Requires preview_tabs. file show also reports editing.

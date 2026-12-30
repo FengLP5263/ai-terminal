@@ -13,6 +13,7 @@ To open a page in AI Terminal, check `web_tabs` and confirm the selected session
 
 See [version.json](version.json) for this Skill's independent version, minimum CLI version and source. Inspect instance capabilities; updating the Skill does not add interfaces to a running older manager.
 For long lines and JSON, check `word_wrap` and `json_preview` first. Use `file show` for the current view, `file formatted` for formatted JSON, `file folds` for fold headers and `file read` for source. See [viewing commands](references/viewing.en.md).
+- With `animated_images`, use `file open --path RELATIVE` to play an animated GIF, WebP or APNG. Check `document.animation` in `file show` before reporting playback.
 HTML previews can run scripts and access the network immediately. Only open trusted HTML. Check `capabilities.html_interactive_default` and `file show` for the current preview state. With `html_preview_stop`, use `file stop-preview` to stop the page while keeping its tab. Restart with `file preview`.
 
 For a missing working directory, check `session_directory_recovery` and `session show ID`. Retry with `session start ID` or use [session recovery](references/sessions.en.md) for a user-selected replacement.

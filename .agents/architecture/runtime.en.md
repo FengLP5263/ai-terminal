@@ -40,6 +40,10 @@ Qoder, Qoder CN, TRAE CLI and ZCode look up the title by conversation ID on entr
 
 Switching sessions retains the file path, page cursors, viewer controls, and playback position in the owning session. The same worker revalidates the project path and reloads the saved page on return. Cancellation generations isolate old requests. Only the foreground preview owns its player and textures. Restoration applies position and volume after media metadata loads, with playback paused.
 
+## Animated image previews
+
+Standalone GIF, animated WebP and APNG previews retain the bounded encoded file. A worker decodes one frame ahead, waits for the frame delay (at least 10 ms) and wakes the root viewport. The active view updates one texture and acknowledges the frame. Releasing the view disconnects the channels, cancelling playback. Inline images use a static raster. The CLI exposes `animated_images` and `file show` reports `document.animation`.
+
 ## PDF viewing and JSON highlighting
 
 After project-root validation, `project_files` passes the open file to the existing background reader. `project_media/pdf.rs` uses Windows.Data.Pdf with in-memory streams to read dimensions and rasterize pages on demand. The project epoch and file ticket discard stale results. Each viewer requests one page at a time. `project_preview/pdf.rs` retains visible textures and releases them on document switches while remembering location and zoom.

@@ -61,6 +61,7 @@ ai-terminal-cli file open --path README.md
 
 当 `capabilities.json_preview=true` 时，打开完整且符合预览限制的 JSON 后，`file show` 返回 `document.kind=json` 和 `document.source=false`。`file formatted` 读取全部格式化行，`file folds` 列出折叠范围的起始行 `line`、结束行 `end` 和折叠状态 `collapsed`。两条命令均可用 `--offset 0 --limit 100` 分页。按格式化行号执行 `file fold --line 2` 或 `file unfold --line 2`，行号从 1 开始且必须是可折叠的起始行。折叠只影响显示。`file source` 切回原文，`file preview` 返回预览，`file read` 始终读取源码页。旧管理器缺少对应能力时使用 `file read`。两种查询的结果都不进入操作回执缓存。
 
+- 管理器支持 `capabilities.animated_images` 时，`file open --path RELATIVE` 在当前图片标签自动播放 GIF、动态 WebP 和 APNG。`file show` 的 `document.animation` 返回 `state`（`loading`、`playing`、`finished` 或 `failed`）、`frame` 和 `iteration`（帧与轮次均从 1 开始）。识别为静态图片后该字段为 `null`，旧管理器可能没有此字段。
 当 `instance capabilities` 返回 `capabilities.html_interactive_default=true` 时，`file open` 打开可预览的 HTML 和 `file preview` 返回预览都会自动执行脚本并允许联网。只打开可信页面。用 `file show` 查看 `document.html_preview`，取值为 `pending`（等待显示）、`starting`（正在启动）、`interactive`（已启动）、`stopped`（已停止）、`unavailable`（不可用）或 `source`（源码）。用 `file source` 切换到源码并结束预览。旧管理器可能需要手动启动，且不返回此状态。若支持 `html_preview_stop`，可用 `file stop-preview` 停止当前 HTML 标签的交互。切换标签或会话后仍保持停止，`file preview` 可重新启动。旧管理器可用 `file source` 退出交互。
 
 先运行 `ai-terminal-cli instance capabilities`。`capabilities.git_diff_layout` 为 true 时可用 `--git-diff-layout side_by_side|inline` 设置所有会话的差异视图，默认并排。`capabilities.preview_settings` 为 true 时可用 `--pasted-image-preview` 切换粘贴图片预览。旧管理器缺少对应能力时，跳过该操作。

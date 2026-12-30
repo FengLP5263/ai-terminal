@@ -8,6 +8,7 @@ Record user-visible additions, improvements, fixes, and compatibility changes fo
 
 ### Added
 
+- Animated GIF, WebP and APNG files play automatically in image tabs. Use `file show` to check playback, frame and iteration.
 - Select the globe in the session toolbar to open a website or local development server. Ctrl+click an HTTP(S) link in a terminal to open it in the same session.
 - Navigate back and forward, reload and zoom each page independently. Switching tabs or sessions preserves pages and history. The × in the address bar clears only the input.
 - The CLI and AI Terminal Skill 0.29.0 support `web` commands to manage tabs, navigate, zoom and check loading status.

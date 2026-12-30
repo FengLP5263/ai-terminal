@@ -4,6 +4,10 @@ use crate::{chrome, i18n, project_media::PreviewImage};
 use egui::{Color32, FontId, Rect, Sense, Ui, Vec2, vec2};
 
 impl View {
+    pub fn image_animation(&self) -> Option<serde_json::Value> {
+        self.animation.as_ref().and_then(|p| p.status())
+    }
+
     pub(super) fn show_image(
         &mut self,
         ui: &mut Ui,
@@ -19,15 +23,6 @@ impl View {
             chrome::preview_action(&mut bar, rect, source);
         }
         preview_status(ui);
-        if image.first_frame {
-            chrome::document_notice(
-                ui,
-                locale.text(
-                    "静态预览（动画仅显示首帧）",
-                    "Static preview (first frame for animation)",
-                ),
-            );
-        }
         if image.pixels.size != [image.original[0] as usize, image.original[1] as usize] {
             chrome::document_notice(
                 ui,
@@ -45,6 +40,21 @@ impl View {
                 egui::TextureOptions::LINEAR,
             )
         });
+        if let Some(source) = &image.animation {
+            let player = self.animation.get_or_insert_with(|| {
+                crate::project_media::animation::Player::start(ui.ctx(), source.clone())
+            });
+            player.update(texture);
+            if player.failed() {
+                chrome::document_notice(
+                    ui,
+                    locale.text(
+                        "无法继续播放动画。",
+                        "Could not continue playing the animation.",
+                    ),
+                );
+            }
+        }
         let checker = self.checker.get_or_insert_with(|| {
             let pixels = (0..16)
                 .flat_map(|y| {
