@@ -320,3 +320,54 @@ fn webview_loads_external_scripts_and_api_by_default() {
     server.join().unwrap();
     finish_webview_cleanup();
 }
+
+#[test]
+#[ignore = "needs the installed Windows WebView2 Runtime"]
+fn web_tab_loads_large_encoded_local_html_and_explicit_history() {
+    use crate::project_preview::web::address;
+    let parent = hidden_parent();
+    let hwnd = NonZeroIsize::new(parent.0 as isize).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ctx = egui::Context::default();
+    let path = root.join("聚合App-3.1.7-资讯图文版.html");
+    let mut bytes =
+        b"<!doctype html><meta charset=utf-8><link rel=stylesheet href=style.css><!--".to_vec();
+    let tail = b"--><main>Local</main><script src=app.js></script>";
+    bytes.resize(20_522_730 - tail.len(), b' ');
+    bytes.extend_from_slice(tail);
+    std::fs::write(&path, bytes).unwrap();
+    std::fs::write(root.join("style.css"), "main { color: rgb(12, 34, 56) }").unwrap();
+    std::fs::write(root.join("app.js"), "document.title = 'Local ready'").unwrap();
+    let next = root.join("second.htm");
+    std::fs::write(&next, "<title>Second</title>").unwrap();
+    let file = url::Url::from_file_path(&path).unwrap();
+    let url = address(file.path().trim_start_matches('/')).unwrap();
+    let nav = Navigation::new(&ctx, Some(url.clone()));
+    let host = Host::website(&ctx, hwnd, nav.clone()).unwrap();
+    wait_for(&host, || host.ready().then_some(()));
+    expect(
+        &host,
+        "document.title === 'Local ready' && getComputedStyle(document.querySelector('main')).color === 'rgb(12, 34, 56)'",
+    );
+    assert_eq!(*nav.url.borrow(), url);
+    let second = address(next.to_str().unwrap()).unwrap();
+    nav.set_url(second.clone());
+    host.navigate(&second).unwrap();
+    wait_for(&host, || {
+        (nav.title.borrow().as_str() == "Second" && host.can_go_back()).then_some(())
+    });
+    host.back();
+    wait_for(&host, || {
+        (*nav.url.borrow() == url
+            && nav.title.borrow().as_str() == "Local ready"
+            && host.can_go_forward())
+        .then_some(())
+    });
+    host.forward();
+    wait_for(&host, || {
+        (*nav.url.borrow() == second && nav.title.borrow().as_str() == "Second").then_some(())
+    });
+    drop(host);
+    finish_webview_cleanup();
+}

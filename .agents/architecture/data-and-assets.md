@@ -24,7 +24,7 @@ PDF 阅读使用 Windows 系统组件。文件上限 64 MiB、4,096 页，每页
 
 新建的界面会话以可选的 unnamed_sessions 列表标记默认名称，键为会话 UUID。首次采用 Agent 对话标题或在界面／管理 CLI 中显式命名时移除标记。缺少该字段的旧工作区保留已存名称；关闭会话同时清理标记。
 
-浮窗在数据目录的 `diagnostics/floating.log` 中按行记录 JSON 事件。单个文件限制 128 KiB，轮换时仅保留 `floating.previous.log` 一份备份。限本地时间、版本、自身进程号、事件与触发原因，以及本窗口的可见、最小化、置顶、系统隐藏、工作区交集、中心命中、拖动、矩形和 DPI 状态。日志不含标题、外部窗口身份、路径、账号、凭据、输入、截图或终端内容，不自动上传。
+浮窗在数据目录的 `diagnostics/floating.log` 中按行记录 JSON 事件。单个文件限制 128 KiB，轮换时仅保留 `floating.previous.log` 一份备份。记录本地时间、版本、自身进程号、事件与触发原因，以及浮窗的可见、最小化、置顶、系统隐藏、工作区交集、中心命中、拖动、矩形和 DPI 状态。仅当 `trigger` 为 `activation` 时，`activation` 才记录切入（`enter`）或切出（`leave`）。`state.center_on_main` 表示浮窗中心是否命中本实例主窗口或其子窗口，`state.main_topmost` 表示主窗口是否置顶。主窗口无法确认时两项均为 `null`，中心没有命中目标时前者为 `null`。日志不含窗口句柄、标题、外部窗口身份、路径、账号、凭据、输入、截图或终端内容，不自动上传。
 
 %LOCALAPPDATA%/ai-terminal/sessions.json 保存会话名称、目录、Agent 类型、实际 resume ID、列表顺序和 UI 偏好。HTML 交互预览允许联网，读取旧配置时忽略 `html_network_access`，保存时不再写入该字段。
 0.3.0 新增可选 last_directory；Cmd/Bash 类型与旧 Codex/Claude/Shell 并存，旧记录保持兼容。0.3.2 起将旧 Codex/Claude 类型转换为 PowerShell，保留其余字段；只自动打开选中的 Shell，其余按需打开。当前 shell 的目录由提示符元数据更新；运行中的 Agent 图标与调用 ID 只存在内存。

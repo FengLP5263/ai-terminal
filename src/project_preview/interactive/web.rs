@@ -9,6 +9,10 @@ use std::{
 };
 use url::Url;
 
+mod local;
+pub(crate) use local::local_input;
+pub(super) use local::{allow_local, local_path};
+
 const MAX_URL: usize = 8192;
 const ADDRESS_FILL: egui::Color32 = egui::Color32::from_gray(44);
 const ADDRESS_RADIUS: u8 = 6;
@@ -23,15 +27,21 @@ pub(super) fn web_url(s: &str) -> bool {
         })
 }
 
+fn unsafe_character(c: char) -> bool {
+    c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+}
+
 pub(crate) fn address(input: &str) -> Option<String> {
     let s = input.trim();
     if s.is_empty()
         || s.len() > MAX_URL
         || s.starts_with(['/', '\\'])
-        || s.chars()
-            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        || s.chars().any(unsafe_character)
     {
         return None;
+    }
+    if local_input(s) {
+        return local::address(s);
     }
     let full = if let Some((scheme, rest)) = s.split_once("://")
         && !scheme.contains(['/', '?', '#'])
@@ -65,6 +75,7 @@ pub(crate) fn address(input: &str) -> Option<String> {
 pub(super) struct Navigation {
     ctx: Context,
     pub url: RefCell<String>,
+    local: RefCell<Option<std::path::PathBuf>>,
     pub title: RefCell<String>,
     pub follow: RefCell<Option<String>>,
     loading: Cell<bool>,
@@ -78,6 +89,7 @@ impl Navigation {
         let blank = url.is_none();
         Rc::new(Self {
             ctx: ctx.clone(),
+            local: RefCell::new(url.as_deref().and_then(local_path)),
             url: RefCell::new(url.unwrap_or_default()),
             title: Default::default(),
             follow: Default::default(),
@@ -88,6 +100,24 @@ impl Navigation {
             zoom_pending: Cell::new(false),
         })
     }
+    pub fn set_url(&self, url: String) {
+        self.local.replace(local_path(&url));
+        self.url.replace(url);
+    }
+
+    // Preserve URL semantics for query strings and anchors. Plain files
+    // round-trip through Explorer paths, including literal # and % signs.
+    fn sync_address(&self, draft: &mut String) {
+        let url = self.url.borrow();
+        if let Some(path) = self.local.borrow().as_ref().and_then(|p| p.to_str())
+            && !url.contains(['?', '#'])
+        {
+            path.clone_into(draft);
+        } else {
+            draft.clone_from(&url);
+        }
+    }
+
     pub fn wake(&self) {
         self.ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
@@ -180,6 +210,12 @@ impl Page {
     }
     pub fn label(&self) -> String {
         let title = self.nav.title.borrow();
+        if (title.trim().is_empty() || self.nav.error.get())
+            && let Some(path) = self.nav.local.borrow().as_ref()
+            && let Some(name) = path.file_name()
+        {
+            return name.to_string_lossy().into_owned();
+        }
         if !title.trim().is_empty() {
             return title.clone();
         }
@@ -286,9 +322,9 @@ impl Page {
         self.editing = false;
         self.focus = false;
         self.unavailable = false;
-        self.draft.clone_from(&url);
         self.nav.title.borrow_mut().clear();
-        self.nav.url.replace(url.clone());
+        self.nav.set_url(url.clone());
+        self.nav.sync_address(&mut self.draft);
         self.nav.current.set(None);
         self.nav.loading.set(true);
         self.nav.error.set(false);
@@ -381,8 +417,16 @@ impl Page {
             ui.colored_label(
                 chrome::FAILED,
                 locale.text(
-                    "请输入有效的 HTTP 或 HTTPS 网址",
-                    "Enter a valid HTTP or HTTPS address",
+                    "请输入有效的 HTTP(S) 网址或本地 HTML 文件的完整路径",
+                    "Enter a valid HTTP(S) URL or an absolute local HTML path",
+                ),
+            );
+        } else if self.nav.error.get() && self.nav.local.borrow().is_some() {
+            ui.colored_label(
+                chrome::FAILED,
+                locale.text(
+                    "无法打开本地 HTML，请检查文件路径和访问权限。",
+                    "Could not open local HTML. Check the path and file permissions.",
                 ),
             );
         }
@@ -430,7 +474,7 @@ impl Page {
         let show_icon = width >= 3. * slot + 135.;
         let id = self.address_id();
         if !self.editing {
-            self.draft.clone_from(&self.nav.url.borrow());
+            self.nav.sync_address(&mut self.draft);
         }
         const PERCENT_WIDTH: f32 = 54.;
         let zoom_width = PERCENT_WIDTH + bar.spacing().item_spacing.x;
@@ -453,8 +497,8 @@ impl Page {
                 .id(id)
                 .vertical_align(egui::Align::Center)
                 .hint_text(locale.text(
-                    "输入网址，按回车打开",
-                    "Enter a web address and press Enter",
+                    "输入网址或本地 HTML 路径，按回车打开",
+                    "Enter a web address or local HTML path",
                 ))
                 .char_limit(MAX_URL + 1),
         );
@@ -605,7 +649,7 @@ mod tests {
     use egui::{Event, Id, Modifiers, PointerButton, Pos2, RawInput, vec2};
 
     #[test]
-    fn address_supports_local_servers_and_web_but_never_file_or_script_schemes() {
+    fn address_supports_local_servers_and_web_but_never_script_schemes() {
         for (input, url) in [
             ("example.com", "https://example.com/"),
             (
@@ -628,12 +672,12 @@ mod tests {
         for input in [
             "",
             "//bad.com",
-            "file:///C:/data.html",
+            "file:///C:/data.txt",
             "http:///foo",
             "http://",
             "about:blank",
             "https://user:pass@example.com",
-            r"C:\data\index.html",
+            r"C:\data\index.txt",
             "javascript:alert(1)",
             "localhost:65536",
             "data:text/html,hi",
@@ -1002,9 +1046,36 @@ mod tests {
                     }],
                 );
                 assert_eq!(page.url(), "https://example.com/");
-                page.nav.url.replace("https://example.org/".into());
+                page.nav.set_url("https://example.org/".into());
                 frame(&mut page, vec![]);
                 assert_eq!(page.draft, "https://example.org/");
+                page.clear_address();
+                frame(&mut page, vec![]);
+                frame(
+                    &mut page,
+                    vec![Event::Paste("C:/demo/%E8%81%9A%E5%90%88.html".into())],
+                );
+                frame(
+                    &mut page,
+                    vec![Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+                assert_eq!(page.url(), "file:///C:/demo/%E8%81%9A%E5%90%88.html");
+                assert_eq!(page.label(), "聚合.html");
+                frame(&mut page, vec![]);
+                assert_eq!(page.draft, r"C:\demo\聚合.html");
+                assert_eq!(address(&page.draft), Some(page.url()));
+                page.nav.set_url("file:///C:/test.htm?a=b#s".into());
+                frame(&mut page, vec![]);
+                assert_eq!(page.draft, page.url());
+                page.nav.set_url("https://example.org/".into());
+                frame(&mut page, vec![]);
+                assert_eq!(page.draft, page.url());
             }
         }
     }

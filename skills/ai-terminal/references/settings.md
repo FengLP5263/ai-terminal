@@ -25,6 +25,8 @@ ai-terminal-cli sidebar set --width 220
 ai-terminal-cli settings set --language zh_cn --font jetbrains_mono --scale 114
 ```
 
+`floating status` 显示保存的设置，无法证明浮窗此刻在最前。管理器会在切换应用等事件后检查实际顺序，普通窗口遮挡时尝试恢复。不要循环执行 `floating show`。排查时在本地 `diagnostics/floating.log` 中核对 `order_recovery` 和 `order_restored`。旧版可能没有这些事件。
+
 在「设置 → 浮窗」拖动滑杆或点击右侧百分比直接输入数值。用 `ai-terminal-cli floating set --scale 125 --transparency 65` 设置相同的百分比，再用 `ai-terminal-cli settings show` 核对 `floating_scale_percent` 和 `floating_transparency_percent`。
 
 `sidebar hide` 收起为头像栏，`sidebar show` 展开完整侧栏。仅在 `settings show` 包含 `sidebar_hidden` 时使用 `--sidebar-hidden`。设为 true 完全隐藏侧栏，设为 false 恢复隐藏前的布局。

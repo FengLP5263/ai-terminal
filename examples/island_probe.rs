@@ -498,7 +498,7 @@ fn owned_island_state() -> (bool, bool) {
     }
 }
 
-const RECOVERY_CASES: [&str; 7] = [
+const RECOVERY_CASES: [&str; 8] = [
     "hidden",
     "minimized",
     "not_topmost",
@@ -506,7 +506,52 @@ const RECOVERY_CASES: [&str; 7] = [
     "clipped",
     "cancelled_move",
     "resume",
+    "topmost_peer",
 ];
+
+// A real topmost peer covering the center must stay above the bar, even
+// across activation and the delayed surface refresh. This worker owns the
+// temporary peer. Only the probe's own bar receives synthetic messages.
+#[cfg(windows)]
+fn topmost_peer_stays_above(
+    bar: windows_sys::Win32::Foundation::HWND,
+    rect: &windows_sys::Win32::Foundation::RECT,
+) -> bool {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::*};
+    let center = POINT {
+        x: rect.left.midpoint(rect.right),
+        y: rect.top.midpoint(rect.bottom),
+    };
+    unsafe {
+        let peer = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            windows::core::w!("BUTTON").0,
+            null(),
+            WS_POPUP,
+            center.x - 10,
+            center.y - 10,
+            20,
+            20,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null(),
+        );
+        if peer.is_null() {
+            return false;
+        }
+        ShowWindow(peer, SW_SHOWNOACTIVATE);
+        let covered = WindowFromPoint(center) == peer;
+        SendMessageW(bar, WM_ACTIVATEAPP, 1, 0);
+        SendMessageW(bar, WM_DISPLAYCHANGE, 32, 0);
+        std::thread::sleep(Duration::from_millis(720));
+        let stayed_above = WindowFromPoint(center) == peer;
+        DestroyWindow(peer);
+        SendMessageW(bar, WM_ACTIVATEAPP, 0, 0);
+        covered && stayed_above
+    }
+}
 
 #[cfg(windows)]
 fn probe_recovery(ctx: egui::Context) -> std::sync::mpsc::Receiver<Vec<serde_json::Value>> {
@@ -535,6 +580,7 @@ fn probe_recovery(ctx: egui::Context) -> std::sync::mpsc::Receiver<Vec<serde_jso
             // isolated probe, with no global input or desktop manipulation.
             let applied = unsafe {
                 match name {
+                    "topmost_peer" => topmost_peer_stays_above(hwnd, &original),
                     "hidden" => ShowWindow(hwnd, SW_HIDE) != 0,
                     "minimized" => ShowWindow(hwnd, SW_SHOWMINNOACTIVE) != 0,
                     "not_topmost" => {

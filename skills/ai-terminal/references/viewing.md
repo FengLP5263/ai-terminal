@@ -4,7 +4,7 @@
 
 要求 native_controls 能力。这些命令对应界面当前选中的会话／项目；先 `workspace show` 核对 active，必要时显式 `session activate <UUID>`。`current` 的调用者含义保持不变，不会暗中决定文件命令的项目。
 
-先查 `instance capabilities`。缺少 `web_tabs` 时提示升级管理器。`web open [URL]` 新建网页标签，不给网址时聚焦空白地址栏。只使用不含凭据的 HTTP(S) 地址。`web list` 返回选中会话的标签 ID、标题和选中状态。`web select ID` 切换标签，`web close [ID]` 关闭指定或当前网页。
+先查 `instance capabilities`。缺少 `web_tabs` 时提示升级管理器。`web open [URL]` 新建网页标签，不给网址时聚焦空白地址栏。HTTP(S) 网址不能包含凭据。打开用户明确指定的可信本地 HTML 时，另查 `web_local_html`。缺少该能力时提示升级。用 `web open "C:\demo\页面.html"` 或 `web navigate "file:///C:/demo/页面.html"` 打开，可使用项目外的完整路径。用 `web show` 核对编码后的 `file:///` 地址和 `ready` 状态。`web list` 返回选中会话的标签 ID、标题和选中状态。`web select ID` 切换标签，`web close [ID]` 关闭指定或当前网页。
 
 `web navigate URL`、`web back`、`web forward` 和 `web reload` 操作当前网页。请求受理后用 `web show` 核对 `id`、`url`、`title`、`can_go_back`、`can_go_forward` 和 `state`。状态有 `blank`、`loading`、`ready`、`failed`、`unavailable`。`loading` 时等待导航完成，`unavailable` 时检查系统 WebView2。无匹配标签返回 `not_found`，无效网址返回 `invalid_url`。CLI 不读取网页正文。
 

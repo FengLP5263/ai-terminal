@@ -2976,6 +2976,46 @@ mod tests {
     }
 
     #[test]
+    fn local_html_web_actions_reuse_the_active_tab_and_preserve_it_on_bad_input() {
+        use ai_terminal::control::actions::WebAction;
+        let directory = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, directory.path().to_owned(), false, false);
+        let mut action = |command| {
+            app.project_view
+                .web_action(&ctx, &mut app.project_files, app.git.as_mut(), &command)
+        };
+        let tab = action(WebAction::Open {
+            url: Some(r"C:\demo\聚合.html".into()),
+        })
+        .unwrap();
+        let page = action(WebAction::Show).unwrap();
+        assert_eq!(page["url"], "file:///C:/demo/%E8%81%9A%E5%90%88.html");
+        assert_eq!(page["title"], "聚合.html");
+        assert!(
+            action(WebAction::Navigate {
+                url: r"C:\demo\test.txt".into()
+            })
+            .is_err()
+        );
+        assert_eq!(action(WebAction::Show).unwrap(), page);
+        let next = action(WebAction::Navigate {
+            url: "C:/demo/%E9%A1%B5.htm".into(),
+        })
+        .unwrap();
+        assert_eq!(next["id"], tab["id"]);
+        assert_eq!(action(WebAction::Show).unwrap()["title"], "页.htm");
+        assert_eq!(
+            action(WebAction::List).unwrap()["tabs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn ctrl_click_web_link_keeps_the_live_terminal() {
         use ai_terminal::control::actions::WebAction;
         const TARGET: &str = "http://127.0.0.1:8765/demo";

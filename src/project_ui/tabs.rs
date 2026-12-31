@@ -188,7 +188,7 @@ impl Tabs {
             web::address(s).ok_or_else(|| {
                 ApiError::new(
                     "invalid_url",
-                    "Enter a valid HTTP or HTTPS URL without credentials",
+                    "Enter an HTTP(S) URL without credentials or an absolute local HTML path",
                 )
             })
         };

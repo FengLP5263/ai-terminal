@@ -761,6 +761,12 @@ pub fn run(arguments: Vec<OsString>) -> i32 {
             } = &parsed.command
             {
                 match command {
+                    super::actions::WebAction::Open { url: Some(url) }
+                    | super::actions::WebAction::Navigate { url }
+                        if crate::project_preview::web::local_input(url) =>
+                    {
+                        "web_local_html"
+                    }
                     super::actions::WebAction::Zoom { .. } => "web_zoom",
                     super::actions::WebAction::ClearAddress => "web_clear_address",
                     _ => "web_tabs",

@@ -57,7 +57,7 @@ Collapse the sidebar to the avatar rail. Click the double chevron at the bottom 
 
 The sidebar shows each session’s activity. **A green dot marks a completed turn you haven’t viewed yet.** Open the session to clear it. Press `Ctrl+Shift+K` to search by name, project, group or agent. Filter by working, unread or needs attention, then press `Enter` to switch.
 
-Keep the floating bar above your editor or browser. Click a session avatar or pick a group member to jump to the first tab, where the agent runs. Files and other terminals stay open.
+Keep the floating bar above your editor or browser. If an ordinary window covers its center after an app switch, AI Terminal checks the window order and tries to restore the bar while keeping higher topmost windows above it. Click a session avatar or pick a group member to jump to the first tab, where the agent runs. Files and other terminals stay open.
 
 ![Session avatars and task status in the floating bar](assets/readme/floating.en.png)
 
@@ -86,7 +86,7 @@ Click an underlined project path in the terminal to open the file. Drag to selec
 | --- | --- |
 | Source and configuration | Edit text with syntax highlighting and indentation guides. Press `Ctrl+S` to save. A dot on the tab marks unsaved changes. |
 | Markdown | Switch between source and preview, jump to or fold sections and view tables, local images, code blocks and offline math. |
-| Web tabs | Select the globe in the session toolbar and enter an address, or Ctrl+click an HTTP(S) link in the terminal. Each tab has Back, Forward and Reload controls. |
+| Web tabs | Select the globe in the session toolbar and enter a URL or the full path to a local HTML file, or Ctrl+click an HTTP(S) link in the terminal. Each tab has Back, Forward and Reload controls. |
 | HTML | Trusted pages open directly in interactive preview with online resources. Switch to source or open in your default browser. |
 | PDFs and images | Scroll continuously through PDFs, jump to pages and zoom. Fit images to the window, inspect actual size and see transparent areas. |
 | Audio and video | Play media and resume from your previous position when you return. Format support depends on Windows codecs. |

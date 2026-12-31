@@ -6,6 +6,10 @@
 
 [查看参考](../skills/ai-terminal/references/viewing.md)说明如何用现有文件命令打开 PDF 或 HTML 文件、确认预览类型。页面内容和交互留在原生窗口。
 
+Skill 0.30.0 在网页标签打开本地 HTML 前，用 `instance capabilities` 检查 `web_local_html`。支持 `web open` 和 `web navigate`。
+
+Skill 0.29.1 补充浮窗遮挡排查步骤，区分已保存的置顶设置和实际窗口层级。
+
 Skill 0.29.0 增加网页标签操作。检查 `web_tabs` 后，用 `web open` 打开指定网址，使用 `web show` 查看跳转后的地址和状态。
 
 ## 安装

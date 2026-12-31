@@ -1,6 +1,6 @@
 //! All WebView2 objects and callbacks stay on the winit STA. Never nest a message pump.
 use super::resources::{CONTENT_POLICY, HTML, MAX_PENDING, Resources};
-use super::web::{Navigation, web_url};
+use super::web::{Navigation, allow_local, local_path, web_url};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::VecDeque,
@@ -508,7 +508,17 @@ impl State {
                     args.Uri(&mut uri)?;
                     let url = take_pwstr(uri);
                     if !web_url(&url) {
-                        return args.SetCancel(true);
+                        let mut redirected = BOOL::default();
+                        args.IsRedirected(&mut redirected)?;
+                        let mut kind = COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+                        let history = args
+                            .cast::<ICoreWebView2NavigationStartingEventArgs3>()
+                            .and_then(|args| args.NavigationKind(&mut kind))
+                            .is_ok()
+                            && kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD;
+                        if !allow_local(&page.url.borrow(), &url, history, redirected.as_bool()) {
+                            return args.SetCancel(true);
+                        }
                     }
                     let mut id = 0;
                     args.NavigationId(&mut id)?;
@@ -524,8 +534,8 @@ impl State {
                     let mut src = PWSTR::null();
                     web.ok_or(E_FAIL)?.Source(&mut src)?;
                     let url = take_pwstr(src);
-                    if web_url(&url) {
-                        page.url.replace(url);
+                    if web_url(&url) || local_path(&url).is_some() {
+                        page.set_url(url);
                         // Show the committed page while its subresources load.
                         if let Some(state) = weak.upgrade() {
                             state.loaded.set(true);

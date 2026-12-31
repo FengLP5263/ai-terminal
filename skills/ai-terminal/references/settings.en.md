@@ -29,6 +29,8 @@ Under Settings → Floating bar, drag a slider or click its percentage to enter 
 
 `sidebar hide` collapses to the avatar rail. `sidebar show` expands the sidebar. Use `--sidebar-hidden` only if `settings show` includes `sidebar_hidden`. Set it to true to hide the entire sidebar or false to restore its previous layout.
 
+`floating status` reports saved preferences. It cannot confirm the current window order. The manager checks the order after events such as app switches and attempts recovery for ordinary windows. Do not loop `floating show`. For troubleshooting, check the local `diagnostics/floating.log` for `order_recovery` and `order_restored`. Older versions may lack these events.
+
 Percentages are human percentages: transparency 50 is half-transparent; 0 is opaque, 100 makes only the background fully transparent. Avatars remain opaque. Main and floating zoom are independent, each 50–250%. Sidebar width is 190–420 egui points. `floating show/hide/status` enables, disables or queries the bar. `floating set --x X --y Y` uses physical screen pixels; supply both coordinates, which are constrained to available screens.
 
 `settings set` also accepts `--sidebar-collapsed true|false`, `--sidebar-width`, `--floating-enabled`, `--floating-border`, `--floating-scale`, and `--floating-transparency`. Specify boolean values explicitly; --force is not a boolean value. Language IDs: system, zh_cn, en. Font IDs come from fonts; unavailable system fonts fail explicitly.

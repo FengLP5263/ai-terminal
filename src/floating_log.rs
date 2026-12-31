@@ -23,9 +23,46 @@ pub(crate) struct State {
     pub cloaked: Option<bool>,
     pub usable: bool,
     pub center_hit: bool,
+    pub center_on_main: Option<bool>,
+    pub main_topmost: Option<bool>,
     pub moving: bool,
     pub rect_px: [i32; 4],
     pub dpi: u32,
+}
+
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Direction {
+    Enter,
+    Leave,
+}
+
+// Keep the existing trigger strings. Only WM_ACTIVATEAPP supplies a direction.
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(tag = "trigger", content = "activation", rename_all = "snake_case")]
+pub(crate) enum Trigger {
+    Activation(Direction),
+    Attach,
+    CancelMode,
+    Composition,
+    Create,
+    Display,
+    DisplayRecheck,
+    Dpi,
+    DpiFollowup,
+    Layout,
+    MoveCancelled,
+    MoveEnd,
+    OrderCheck,
+    Position,
+    PreferenceOrEmpty,
+    Resume,
+    RootCheck,
+    Settings,
+    Show,
+    Size,
+    Style,
+    WhileEnabled,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -34,7 +71,8 @@ struct Entry {
     version: &'static str,
     process: u32,
     event: &'static str,
-    trigger: &'static str,
+    #[serde(flatten)]
+    trigger: Trigger,
     state: Option<State>,
 }
 
@@ -77,7 +115,7 @@ impl Log {
         ctx.data(|d| d.get_temp(key()))
     }
 
-    pub fn record(&self, event: &'static str, trigger: &'static str, state: Option<State>) {
+    pub fn record(&self, event: &'static str, trigger: Trigger, state: Option<State>) {
         let entry = Entry {
             time_local: now(),
             version: env!("CARGO_PKG_VERSION"),
@@ -141,6 +179,37 @@ fn append(dir: &Path, entry: &Entry) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activation_adds_direction_without_changing_the_trigger_or_recording_handles() {
+        let dir = tempfile::tempdir().unwrap();
+        for direction in [Direction::Enter, Direction::Leave] {
+            let entry = Entry {
+                time_local: now(),
+                version: "test",
+                process: 1,
+                event: "possibly_covered",
+                trigger: Trigger::Activation(direction),
+                state: Some(State {
+                    center_on_main: Some(true),
+                    main_topmost: Some(false),
+                    ..Default::default()
+                }),
+            };
+            append(dir.path(), &entry).unwrap();
+        }
+        let log = fs::read_to_string(dir.path().join("floating.log")).unwrap();
+        assert_eq!(log.lines().count(), 2);
+        for (line, direction) in log.lines().zip(["enter", "leave"]) {
+            let event: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(event["trigger"], "activation");
+            assert_eq!(event["activation"], direction);
+            assert_eq!(event["state"]["center_on_main"], true);
+            assert_eq!(event["state"]["main_topmost"], false);
+            assert!(!line.contains("hwnd"));
+        }
+    }
+
     #[test]
     fn incident_files_rotate_and_the_report_keeps_only_recent_typed_events() {
         let root = tempfile::tempdir().unwrap();
@@ -149,7 +218,7 @@ mod tests {
             version: "test",
             process: 1,
             event: "recovery",
-            trigger: "hidden",
+            trigger: Trigger::Show,
             state: Some(State::default()),
         };
         let file = root.path().join("floating.log");
@@ -171,7 +240,7 @@ mod tests {
         for i in 0..RECENT + 3 {
             log.record(
                 "recovered",
-                "position",
+                Trigger::Position,
                 Some(State {
                     dpi: i as u32,
                     ..Default::default()
@@ -180,7 +249,13 @@ mod tests {
         }
         let report = log.report(true, None);
         assert_eq!(report["recent"].as_array().unwrap().len(), RECENT);
-        assert_eq!(report["recent"][0]["state"]["dpi"], 3);
+        let first = &report["recent"][0];
+        assert_eq!(first["state"]["dpi"], 3);
+        assert_eq!(first["trigger"], "position");
+        assert!(first.get("activation").is_none());
+        for field in ["center_on_main", "main_topmost"] {
+            assert_eq!(first["state"].get(field), Some(&serde_json::Value::Null));
+        }
         assert!(!report.to_string().contains("floating.log"));
     }
 }

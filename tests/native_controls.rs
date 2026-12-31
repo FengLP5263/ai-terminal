@@ -253,6 +253,14 @@ fn newer_cli_preflights_old_manager_without_sending_a_native_mutation() {
             serde_json::json!({"capabilities":{"native_controls":true,"files":true}}),
         ),
         (
+            vec!["web", "open", r"C:\demo.html"],
+            serde_json::json!({"capabilities":{"native_controls":true,"web_tabs":true}}),
+        ),
+        (
+            vec!["web", "navigate", "file:///C:/demo.html"],
+            serde_json::json!({"capabilities":{"native_controls":true,"web_tabs":true}}),
+        ),
+        (
             vec!["web", "clear-address"],
             serde_json::json!({"capabilities":{"native_controls":true,"web_tabs":true}}),
         ),

@@ -6,6 +6,10 @@ The user-facing [skills/ai-terminal](../skills/ai-terminal/SKILL.en.md) is separ
 
 The [viewing reference](../skills/ai-terminal/references/viewing.en.md) covers opening a PDF or HTML file and checking the preview type with existing file commands. Page content and interaction stay in the native window.
 
+Skill 0.30.0 Check `web_local_html` with `instance capabilities` before opening local HTML in a web tab with `web open` or `web navigate`.
+
+Skill 0.29.1 explains how to distinguish the saved floating bar setting from the actual window order when troubleshooting obstructions.
+
 Skill 0.29.0 adds web tabs. Check `web_tabs`, open the requested URL with `web open` and verify the resulting address and state with `web show`.
 
 ## Install

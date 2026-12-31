@@ -4,6 +4,21 @@
 
 Record user-visible additions, improvements, fixes, and compatibility changes for each release; omit categories that do not apply. Review both languages together, use the same version entry in GitHub Releases, and ship both files in the ZIP. Historical summaries follow existing GitHub release notes and UTC publication dates; development versions without a separate release do not receive invented release dates.
 
+## [0.44.0] - 2026-12-31
+
+### Added
+
+- Open local HTML in a web tab by pasting an absolute path or a `file:///` URL into the address bar. Files outside the project, paths with spaces and percent-encoded Chinese filenames are supported. Plain file URLs appear as readable Windows paths.
+- The management CLI accepts local HTML in `web open` and `web navigate`. Check the result with `web show`. AI Terminal Skill 0.30.0 checks the manager's `web_local_html` capability.
+
+### Fixed
+
+- After switching windows, if an ordinary window covers the floating status bar while it is still marked always on top, AI Terminal checks the window order and attempts to restore the bar. Other topmost windows already above it keep their position. The floating bar log records the outcome.
+
+### Usage notes
+
+- WebView2 runs scripts in HTML pages, which can access the network. Open only trusted local files.
+
 ## [0.43.1] - 2026-12-30
 
 ### Fixed

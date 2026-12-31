@@ -9,7 +9,7 @@ description: "用户要求发送、回传或重发图片和文件时，通过 ai
 
 通过管理器执行操作，让界面与保存的数据同步。需要支持管理 CLI 的 Windows 版本；0.13.0 及以前没有此接口。命令默认输出 UTF-8 JSON，可显式加 `--json`。
 
-用户要求在 AI Terminal 打开网页时，先检查 `web_tabs` 并确认当前选中的会话。用 `ai-terminal-cli web open "URL"` 新建标签，再用 `ai-terminal-cli web show` 核对页面状态。详见[查看命令](references/viewing.md)。 缩放网页时先检查 `web_zoom`，再用 `ai-terminal-cli web zoom 125` 设置比例并核对 `zoom_percent`。 `web clear-address` 需要 `web_clear_address`，清空并聚焦地址栏，保留当前网页。窗口在后台时保持空白，回到前台后聚焦地址栏。用 `web show` 核对 `address_empty` 和 `url`。
+用户要求在 AI Terminal 打开网页时，先检查 `web_tabs` 并确认当前选中的会话。打开用户指定的可信本地 HTML 还要检查 `web_local_html`，使用完整路径或 `file:///` 地址。用 `ai-terminal-cli web open "URL"` 新建标签，再用 `ai-terminal-cli web show` 核对页面状态。详见[查看命令](references/viewing.md)。 缩放网页时先检查 `web_zoom`，再用 `ai-terminal-cli web zoom 125` 设置比例并核对 `zoom_percent`。 `web clear-address` 需要 `web_clear_address`，清空并聚焦地址栏，保留当前网页。窗口在后台时保持空白，回到前台后聚焦地址栏。用 `web show` 核对 `address_empty` 和 `url`。
 
 本技能的独立版本、最低 CLI 版本和来源见 [version.json](version.json)。先核对实例能力；技能更新不会给正在运行的旧管理器增加接口。
 查看长行或 JSON 时，先检查 `word_wrap` 和 `json_preview` 能力。用 `file show` 确认当前视图，`file formatted` 读格式化结果，`file folds` 查折叠行号，`file read` 读原文。详见[查看命令](references/viewing.md)。

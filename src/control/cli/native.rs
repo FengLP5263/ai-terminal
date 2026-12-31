@@ -5,7 +5,8 @@ use std::{io::Read, path::PathBuf};
 pub const HELP: &str = r#"
 Native controls (require a manager with native_controls capability):
   instance capabilities                    Discover supported native domains
-  web open [URL] | navigate URL           Open a new tab or navigate the current one (web_tabs)
+  web open [ADDRESS] | navigate ADDRESS   Open a new tab or navigate the current one (web_tabs)
+                                          HTTP(S) or absolute local HTML path / file URL (web_local_html)
   web list | show | select ID | close [ID]  Web tabs in the current session
   web clear-address                        Clear and focus the address field without navigating
   web zoom PERCENT                         Set page zoom 25..500, reset with 100 (web_zoom)
@@ -19,6 +20,7 @@ Native controls (require a manager with native_controls capability):
       [--floating-scale 50..250] [--floating-transparency 0..100]
       [--file SETTINGS_PATCH.json]
   floating show | hide | status | center
+      status reports saved settings. The manager checks and restores window order.
   floating set [--enabled true|false] [--transparency 0..100] [--border true|false]
       [--scale 50..250] [--x PIXELS --y PIXELS]
   sidebar show | hide | set --width POINTS
@@ -214,7 +216,11 @@ pub(super) fn parse(args: &mut Args) -> ApiResult<Option<(Action, usize)>> {
                 "navigate" => {
                     count = 3;
                     WebAction::Navigate {
-                        url: arg.ok_or_else(|| invalid("Expected a URL"))?.clone(),
+                        url: arg
+                            .ok_or_else(|| {
+                                invalid("Expected a URL or an absolute local HTML path")
+                            })?
+                            .clone(),
                     }
                 }
                 "select" => {
